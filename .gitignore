@@ -1,0 +1,38 @@
+carplayd/
+/build/
+target/
+*.tar
+*.ko
+.DS_Store
+
+# Ready-to-flash update packages (built from your own firmware; never commit)
+/out/
+
+# Local private notes (never published)
+CLAUDE.local.md
+__pycache__/
+*.pyc
+*.local.md
+tests/sim/.phone-key
+# your own USB devices the desk test must never pass to the emulator
+tests/desk-test/usb-never.local
+/private/
+CLAUDE.md
+.claude/
+
+# Firmware, build outputs and radio logs never go into git
+/firmware/*
+!/firmware/README.md
+/work/
+/emulator/work/
+*.bin
+*.bin.md5
+*.img
+*.ext4
+*.symvers
+*.symvers.*
+*.o
+*.tar.gz
+*.tar.xz
+wcp-install.txt
+wcp-logs/

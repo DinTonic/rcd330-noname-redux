@@ -1,0 +1,19 @@
+# The splash hang's guards (a hang seen on a real radio), as far as one emulator boot shows them: hmi's graphics never "seen"
+# (hmiup=off: the emulator's stand-in /tmp/wcp-hmi-up is not written; the emulator has no GPU line anyway; its hmi
+# still draws, so this is "no evidence", not a real hang: the emulator cannot reproduce the hang). Expected:
+#  - run.sh's watcher marks /pss2/wcp/hmi "stuck" at 18 s;
+#  - carplay_App misses carplayd (cpdelay=5, as the lost race on a real radio) but our safety net does NOT restart it:
+#    no restart of radio programs before hmi's graphics are seen.
+# The next start's reaction (run.sh's safe start: nothing bound, no wireless)
+# needs a second boot with this boot's /pss2, which this kit cannot do: tests/rehearse.sh (safestart, wphones) checks it,
+# and safe-start.steps boots that next start from a seeded record.
+profile installed ui=real ramdisk=1 mode=normal hmiup=off cpfix=1 cpwrap=1 cpdelay=5
+mem 1536
+wait log "Freeing init memory" 60
+wait page 249 90
+wait sh "/opt/dbg/busybox grep -q '^stuck ' /pss2/wcp/hmi" 40
+wait sh "/opt/dbg/busybox grep -q 'not restarted: hmi shows no graphics yet' /tmp/wcp-race.log" 60
+sleep 20
+expect sh "/opt/dbg/busybox grep -c 'cpwatch: carplay_App started again' /tmp/wcp-race.log" "^0"
+sh "cat /pss2/wcp/hmi; /opt/dbg/busybox grep -h -e 'graphics' -e 'paired-device' -e 'stuck' /pss2/wcp/log/summary.txt | /opt/dbg/busybox tail -n 5; cat /tmp/wcp-race.log" 10
+expect sh "cat /pss2/wcp/hmi" "^stuck [0-9a-f]{8} up=[0-9.]+ no GPU line"

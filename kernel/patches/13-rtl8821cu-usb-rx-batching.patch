@@ -1,0 +1,93 @@
+WCP: USB RX aggregation (receive batching) with a longer wait. Above 1 Mbps the driver bundles received
+packets into one USB transfer for at most timeout 0x20 (about 1 ms on USB 2.0); below 1 Mbps it does not bundle.
+Measured on the radio: ~900 packets/s while scrolling, ~2 interrupts per packet system-wide, the kernel at ~25 % of the CPU.
+Module parameters rtw_wcp_rxagg_to (unit about 32 us, default 0x60, about 3 ms; 0 = the driver's own) and
+rtw_wcp_rxagg_size (1-7; 0 = its own 5). The low-traffic rule (no bundling below 1 Mbps) stays. The setting in use
+goes to the kernel log ("WCP: USB RX aggregation ...", at most 20 lines). Unproven on the car.
+
+diff --git a/hal/rtl8821c/usb/rtl8821cu_halinit.c b/hal/rtl8821c/usb/rtl8821cu_halinit.c
+index cd863a6..844fee5 100644
+--- a/hal/rtl8821c/usb/rtl8821cu_halinit.c
++++ b/hal/rtl8821c/usb/rtl8821cu_halinit.c
+@@ -19,6 +19,9 @@
+ #include "../rtl8821c.h"		/* rtl8821c hal common define */
+ #include "rtl8821cu.h"
+ 
++extern int rtw_wcp_rxagg_to;
++extern int rtw_wcp_rxagg_size;
++
+ #ifndef CONFIG_USB_HCI
+ 
+ 	#error "CONFIG_USB_HCI shall be on!\n"
+@@ -264,6 +267,11 @@ void rtl8821cu_interface_configure(PADAPTER padapter)
+ #ifdef CONFIG_USB_RX_AGGREGATION
+ 	/* according to value defined by halmac */
+ 	pHalData->rxagg_mode = RX_AGG_USB;
++	/* WCP: the longer wait from the start too (until the driver's traffic check sets it; see rtl8821cu_ops.c) */
++	if (rtw_wcp_rxagg_to > 0 && rtw_wcp_rxagg_to <= 0xFF) {
++		pHalData->rxagg_usb_timeout = (u8)rtw_wcp_rxagg_to;
++		pHalData->rxagg_usb_size = (rtw_wcp_rxagg_size > 0 && rtw_wcp_rxagg_size <= 7) ? (u8)rtw_wcp_rxagg_size : 0x05;
++	}
+ #if 0
+ 	pHalData->rxagg_usb_size = 8;
+ 	pHalData->rxagg_usb_timeout = 0x6;
+diff --git a/hal/rtl8821c/usb/rtl8821cu_ops.c b/hal/rtl8821c/usb/rtl8821cu_ops.c
+index 8e0742b..38e816d 100644
+--- a/hal/rtl8821c/usb/rtl8821cu_ops.c
++++ b/hal/rtl8821c/usb/rtl8821cu_ops.c
+@@ -34,6 +34,9 @@ void rtl8821cu_set_hw_type(struct dvobj_priv *pdvobj)
+ 	RTW_INFO("CHIP TYPE: RTL8821C\n");
+ }
+ 
++extern int rtw_wcp_rxagg_to;
++extern int rtw_wcp_rxagg_size;
++
+ static u8 sethwreg(PADAPTER padapter, u8 variable, u8 *val)
+ {
+ 	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
+@@ -55,6 +58,29 @@ static u8 sethwreg(PADAPTER padapter, u8 variable, u8 *val)
+ 			/* default setting */
+ 			pHalData->rxagg_usb_timeout = 0x20;
+ 			pHalData->rxagg_usb_size = 0x05;
++			/*
++			 * WCP: a longer wait before a USB transfer ends, so several received packets share one transfer and
++			 * one interrupt (measured on the car: ~2 interrupts per received packet at ~900 packets/s while scrolling, the
++			 * kernel at ~25 % of the CPU). Timeout unit about 32 us (the driver keeps 0x20 for ~1 ms on USB 2.0); the size stays within MAX_RECVBUF_SZ.
++			 * rtw_wcp_rxagg_to=0 keeps the driver's own 0x20 (~1 ms).
++			 */
++			if (rtw_wcp_rxagg_to > 0 && rtw_wcp_rxagg_to <= 0xFF)
++				pHalData->rxagg_usb_timeout = (u8)rtw_wcp_rxagg_to;
++			if (rtw_wcp_rxagg_size > 0 && rtw_wcp_rxagg_size <= 7)
++				pHalData->rxagg_usb_size = (u8)rtw_wcp_rxagg_size;
++		}
++		{
++			static u8 wcp_last_to = 0xFF, wcp_last_sz = 0xFF;
++			static int wcp_said;
++
++			if ((pHalData->rxagg_usb_timeout != wcp_last_to || pHalData->rxagg_usb_size != wcp_last_sz) && wcp_said < 20) {
++				wcp_said++;
++				printk(KERN_INFO "WCP: USB RX aggregation timeout 0x%02x (units of ~32 us) size %u; rx %u Mbps tx %u Mbps\n",
++				       pHalData->rxagg_usb_timeout, pHalData->rxagg_usb_size,
++				       pdvobjpriv->traffic_stat.cur_rx_tp, pdvobjpriv->traffic_stat.cur_tx_tp);
++			}
++			wcp_last_to = pHalData->rxagg_usb_timeout;
++			wcp_last_sz = pHalData->rxagg_usb_size;
+ 		}
+ 		rtw_halmac_rx_agg_switch(pdvobjpriv, _TRUE);
+ #if 0
+diff --git a/os_dep/linux/os_intfs.c b/os_dep/linux/os_intfs.c
+index 3b67ed4..4eed5a5 100644
+--- a/os_dep/linux/os_intfs.c
++++ b/os_dep/linux/os_intfs.c
+@@ -146,6 +146,11 @@ int rtw_usb_rxagg_mode = 2;/* RX_AGG_DMA=1, RX_AGG_USB=2 */
+ module_param(rtw_usb_rxagg_mode, int, 0644);
+ 
+ int rtw_dynamic_agg_enable = 1;
++/* WCP: USB RX aggregation wait (unit about 32 us; 0 = the driver's own 0x20) and size (1-7, the driver's unit; 0 = its own 5) */
++int rtw_wcp_rxagg_to = 0x60;
++module_param(rtw_wcp_rxagg_to, int, 0644);
++int rtw_wcp_rxagg_size = 0;
++module_param(rtw_wcp_rxagg_size, int, 0644);
+ module_param(rtw_dynamic_agg_enable, int, 0644);
+ 
+ /* set log level when inserting driver module, default log level is _DRV_INFO_ = 4,

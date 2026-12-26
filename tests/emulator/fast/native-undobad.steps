@@ -1,0 +1,18 @@
+# Boot gate (e), the one accepted exception: a restore is pending but BOTH undo copies are damaged, so VW's bytes cannot
+# be rebuilt. The radio must come up on the changed hmi (from flash), the
+# history says "restore impossible" with each copy's reason, and the restore stays pending (tried again at every start).
+#   rm -rf build/emu-fast/seeds/ub && sh tests/emulator/fast/seeds.sh n38-undobad build/emu-fast/seeds/ub
+#   emulator/emu-fast.py run tests/emulator/fast/native-undobad.steps --no-snapshot --opt extra=build/emu-fast/seeds/ub
+# EMULATOR ONLY.
+profile installed ui=real ramdisk=1 mode=normal prestart=1
+mem 1536
+wait log "Freeing init memory" 60
+wait page 249 120
+sh "cat /tmp/wcp-emu-prestart.log; cat /pss2/wcpui/hmi-history; /opt/dbg/busybox tail -n 12 /tmp/wcp-hmiprep.log"
+expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history" "start: restore impossible: undo copy 1 \(/opt/wcpui/hmi.undo\): [^;]+; undo copy 2 \(/pss2/wcpui/hmi.undo\): .*The changed hmi \(patched\) runs; the restore stays pending"
+expect sh "/opt/wcpui/hmiprep flash sha" "^patched sha-ok"
+expect sh "P=$(pidof hmi); [ \"$(/opt/dbg/busybox stat -L -c %i /proc/$P/exe)\" = \"$(/opt/dbg/busybox stat -c %i /opt/hmi)\" ] && echo flash-file" "^flash-file"
+expect sh "[ -e /pss2/wcpui/hmi-restore ] && echo restore-pending" "restore-pending"
+key APP
+wait page 4 20
+expect sh "pidof hmi >/dev/null && echo alive" "alive"

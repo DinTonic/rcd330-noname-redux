@@ -1,0 +1,74 @@
+title: "[Test report] "
+labels: ["test report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing in a real car. **Remove personal data before you post:** your iPhone's name,
+        Bluetooth and Wi-Fi addresses, serial numbers, the radio's own four-character code, and the line with the
+        car's Wi-Fi password. Never attach a package or any file from the radio's update.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The build row under System information (for example 1.0.0 or 1.1.0-beta.2)
+    validations:
+      required: true
+  - type: input
+    id: radio
+    attributes:
+      label: Radio
+      description: Part number, hardware and software version from System information
+      placeholder: 6RD035187B, hardware 541, software 5614
+    validations:
+      required: true
+  - type: input
+    id: dongle
+    attributes:
+      label: Dongle
+      description: Make, model and USB ID
+      placeholder: RTL8821CU, 0bda:c820
+    validations:
+      required: true
+  - type: input
+    id: iphone
+    attributes:
+      label: iPhone and iOS version
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Overall result
+      options:
+        - Works as described
+        - Works with problems
+        - Does not work
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: Install, first pairing, everyday start, cable, switches used...
+    validations:
+      required: true
+  - type: textarea
+    id: seen
+    attributes:
+      label: What you saw
+      description: What worked, what did not, how long CarPlay took to appear, sound, smoothness
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: From the SD card (wcp-logs/NNN) or the car.local download, with personal data removed. Short excerpts here, or attach the files.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I removed my iPhone's name, addresses, serial numbers and the Wi-Fi password line
+          required: true

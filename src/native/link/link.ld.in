@@ -1,0 +1,19 @@
+/* the link blob at the start of the new segment (address filled in by make-patch from link.json).
+ * Part 0 (+0x0..+LIM): code, read-only data, initialised data: the blob the patch writes.
+ * Part 1 (+LIM..+LIM+0x10000): zeroed data (.bss), NOT in the blob: hmiprep fills the whole segment with zeros and no
+ * patch line may write there (make-patch checks). The rest of the segment stays free.
+ * LIM = link.json's LINK_SIZE (make-patch fills @LIM@). */
+ENTRY(link_boot_stub)
+SECTIONS
+{
+    . = @BASE@;
+    .text : { KEEP(*(.text.stubs)) KEEP(*(.text.disc)) KEEP(*(.text.kbd)) *(.text .text.*) }   /* .text.disc: the Disconnect hooks (kept: only the patch calls them) */
+    .rodata : { *(.rodata .rodata.*) }
+    .data : { link_stats_start = .; KEEP(*(.data.link_stats)) KEEP(*(.data.link_ring)) *(.data .data.*) }   /* the ring right after the stats */
+    link_part0_end = .;
+    ASSERT(link_part0_end <= @BASE@ + @LIM@, "part 0 (code + data) over LINK_SIZE")
+    . = @BASE@ + @LIM@;
+    .bss (NOLOAD) : { link_bss_start = .; *(.bss .bss.* COMMON) link_bss_end = .; }
+    ASSERT(link_bss_end <= @BASE@ + @LIM@ + 0x10000, "part 1 (zeroed data) over 64 KiB")
+    /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) *(.note*) *(.ARM.attributes) *(.interp) *(.dynsym) *(.dynstr) *(.hash) *(.gnu.hash) }
+}

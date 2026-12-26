@@ -1,0 +1,41 @@
+#!/bin/bash
+# Builds the install package from your own VW 5614 update. It never touches a radio, a stick or a card.
+#
+#   ./build.sh                          # every stage; the update is the one .tar in firmware/
+#   FW=/path/to/update.tar ./build.sh   # the update somewhere else
+#   ./build.sh wcpd package             # only these stages (names: scripts/build-all.sh)
+#
+# Output: out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar and out/SHA256SUMS. out/ holds VW's firmware: never
+# publish it. Then scripts/quick-build.sh for fast rebuilds (docs/building.md).
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")" && pwd)
+. "$ROOT/config/pins.env"                                   # FIRMWARE_SHA256 and the source pins
+
+# The update: FW=, else the single .tar in firmware/
+if [ -z "${FW:-}" ]; then
+    shopt -s nullglob; set_fw=("$ROOT"/firmware/*.tar); shopt -u nullglob
+    [ ${#set_fw[@]} -eq 1 ] || { echo "Put exactly one 5614 update .tar in firmware/, or set FW=/path/to/update.tar" >&2; exit 2; }
+    FW=${set_fw[0]}
+fi
+[ -f "$FW" ] || { echo "no such file: $FW" >&2; exit 2; }
+FW=$(cd "$(dirname "$FW")" && pwd)/$(basename "$FW")
+
+# Refuse anything but the pinned update, before anything reads it
+if command -v sha256sum >/dev/null 2>&1; then SUM=$(sha256sum "$FW" | cut -d' ' -f1); else SUM=$(shasum -a 256 "$FW" | cut -d' ' -f1); fi
+[ "$SUM" = "$FIRMWARE_SHA256" ] || {
+    echo "refused: $FW is not the pinned 5614 update (SHA-256 $SUM, expected FIRMWARE_SHA256 in config/pins.env)" >&2; exit 3; }
+
+# The image and volume for this machine (native arm64 on Apple Silicon, amd64 elsewhere)
+case "$(uname -m)" in
+    arm64|aarch64) IMG=${IMG:-rcd330-build-native}; VOL=${VOL:-rcd330-native-build}; DF=docker/build-native.Dockerfile ;;
+    *)             IMG=${IMG:-rcd330-build};        VOL=${VOL:-rcd330-build};        DF=docker/build.Dockerfile ;;
+esac
+docker build -q -t "$IMG" -f "$ROOT/$DF" "$ROOT" >/dev/null
+docker volume inspect "$VOL" >/dev/null 2>&1 || docker volume create "$VOL" >/dev/null
+mkdir -p "$ROOT/out"
+
+docker run --rm -v "$ROOT":/work -v "$VOL":/work/build -v "$(dirname "$FW")":/fw:ro -v "$ROOT/out":/work/out \
+    -e FW="/fw/$(basename "$FW")" -w /work "$IMG" bash scripts/build-all.sh "$@"
+
+ls -l "$ROOT"/out/*.tar 2>/dev/null || true
+echo "Done. Copy only the WCPFULL .tar to a FAT32 stick and check it against out/SHA256SUMS (docs/install.md)."

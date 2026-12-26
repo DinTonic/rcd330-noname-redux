@@ -1,0 +1,275 @@
+# Native screen link: locator rules. No addresses, code words or bytes of the radio's program: only
+# imported symbol names, texts the program prints, C++/Qt class and method names, structural relations and
+# instruction classes. Every one(...) must find exactly one place in the whole program.
+
+# the whole file's SHA-256 is part of the output, so the pin (locator.pin) holds only for the one hmi it was made from
+FILE_SHA256 = file_sha256()
+
+# ======== imports (dynamic symbol names) ========
+PLT_EXEC = plt('_ZN16QCoreApplication4execEv')
+PLT_ACTIVATE = plt('_ZN11QMetaObject8activateEP7QObjectPKS_iPPv')
+PLT_LOCK = plt('pthread_mutex_lock')
+PLT_UNLOCK = plt('pthread_mutex_unlock')
+PLT_CREATE = plt('pthread_create')
+GOT_TS_READ = got('ts_read')
+GOT_SWAP = got('eglSwapBuffers')
+GOT_ACTIVATE = got('_ZN11QMetaObject8activateEP7QObjectPKS_iPPv')
+
+# ======== hook boot: main's only call into the Qt event loop ========
+HOOK_BOOT = one(callers(PLT_EXEC), 'calls of QCoreApplication::exec')
+
+# ======== hook touch: VDisplayTask's SigIgdtTouchEvent emitter (moc) ========
+MO_TOUCH = moc('VDisplayTask')
+SIG_TOUCH = mindex(MO_TOUCH, 'SigIgdtTouchEvent(')
+emit_sites = [a for a in callers(PLT_ACTIVATE) if any(lit(x) == MO_TOUCH for x in litloads(fn(a))) and any(mov(x, 2) == SIG_TOUCH for x in fwords(fn(a)))]
+HOOK_TOUCH = one(emit_sites, 'activate call with VDisplayTask meta-object and the signal index')
+EMIT = fn(HOOK_TOUCH)
+
+# ======== the graphics lock: a helper that loads the mutex and jumps to pthread_mutex_lock, next to its unlock twin ========
+unl_tails = [a for a in callers(PLT_UNLOCK, 'b') if prev(a) in litloads(fn(prev(a)))]
+igdt_touch = strfn('hmi_wrapper_igdt_touch_event')      # igdt_wrapper.cpp: the touch entry takes the graphics lock
+lock_fn = one([prev(a) for a in callers(PLT_LOCK, 'b') if prev(a) in litloads(fn(prev(a))) and any(lit(prev(u)) == lit(prev(a)) and 0 < u - a <= 16 for u in unl_tails) and any(fn(c) == igdt_touch for c in callers(prev(a)))], 'lock helper pair used by the igdt touch entry')
+MUTEX = lit(lock_fn)
+unlock_fn = one([prev(u) for u in unl_tails if lit(prev(u)) == MUTEX and 0 < u - lock_fn <= 20], 'unlock helper')
+
+# ======== hook draw: the render call inside VW's locked render wrapper ========
+# wrapper: loads MUTEX, calls pthread_mutex_lock, calls the render, ends in a jump to pthread_mutex_unlock
+draw_w = [fn(a) for a in callers(PLT_LOCK) if a - fn(a) == 12 and prev(a) - 4 in litloads(fn(a)) and lit(prev(a) - 4) == MUTEX and bls_in([a + 4]) and tail_b(a + 20) and target(a + 20) == PLT_UNLOCK]
+DRAW_WRAP = one(draw_w, 'locked render wrapper (lock, one call, unlock)')
+DRAW_SITE = DRAW_WRAP + 16
+DRAW_TO = target(DRAW_SITE)
+check callers(DRAW_TO, None) == [DRAW_SITE] and len(callers(DRAW_WRAP, None)) == 1
+DRAW_INNER = one(callees(DRAW_TO), 'the render calls one function')
+check callers(DRAW_INNER, None) == [one(bls_in(fwords(DRAW_TO), DRAW_INNER), 'scene walk call')]
+check no_aligned_refs(DRAW_TO, DRAW_WRAP, DRAW_SITE)
+
+# ======== Disconnect: VAppConnectProxy's USB-reset flag (setter by its log text) ========
+DISC_SET = strfn('VAppConnectProxy::SetAppDeviceSwitchToMeida %d')
+flag_off = one([strb(a)[2] for a in fwords(DISC_SET) if strb(a)], 'the setter stores one byte')
+dcp_recv = one([f for f in strfns('control_logic/subsystem/carplay/vcarplayproxy.cpp') if loads_str(f, 'CARPLAY_HMI_PHONE_CALL_END')], 'VCarPlayProxy message handler')
+reset_sites = [a for g in getter_byte(flag_off) for a in callers_in(g, dcp_recv)]
+HOOK_DRESET = one(reset_sites, 'call of the flag getter in the CarPlay message handler')
+DISC_GET = target(HOOK_DRESET)
+INST = target(prev(HOOK_DRESET))
+check cmpi(nxt(HOOK_DRESET), 0) == 0
+press = [a for a in callers(DISC_SET) if mov(prev(a), 1) == 1 and first_callee(fn(a)) == INST and not callers(fn(a), None) and len(aligned_refs(fn(a))) == 1]
+HOOK_DPRESS = one(press, 'setter(1) call in a vtable-only handler whose first call is the instance getter')
+DC_HANDLER = fn(HOOK_DPRESS)
+DC_VTBL = one(aligned_refs(DC_HANDLER), 'handler vtable word')
+RS = target(HOOK_DRESET + 8)
+
+# ======== keyboard (VKeypad_TextSpellerSetupPage, screen of the car name) and VDisplayTask's touch delivery ========
+vt_disp = vtable('12VDisplayTask')
+disp_mc = vslot(vt_disp, 2)               # Itanium ABI + QObject: metaObject, qt_metacast, qt_metacall
+touch_case = case(disp_mc, mindex(MO_TOUCH, 'OnIgdtTouchEvent('))
+KB_T_CALL = one(bls_in(block(touch_case)), 'the touch case calls one function')
+KB_T_FN = target(KB_T_CALL)
+KB_T = one([a for a in block(touch_case) if tail_b(a)], 'the touch case ends in b')
+KB_T_TO = target(KB_T)
+mo_kb = moc('VKeypad_TextSpellerSetupPage')
+vt_kb = vtable('28VKeypad_TextSpellerSetupPage')
+KB_MC = vslot(vt_kb, 2)
+KB_OK = one(bls_in(block(case(KB_MC, mindex(mo_kb, 'OnOkClicked(')))), 'OK case call')
+KB_BK = one(bls_in(block(case(KB_MC, mindex(mo_kb, 'OnBackBtnClicked(')))), 'Back case call')
+KB_EN = one(bls_in(block(case(KB_MC, mindex(mo_kb, 'OnMatchBtnClicked(')))), 'text-field case call')
+KB_OK_FN = target(KB_OK)
+KB_BK_FN = target(KB_BK)
+KB_EN_FN = target(KB_EN)
+KB_FILL_FN = strfn('VBTProxy::GetRadioName :%s')
+KB_FILL = one([a for a in callers(KB_FILL_FN) if loads_str(fn(a), '1SpellerSetupOnTimeOut()')], 'name copy call in the keyboard set-up')
+KB_DISP = first_callee(KB_BK_FN)
+KB_CLOSE = target(one([a for a in fwords(KB_BK_FN) if tail_b(a)], 'Back slot tail jump'))
+KB_SCR = mov(nxt(one(bls_in(fwords(KB_BK_FN), KB_DISP), 'Back slot display call')), 1)
+KB_P_MODE = one([ldrb(a)[2] for a in fwords(KB_EN_FN)[:3] if ldrb(a)], 'text-field slot reads the mode byte')
+
+# ======== settings / branch / state wrappers: locked by lock_fn / unlock_fn, classified by the engine's tag-kind test ========
+lw = lock_wrappers(lock_fn, unlock_fn)
+SET_BRANCH = one([f for f, apis in lw if len(apis) == 1 and impl_kind(first_callee(apis[0])) == ('and', 0x0f000000, 0x01000000)], 'wrapper of the kind-1 (branch) setter')
+NP_STATE = one([f for f, apis in lw if len(apis) == 1 and impl_kind(first_callee(apis[0])) == ('and', 0x0f000000, 0x03000000)], 'wrapper of the kind-3 (state) setter')
+
+# ======== phone mark (VAppConnectProxy) ========
+mk_cmp = strfn('connectManagePlistCompare %d')
+MK_RECV = strfn('VAppConnectProxy::RecieveVmfMsg: group_id')
+MK_VTBL = one([r - 12 for r in aligned_refs(MK_RECV) if w(r - 20) == 0], 'vtable with the VMF receiver in slot 3')
+check INST == first_callee(mk_cmp)
+MK_INST = lit(one(litloads(INST)[:1], 'instance getter literal'))
+check len(litloads(INST)) >= 1 and in_rw(MK_INST)   # (ordinal pick: the getter's first literal)
+lanuch = strfn('VCarPlayProxy::LanuchCarPlay() need wait')
+sk = [(c, x) for c in callers_in(lanuch, MK_RECV) for x in range(c + 4, c + 0x40, 4) if ldrb(x) and ldrb(x)[1] != 13 and any(strb(y) and strb(y)[2] == ldrb(x)[2] for y in range(x + 4, x + 20, 4))]
+SK_CALL = one([c for c, x in sk], 'LanuchCarPlay call followed by the shown-byte test')
+SK_LDRB = one([x for c, x in sk], 'the shown-byte test')
+SK_SHOWN = ldrb(SK_LDRB)[2]
+sk_pop = one([a for a in range(SK_LDRB, SK_LDRB + 0x30, 4) if bls_in([a]) and mov(prev(a), 1) is not None], 'pop-up call after the shown-byte test')
+MK_POPFN = target(sk_pop)
+
+# ======== click and audio ========
+CLICK = strfn('VAudioProxy::onSetClickCmd!')
+
+# ======== more graphics wrappers (by the tag kinds their engine function accepts; a kind set is the engine's own
+# contract: 1 branch, 2 picture, 3 state, 4/5 text, 8/9/11 dynamic variants), and the pairs between them ========
+
+SET_TINT = one([f for f, apis in lw if len(apis) == 1 and kindset(first_callee(apis[0])) == [1, 2, 3, 8, 9]], 'wrapper of the tint engine (kinds 2,8,1,3,9)')
+TXT_COLOR = one([f for f, apis in lw if len(apis) == 1 and kindset(first_callee(apis[0])) == [2, 4, 5, 8]], 'wrapper of the text-colour engine (kinds 2,8,5,4)')
+SET_TCOL = TXT_COLOR
+hide = [(f, apis[0]) for f, apis in lw if len(apis) == 2 and apis[0] == apis[1]]
+NP_HIDE = one([f for f, a in hide], 'wrapper calling the same API twice (hide)')
+hide_calls = callees(one([a for f, a in hide], 'hide API'))
+NP_SHOW = one([f for f, apis in lw if len(apis) == 1 and first_callee(apis[0]) in hide_calls and first_callee(apis[0]) == hide_calls[1]], 'wrapper whose engine call is the one hide calls between its two others (show)')
+
+# ======== live arrays: the word each setter compares before it stores (no stock getter) ========
+# pattern: two adjacent literal loads (base, offset), then a halfword load through both within 4 instructions
+def_live = lambda impl: one([(lit(l1) + lit(l2)) & 0xffffffff for l1 in litloads(impl) for l2 in [l1 + 4] if l2 in litloads(impl) and any(w(x) & 0x0ff00ff0 == 0x019000b0 for x in range(l2 + 4, l2 + 20, 4))], 'base + offset before the halfword load')
+bound_of = lambda impl: one([lit(l) for l in litloads(impl) if any(w(x) & 0x0ff0f000 == 0x01500000 and (w(x) & 0xf) == (w(l) >> 12 & 0xf) for x in range(l + 4, l + 12, 4))], 'index bound literal compared right after its load')
+br_impl = first_callee(callees(SET_BRANCH)[1])
+st_impl = first_callee(callees(NP_STATE)[1])
+BR_RAM = def_live(br_impl)
+BR_MAX = bound_of(br_impl)
+ST_RAM = def_live(st_impl)
+ST_MAX = bound_of(st_impl)
+check in_rw(BR_RAM) and in_rw(ST_RAM)
+
+# ======== text setters: the text engine compares and copies wide strings; its two locked APIs ========
+apis_of = dict(lw)
+text_impl = one([f for f in set(fns(callers(plt('wcsncmp')))) & set(fns(callers(plt('wcsncpy')))) if any(first_callee(a) == f for g, apis in lw for a in apis if a)], 'wide-string text engine behind a locked API')
+text_w = [f for f, apis in lw if any(a and first_callee(a) == text_impl for a in apis)]
+TEXT_IDS = one([v for v in rolits(text_w[0]) if in_rw(v) and all(v in rolits(f) for f in text_w)], 'the id array both text wrappers write')
+SET_TEXT_LIT = one([f for f in text_w if callers(f)], 'the text wrapper with direct callers (literal text)')
+SET_TEXT_ID = one([f for f, apis in lw if len(apis) == 1 and TEXT_IDS in rolits(f) and f not in text_w], 'the one-API wrapper writing the id array (text by id)')
+text_cmp = one(bls_in(fwords(text_impl), plt('wcsncmp')), 'the engine compares once')
+text_buf_ld = one([a for a in litloads(text_impl) if a < text_cmp and in_rw(lit(a))], 'the writable literal loaded before the compare')
+TEXT_BUF_AT = litaddr(text_buf_ld)
+TEXT_BUF = lit(text_buf_ld)
+TL = one([v for v in rolits(strfn('CreateText')) if v in rolits(first_callee(text_impl))], 'the layout table CreateText and the text engine share')
+
+# ======== frame triggers and position/scale wrappers (engine kind sets compared as multisets + a role test) ========
+fval_all = lambda e: [('b', 0) if ldrb_any(a) else ('h', mld(a)[3]) for a in fwords(e) if ldrb_any(a) or (mld(a) and mld(a)[0] == 'ldrsh')]
+fval = lambda e: fval_all(e)[:1]    # (first-match pick; counts checked below)
+eng8 = [(f, apis[0], first_callee(apis[0])) for f, apis in lw if len(apis) == 1 and kindset(first_callee(apis[0])) == [1, 2, 3, 4, 5, 8, 9, 11]]
+ALPHA_SET = one([f for f, a, e in eng8 if fval(e) == [('b', 0)]], 'kind-set-8 wrapper whose engine compares a byte (alpha)')
+ALPHA_API = apis_of[ALPHA_SET][0]
+ALPHA_IMPL = first_callee(ALPHA_API)
+xy_eng = sorted([(fval(e)[0][1], f) for f, a, e in eng8 if fval(e) and fval(e)[0][0] == 'h'])
+check len(fval_all(ALPHA_IMPL)) == 6 and sorted(len(fval_all(e)) for f, a, e in eng8 if fval(e) and fval(e)[0][0] == 'h') == [7, 9]   # (counts behind the first-match picks)
+check len(xy_eng) == 2 and xy_eng[0][0] < xy_eng[1][0]
+NP_SET_X = xy_eng[0][1]
+shared = [a for a in set(apis[0] for f, apis in lw if len(apis) == 1) if len([f for f, apis in lw if apis == [a]]) == 2]
+NP_GETXY = one([f for f, apis in lw if len(apis) == 1 and apis[0] in shared and any(mld(x) and mld(x)[0] == 'ldrh' for x in fwords(f))], 'shared-API wrapper that reads two halfwords back (get x, y)')
+NP_SET_XY = one([f for f, apis in lw if len(apis) == 1 and apis[0] in shared and any(mld(x) and mld(x)[0] == 'strh' and mld(x)[1] == 2 for x in fwords(f)) and any(mld(x) and mld(x)[0] == 'strh' and mld(x)[1] == 1 for x in fwords(f))], 'shared-API wrapper that packs its x, y arguments (set x, y)')
+fc1 = [first_callee(first_callee(apis[0])) for f, apis in lw if len(apis) == 1 and first_callee(apis[0])]
+NP_SCALE_REC = one([c for c in set(fc1) if c and fc1.count(c) == 3 and len(callers(c, None)) == 3], 'the record lookup three engines start with (its only callers)')
+NP_SCALE = one([f for f, apis in lw if len(apis) == 1 and first_callee(apis[0]) and callees(first_callee(apis[0])) == [NP_SCALE_REC]], 'the engine that only looks the record up and stores (scale)')
+glow_h = lambda f: [c for c in set(callees(f)) if in_text(c) and len(callers(c, None)) == 1 and plt('memset') in callees(c)]
+glow_fn = one([f for f in fns(callers(NP_SET_X)) if len(callers_in(NP_SET_X, f)) == 3 and glow_h(f)], 'the label fitter: moves three parts, has its own clearing helper')
+NP_GLOW8 = one(glow_h(glow_fn), 'the fitter\'s own helper that clears a buffer (only caller)')
+
+# ======== display, frame buffers, swap ========
+SWAP_CALL = one(callers(plt('eglSwapBuffers'), None), 'the only eglSwapBuffers call')
+egl = strfn('EGL init failed!')
+DISPLAY_TABLE = one([v for v in rolits(egl) if v in rolits(DRAW_INNER)], 'the table EGL set-up and the scene walk load')
+# the two frame-buffer words: EGL set-up stores one value into both, back to back (the first one loaded = A)
+fbo_pair = lambda f: [(lit(a), lit(a + 4)) for a in litloads(f) if a + 4 in litloads(f) and in_rw(lit(a)) and in_rw(lit(a + 4)) and str_(a + 8) and str_(a + 12) and str_(a + 8)[1] == (w(a) >> 12) & 15 and str_(a + 12)[1] == (w(a + 4) >> 12) & 15 and str_(a + 8)[0] == str_(a + 12)[0]]
+fbos = one(fbo_pair(egl), 'two words EGL set-up initialises together')
+FBO_A = fbos[0]
+FBO_B = fbos[1]
+check FBO_A in rolits(fn(SWAP_CALL)) and FBO_B in rolits(fn(SWAP_CALL))
+
+# ======== scene tables ========
+disp2 = one([f for f in loaders(DISPLAY_TABLE) if f not in (DRAW_INNER, egl)], 'the third function loading the display table')
+SCR_TABLE = one([v for v in rolits(DRAW_INNER) if v in rolits(disp2) and v != DISPLAY_TABLE], 'the screen table the scene walk and the frame step load')
+LAYERMAP = one([v for v in rolits(apis_of[NP_SHOW][0]) if v in rolits(one([a for f, a in hide], 'hide API'))], 'the layer map show and hide load')
+LMAP = one([v for f in loaders(LAYERMAP) for v in rolits(f) if 0 < v - LAYERMAP <= 16], 'the per-screen part of the layer map')
+HTAB = one(set([v for f in loaders(LAYERMAP) for v in rolits(f) if in_ro(v) and not in_text(v) and len(loaders(v)) == 1 and v not in (LAYERMAP, LMAP)]), 'the handler table (one loader, next to the layer map)')
+BR_INIT = one([argl(s, 1) for s in callers(plt('memcpy')) if argl(s, 0) == BR_RAM], 'the start values copied into the live branch words')
+ST_INIT = one([argl(s, 1) for s in callers(plt('memcpy')) if argl(s, 0) == ST_RAM], 'the start values copied into the live state words')
+G_RECT = strfn('GetElementRect')
+gt = tables(G_RECT)
+check len(gt) == 7
+DYN_TXT = gt[0]                       # (ordinal) the dynamic text records: the first table GetElementRect loads
+GRP_FLAGS = gt[5]                     # (ordinal) group flags, then the clip rectangles: the last two
+CLIP = gt[6]
+grp_fn = one([f for f in loaders(CLIP) if f != G_RECT], 'the other function reading the clip table')
+gft = [v for v in tables(grp_fn) if in_ro(v)]
+check gft[0] == GRP_FLAGS and gft[-1] == CLIP and len(gft) == 4
+STA_GRP = one([v for v in gft[1:-1] if loaders(v) == [grp_fn]], 'the static group records (read only there)')
+DYN_GRP = one([v for v in gft[1:-1] if v != STA_GRP], 'the dynamic group records')
+
+# ======== the stock click: the button helper "get VAudioProxy; b onSetClickCmd" ========
+AUDIO_GET = one([bl_to(a - 8) for a in callers(CLICK, 'b') if is_bl(a - 8)], 'the audio proxy getter the click helpers call before jumping to the click')
+CLICK_W = one([fn(a) for a in callers(CLICK, 'b') if is_bl(a - 8) and len(aligned_refs(fn(a))) > 16], 'the click helper stock buttons share (many vtable words)')
+AUDIO_PTR_LIT = litaddr(one(litloads(AUDIO_GET)[:1], 'the getter loads its instance word first'))
+check len(litloads(AUDIO_GET)) == 1
+DISP_SHOW = one([c for c in set(callees(disp2)) if first_callee(c) == KB_DISP], 'the frame step\'s screen helper (display instance first)')
+
+# ======== phone mark: the writer mk_set (same serial offset as mk_cmp, strcmp over the 10 records) ========
+serial_all = lambda f: [add_imm(a) + add_imm(a + 8) for a in fwords(f) if addi(a) and addi(a + 8) and addi(a + 8) < 16]
+serial = lambda f: serial_all(f)[:1]
+MK_SERIAL = one(serial(mk_cmp), 'the compare\'s serial offset')
+MK_SET = one([f for f in fns(callers(plt('strcmp'))) if f != mk_cmp and serial(f) == [MK_SERIAL] and cmpi(f) is not None], 'the other strcmp loop over the same serial, entered with a compare')
+check len(serial_all(mk_cmp)) == 1 and len(serial_all(MK_SET)) == 1   # (one serial add pair each: no pick)
+mk_ser_a = one([a for a in fwords(MK_SET) if addi(a) and addi(a + 8) and add_imm(a) + add_imm(a + 8) == MK_SERIAL], 'the writer\'s serial adds')
+mk_rec_a = one([a for a in range(mk_ser_a + 12, mk_ser_a + 40, 4) if addi(a) and bls_in([a + 4], plt('strcmp'))], 'the record serial add right before strcmp')
+MK_REC_SERIAL = add_imm(mk_rec_a)
+mk_choice_a = min([a for a in fwords(mk_cmp) if ldr(a) and ldr(a)[1] == 5 and ldr(a)[2] == MK_REC_SERIAL + 50])   # the compare's first read of the found record's choice
+check len([a for a in fwords(mk_cmp) if ldr(a) and ldr(a)[1] == 5 and ldr(a)[2] == MK_REC_SERIAL + 50]) == 6   # (ordinal pick: first of the compare's 6 reads)
+MK_REC_CHOICE = ldr(mk_choice_a)[2]
+mk_timer = one([f for f in fns(callers(MK_POPFN)) if sorted(mov(prev(a), 1) or -1 for a in callers_in(MK_POPFN, f)) == sorted(MK_POP_IDS) and any(mov(prev(c), 1) == 0 for c in callers_in(MK_SET, f))], 'the start timer: exactly the two time-out pop-ups, then a 0-write')
+MK_POP = tuple(sorted(callers_in(MK_POPFN, mk_timer)))
+check len(MK_POP) == 2 and fn(MK_POP[0]) == fn(MK_POP[1])
+mk_timer_set = one([c for c in callers_in(MK_SET, fn(MK_POP[0])) if mov(prev(c), 1) == 0], 'the timer\'s 0-write')
+MK_WHY_TIMER = mk_timer_set + 4
+MK_WHY_DISC = tuple(sorted(a + 4 for a in callers_in(MK_SET, DC_HANDLER) if mov(prev(a), 1) == 0))
+check len(MK_WHY_DISC) == 2
+MK_WHY_CANCEL = one([a for a in callers(MK_SET) if mov(prev(a), 1) == 0 and is_bl(a + 4) and target(a + 4) == KB_DISP and mov(a + 8, 1) == MK_SCR_CANCEL], '0-write then the Cancel screen') + 4
+MK_WHY_DATA = one([a for a in callers(MK_SET) if mov(prev(a), 1) == 0 and first_callee(fn(a)) == KB_DISP and mov(first_bl(fn(a)) + 4, 1) == MK_SCR_DATA], '0-write in the handler that opens the data screen first') + 4
+MK_WHY_RESFAIL = one([a for a in callers_in(MK_SET, strfn('==CARPLAY_HMI_RES_START_CARPLAY==')) if mov(prev(a), 1) == 0], '0-write in the failed RES_START handler') + 4
+
+# ======== page 113 skip: the guard words around the shown-byte test ========
+SK_STRB = one([y for y in range(SK_LDRB + 4, SK_LDRB + 20, 4) if strb(y) and strb(y)[2] == SK_SHOWN], 'the shown byte cleared after the test')
+SK_POPMOV = prev(sk_pop)
+check mov(SK_POPMOV, 1) is not None
+MK_RECV_THIS = one([a for a in fwords(MK_RECV)[:8] if movreg(a) == (5, 0)], 'the receiver keeps this in r5')
+
+# ======== VW's own keyboard: VW's Name row opens it with inst; setmode(0); inst; set8a(1); display; show(screen) ========
+name_open = one([a for f in strfns('OnBtnNameOfDeviceClicked') for a in bls_in(fwords(f), KB_DISP) if mov(a + 4, 1) == KB_SCR and is_bl(a + 8)], 'the Name row\'s open sequence')
+KB_SHOW = bl_to(name_open + 8)
+KB_SET8A = bl_to(name_open - 4)
+check mov(name_open - 8, 1) == 1 and bl_to(name_open - 12) == bl_to(name_open - 24)
+KB_INST = bl_to(name_open - 12)
+KB_SETMODE = bl_to(name_open - 16)
+check mov(name_open - 20, 1) == 0
+KB_GET8A = bl_to(max([a for a in bls_in(fwords(fn(KB_FILL)), KB_INST) if a < KB_FILL and is_bl(a + 4) and cmpi(a + 8, 0) == 1]) + 4)   # the last inst()->get() == 1 test before the name copy
+check len([a for a in bls_in(fwords(fn(KB_FILL)), KB_INST) if a < KB_FILL and is_bl(a + 4) and cmpi(a + 8, 0) == 1]) == 2   # (ordinal pick: the later of two tests)
+KB_P_TEXT = one([addi(a) for a in fwords(KB_EN_FN) if addi(a) and (w(a) >> 16) & 15 == 0 and addi(a) > KB_P_MODE], 'the text-field slot points at the page\'s text')
+
+# ======== the radio's Disconnect control: created by the App-Connect bar set-up into this+DC_SLOT ========
+dcf = strfn('1OnBtnCarlifeClicked()')
+dc_call = one([a for a in bls_in(fwords(dcf)) if any(str_(x) == (0, 4, DC_SLOT) for x in (a + 4, a + 8)) and any(mov(x, 1) == 2 for x in range(a - 20, a, 4))], 'the factory call stored into the Disconnect slot')
+dc_stm = one([x for x in range(dc_call - 0x30, dc_call, 4) if stm_sp(x) and 12 in stm_sp(x)], 'the size words pushed for the factory')
+DC_W_INSN = max([x for x in range(dc_call - 0x30, dc_stm, 4) if mov(x, 12) is not None])
+check len([x for x in range(dc_call - 0x30, dc_stm, 4) if mov(x, 12) is not None]) == 1   # (the only ip move before the push: no pick)
+pic_rec = lambda n: min(record_va('gresfiles/' + n, '<BBHhhIHHII', 0x14))
+check [len(record_va('gresfiles/' + n, '<BBHhhIHHII', 0x14)) for n in (PIC_ICON_PH, PIC_ICON_WL, PIC_GLOW)] == [1, 2, 1]   # (lowest-record pick only for the aux icon)
+TEX = one([v for v in gt if all((pic_rec(n) - v) % 24 == 0 and 0 <= pic_rec(n) - v < 24 * 0x10000 for n in (PIC_ICON_PH, PIC_ICON_WL, PIC_GLOW))], 'the picture table GetElementRect loads (24-byte records, 16-bit index)')
+
+# ======== the list's live tint words (picture branch: base + offset, then index * 4) ========
+tint_impl = first_callee(apis_of[SET_TINT][0])
+tint_bound = one([a for a in litloads(tint_impl) if is_op(a + 8, 0x0ff00fff, 0x03500402)], 'the bound load right before the picture-kind compare (kind 2)')
+TINT_MAX = lit(tint_bound)
+tint_base = one([a for a in litloads(tint_impl) if a > tint_bound][:1], 'the picture branch\'s first table load')
+check tint_base + 4 in litloads(tint_impl) and tint_base - tint_bound <= 16
+TINT_PIC = (lit(tint_base) + lit(tint_base + 4)) & 0xffffffff
+check in_rw(TINT_PIC)
+
+# ======== names the link generator reads ========
+LOCK_FN = lock_fn
+DRAW_CALLER = one(callers(DRAW_WRAP, None), 'the render wrapper has one caller')
+# bounds the scene-walk checks use (check-only: they change no output): layout ids (the text-by-id wrapper's compare),
+# group flag records (up to the clip table), dynamic groups (the alpha engine's bound); pictures: up to the next table
+TL_MAX = cmpi(one([a for a in fwords(SET_TEXT_ID) if cmpi(a)], 'the text-by-id wrapper compares its layout once'))
+NGRP_FLAGS = (CLIP - GRP_FLAGS) // 4
+TEXN = (min([v for v in gt if v > TEX]) - TEX) // 24
+check len([v for v in gt if v > TEX]) == 3   # (the next table: the lowest of three)
+DYN_IMG = gt[2]                       # (ordinal) dynamic and static picture records, static text records
+STA_IMG = gt[3]
+STA_TXT = gt[1]
+check DYN_IMG != STA_IMG and all(in_ro(v) for v in gt)

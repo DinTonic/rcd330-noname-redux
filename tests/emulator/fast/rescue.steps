@@ -1,0 +1,15 @@
+# Boot gate (d): the rescue card's result. /sysupdate/flag.ini (FLAG_UPDATE_HOST) and update_info.ini as wcp-rescue
+# writes them (seeds.sh rescue; the emulator has no SD card, the handler itself is in the rehearsal): the start runs VW's
+# updater (rcS update branch) without launch.sh and without hmi, and the updater finds and accepts the WCPFULL on the stick.
+#   rm -rf build/emu-fast/seeds/rq && sh tests/emulator/fast/seeds.sh rescue build/emu-fast/seeds/rq
+#   emulator/emu-fast.py run tests/emulator/fast/rescue.steps --no-snapshot --opt extra=build/emu-fast/seeds/rq --opt stick=update
+# EMULATOR ONLY. Stops once the package is accepted (the install itself is step 1's path).
+profile installed ui=real ramdisk=1 mode=normal
+mem 1536
+wait log "Freeing init memory" 60
+wait log "IsPackageValid\(\) ret=1 error_result=0" 150
+expect log "IsPackageValid,m_latestPackageName = /[^ ]*/std_plus_pss-6\.5inch_5614_VW_PQ_ROW_WCPFULL\.tar"
+expect nolog "IsPackageValid\(\) ret=0"
+expect sh "pidof hmi >/dev/null && echo hmi-running || echo no-hmi" "^no-hmi"
+expect sh "pidof sysupdate >/dev/null && echo sysupdate-running" "sysupdate-running"
+expect sh "/opt/dbg/busybox ps | /opt/dbg/busybox grep -v grep | /opt/dbg/busybox grep -c 'launch.sh'" "^0"

@@ -1,0 +1,38 @@
+WCP (flash space): the driver without three features the access point never uses:
+CONFIG_MP_INCLUDED (Realtek's factory test mode, "MP"), CONFIG_P2P (Wi-Fi Direct, and CONFIG_WFD (Wi-Fi Display)
+with it) and CONFIG_BR_EXT (the client-mode bridge with NAT25).
+The debug lines (CONFIG_RTW_DEBUG) and the monitor interface are kept, and so are all 55 module parameters.
+Build machine: 3061960 -> 2781664 bytes stripped, gzip 1065430 -> 959941 bytes; it imports no kernel symbol that the
+full build does not (182 of its 192). Never loaded on the radio. Full driver: WCP_DRIVER_FULL=1 scripts/build-all.sh driver.
+
+--- a/Makefile
++++ b/Makefile
+@@ -50,7 +50,7 @@
+ CONFIG_SDIO_HCI = n
+ CONFIG_GSPI_HCI = n
+ ########################## Features ###########################
+-CONFIG_MP_INCLUDED = y
++CONFIG_MP_INCLUDED = n
+ CONFIG_POWER_SAVING = y
+ CONFIG_IPS_MODE = default
+ CONFIG_LPS_MODE = default
+@@ -72,7 +72,7 @@
+ CONFIG_SIGNAL_SCALE_MAPPING = n
+ CONFIG_80211W = y
+ CONFIG_REDUCE_TX_CPU_LOADING = n
+-CONFIG_BR_EXT = y
++CONFIG_BR_EXT = n
+ CONFIG_TDLS = n
+ CONFIG_WIFI_MONITOR = y
+ CONFIG_MCC_MODE = n
+--- a/include/autoconf.h
++++ b/include/autoconf.h
+@@ -139,7 +139,7 @@
+ 	#define CONFIG_FIND_BEST_CHANNEL
+ #endif
+ 
+-#define CONFIG_P2P
++/* #define CONFIG_P2P */ /* (flash space) no P2P / Wi-Fi Direct: the access point only */
+ #ifdef CONFIG_P2P
+ 	/* The CONFIG_WFD is for supporting the Wi-Fi display */
+ 	#define CONFIG_WFD

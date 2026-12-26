@@ -1,0 +1,4 @@
+# Shown on the radio's Software update page by WCPFULL's native screen (opt/wcp/build-info, scripts/package.py).
+# github: the project's GitHub home, user or user/repository (letters, digits, "-"; "_" and "." in the repository
+# name; at most 39 characters).
+github DinTonic/rcd330-noname-redux

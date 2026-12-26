@@ -1,0 +1,15 @@
+Takes the double codelet list out of libavutil's tx (flash space). The float AAC decoder `aac` needs the float list
+(AV_TX_FLOAT_MDCT), so that one stays; nothing in the build asks for the double list, so it is left out (tx_double.o,
+~130 KiB, is never linked).
+Applied by scripts/build-all.sh (stage codecs) to the pinned FFmpeg 9.0.3 tarball.
+--- a/libavutil/tx.c
++++ b/libavutil/tx.c
+@@ -338,7 +338,6 @@
+ 
+ /* Array of all compiled codelet lists. Order is irrelevant. */
+ static const FFTXCodelet * const * const codelet_list[] = {
+     ff_tx_codelet_list_float_c,
+-    ff_tx_codelet_list_double_c,
+     ff_tx_codelet_list_int32_c,
+     ff_tx_null_list,
+ #if HAVE_X86ASM

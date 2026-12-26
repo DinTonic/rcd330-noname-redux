@@ -1,0 +1,14 @@
+# shapesum digests (tool group digest) for the 5614 hmi: salted SHA-256 over 3+ code words each; no instruction text
+dcfactory call 982581b8740a5339cf942580
+gate30 handlers 22b53eb5d22f21a0ddb0f362
+gen_addrs disc 6889ce0f369fe9c35260dda5
+gen_addrs draw c7f9f0970d84feb1bd988d86
+gen_addrs emit 95b3098354b0099159b3016b
+gen_addrs kbd ecc22bd0600870e46808b3e6
+gen_addrs live_branch cb7ee9944ec345426b05d449
+gen_addrs live_state 18c9e88e5012608f7c7fcbea
+gen_addrs tint_colour 712cb9c8ef82ebb199be4c8a
+gen_settings handlers ebc0d0758a5d96b36f0072c5
+locate alpha aba00d1960f9c25532a3ad4b
+locate mark 3b6e2072ef98bb6ebcf30d96
+mkpatch mark 06e7c41fbe43051a8184e708

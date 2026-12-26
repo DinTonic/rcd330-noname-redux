@@ -1,0 +1,35 @@
+# The early dongle start (run.sh early) on the radio's real kernel and shell, boot gate cases (no dongle here):
+# a cold start in normal mode with no dongle starts no early start, reaches the main menu and the App screen; then the
+# early start is forced from the console (the watcher's folder made by hand, as the watcher makes it): it checks the
+# modules against the install manifest, loads all five into the kernel (status 0, no oops), finds no wlan0/hci0 (no
+# dongle), ends by itself within its limits and leaves the radio answering. The dongle-present, damaged-module,
+# stuck and off-switch cases run in the rehearsal (section early) with a fake dongle: no RTL8821CU can be passed in here
+# (a personal USB stick is never passed in).
+profile installed ui=real ramdisk=1 mode=normal cpfix=1 cpwrap=1
+mem 1536
+wait log "Freeing init memory" 60
+mark booted
+wait shell 30
+wait page 249 90
+sh "cat /proc/uptime; /opt/dbg/busybox grep ' /tmp' /proc/mounts" 10
+expect sh "[ -e /tmp/wcp/early ] && echo early-there || echo no-early" "^no-early"
+expect sh "/opt/dbg/busybox grep -c 'early dongle start started' /tmp/wcp/result.log 2>/dev/null; echo end" "^(0\r?\n)?end"
+# forced: as the watcher starts it (its folder first), in the foreground here, at most 70 s
+sh "mkdir /tmp/wcp/early && ( cd / && /opt/dbg/busybox timeout 70 sh /opt/wcp/run.sh early ); echo rc $?; cat /tmp/wcp/early/done; cat /tmp/wcp/early/log" 80
+expect sh "cat /tmp/wcp/early/done" "^stopped: wlan0 no, hci0 no after 10 s"
+expect sh "r=; for m in cfg80211 bluetooth rfcomm btusb 8821cu; do set -- $(cat /tmp/wcp/early/r-$m 2>/dev/null); r=\"$r ${1:-none}\"; done; echo results$r" "^results 0 0 0 0 0\r?$"
+expect sh "ls /tmp/wcp/early/bin/8821cu.ko 2>&1" "No such file"
+expect sh "dmesg | /opt/dbg/busybox grep -c -E 'Oops|BUG:|Unable to handle'" "^0"
+expect sh "dmesg | /opt/dbg/busybox grep -c 'RTW: module init ret=0'" "^[1-9]"
+# its watchdog ended with it (nothing of it left)
+expect sh "sleep 2; echo left $(/opt/dbg/busybox pgrep -f 'run.sh [e]arly' | /opt/dbg/busybox wc -l)" "^left 0\r?$"
+# a second one in the same start: nothing (early/run is there)
+expect sh "( cd / && /opt/dbg/busybox timeout 10 sh /opt/wcp/run.sh early ); echo rc $?; /opt/dbg/busybox wc -l < /tmp/wcp/early/log" "^rc 0"
+# the shipped busybox's udhcpd takes -a MSEC (no usage text is built in): -a 200 gives no option error,
+# a made-up -Z does (the message run.sh's fallback to no -a looks for)
+expect sh "B=/opt/wcp/busybox; T=/opt/dbg/busybox; a=$($T timeout 3 $B udhcpd -a 200 -f /tmp/wcp-none.conf 2>&1 | $T grep -c -i -e 'invalid option' -e 'unrecognized option' -e Usage); z=$($T timeout 3 $B udhcpd -Z 1 -f /tmp/wcp-none.conf 2>&1 | $T grep -c -i -e 'invalid option' -e 'unrecognized option' -e Usage); echo a=$a z=$z" "^a=0 z=[1-9]"
+expect sh "pidof hmi >/dev/null && echo still answering" "still answering"
+key APP
+wait page 4 30 --soft
+expect nolog "Freeing init memory" since booted
+expect nolog "GATE: reboot asked"

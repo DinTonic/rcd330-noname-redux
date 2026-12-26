@@ -1,0 +1,120 @@
+Boot gate: the checks every build passes before it goes into a car.
+
+Purpose: after a flash and after a knob restart the radio starts to its main menu, with no hang and no boot loop, and
+the way back (Setup -> update) stays open. Everything else (wireless sessions, sound, logs, screen looks, settings,
+speed, reconnect, Siri) is tested by hand in the car.
+
+SIZE RULE: every build runs only
+  the rehearsal, install, verify-install, s3, s8 and s11 (about 6-7 min).
+Only when that code changed:
+  s9, s10a-d and the never-drew case   when hmiprep or the native part of the install (full_after.sh) changed
+  s6b                                  when the early dongle start changed
+No new standing check is added to this list without the maintainer's agreement.
+
+What the gate covers:
+  a  the install through the radio's updater (stock members unchanged, our after-script steps, the space check)
+  b  the radio starts to its main menu after a restart, in normal mode and with the card switches of the start path
+  c  nothing in launch.sh, boot.sh, run.sh or the watcher can block, hang or loop the start; never an automatic restart
+  d  Setup -> update stays reachable (the way back to stock or to the next build)
+  e  hmi starts when our hmi patch is in use (VW's /opt/hmi changed on flash), and falls back to the radio's own hmi
+     (every fallback is VW's own hmi, with nothing of ours loaded into it)
+  f  the Wi-Fi/Bluetooth driver modules load without crashing the kernel
+  g  the radio's cable CarPlay start path still runs
+
+1. Build and rehearsal (Docker, one build at a time)
+
+   scripts/quick-build.sh --full
+     runs tests/rehearse.sh in parallel groups (plain sh), plus the start-path groups again under BusyBox 1.20.2
+     (the radio's own shell, build/bb120):
+       plain   safestart | normal verify | early | install lines boot watch archive diag realbin | limits package full space
+               report | wphones
+       1.20.2  safestart | normal verify | early | boot diag watch archive limits | wphones install lines full report
+     what each section covers:
+       install lines boot watch archive diag realbin   a b c f (the install, launch.sh lines, boot.sh, the watcher,
+                                                        archives and modules checked before use, the real ARM busybox)
+       limits package full space report                 a c (time limits, pid checks, WCPFULL member by member, the
+                                                        space check, the report that cannot hang the install)
+       wphones                                          b c d e (the one start line, launch.sh run whole: vmf,
+                                                        hal_init, sysupdate, mfid, pwr_agent bare whatever hmiprep
+                                                        returns)
+       normal verify                                    b c f (normal mode on/off, the card switches, the stat record
+                                                        never lets a changed module through)
+       early                                            b c f (early dongle start: one insmod per module, a damaged
+                                                        module, no dongle, the off switch, a stuck one)
+       safestart                                        b c e g (safe start, early start order, the carplay_App race
+                                                        poller and its safety net, a hung watcher)
+     Passes only with 0 FAIL, every run ended, and the 1.20.2 runs present (a missing build/bb120 fails the rehearsal).
+
+   Host checks inside the normal build (no extra command): scripts/package.py and scripts/package_full.py (stock members
+   byte for byte, AP_VER, manifest, <= 6144 KiB), src/plugin/build.sh's link checks, hmiprep's host test (through
+   src/wcp-multi/build.sh), wcp-racecalm's tests, the wcp-vmf glibc check.
+   Run by hand when src/plugin/ changed (no build script runs them yet; a first run may show old failures):
+     sh src/plugin/test/run_host_test.sh; FW=<5614 update> sh src/plugin/test/run_cps_test.sh; sh src/plugin/test/run_cm_test.sh
+
+2. Emulator (native Mac emulator; lock order: Docker lock first, then the emulator lock; steps 1-2 hold Docker until
+   the layers are cached). Every run is a cold boot: --no-snapshot on every run.
+
+   E="emulator/emu-fast.py"; F=tests/emulator/fast; S=build/emu-fast/seeds
+   (one fresh seed folder per run: seeds.sh refuses a folder that is not empty, so each line removes it first)
+
+   Standing set: steps 1, 2, 3, 8 and 11 (with the rehearsal above).
+   step  command                                                                    covers
+   1     $E install                                                                 a
+   2     $E verify-install                                                          a
+   instance 1
+   3     $E run $F/boot.steps --no-snapshot                                         b c f g
+   6b    $E run $F/early.steps --no-snapshot                                        c f  (only when the early
+         dongle start changed: no early start without a dongle; one forced on the real kernel: 5 modules load, it
+         ends by itself, the radio answers)
+   instance 2 (RCD330_EMU_INSTANCE=2)
+   (each native seed has a prestart script that emu-fast.py's --opt prestart=1 runs in launch.sh right before our
+    start line: hmiprep apply install as the WCPFULL install does it, then an earlier start's leftovers)
+   8     rm -rf $S/nat && sh $F/seeds.sh n38 $S/nat && $E run $F/native.steps --no-snapshot --opt extra=$S/nat
+                                                                                    b e     changed hmi on flash, undo twice, verdict GOOD
+   9     rm -rf $S/cr && sh $F/seeds.sh n38 $S/cr && $E run $F/native-crash.steps --no-snapshot --opt extra=$S/cr
+                                                                                    e       crash: VW's file back on flash
+   10a-d rm -rf $S/rs && sh $F/seeds.sh n38-restore $S/rs && $E run $F/native-restore.steps --no-snapshot --opt extra=$S/rs
+         rm -rf $S/ub && sh $F/seeds.sh n38-undobad $S/ub && $E run $F/native-undobad.steps --no-snapshot --opt extra=$S/ub
+         rm -rf $S/kl && sh $F/seeds.sh n38-killed $S/kl && $E run $F/native-killed.steps --no-snapshot --opt extra=$S/kl
+         rm -rf $S/rq && sh $F/seeds.sh rescue $S/rq && $E run $F/rescue.steps --no-snapshot --opt extra=$S/rq --opt stick=update
+                                                                                    d e     restore start (VW's bytes in
+                                                                                            RAM, flash restored), both
+                                                                                            undo copies damaged ("restore
+                                                                                            impossible"), flash job killed
+                                                                                            (VW's file), wcp-rescue
+         (steps 9 and 10a-d, and the never-drew case: only when hmiprep or the native part of the install changed;
+          seeds n38-cut, n38-undo1 and n38-nv are kept for those builds)
+   11    install case: this build installed by the radio's updater over the previous build's native state (that
+         build's emulator install + VW's hmi changed by its own hmiprep, the native switch, its record, both undo
+         copies); read from the install console: after-script 0, native on, /opt/hmi = the independently computed
+         changed file (the patch's "result" line)                                   a e
+   (stick=update in steps 6 and 10d = a clone of the stick this package's install used; "install" keeps it with the
+    state)
+
+   Kept suites, outside the standing set:
+   4     $E run $F/boot.steps --no-snapshot --opt cpdelay=5                         c g  (the lost carplay_App race)
+   5     $E run $F/hmi-stuck.steps --no-snapshot                                    c
+   6     $E run $F/update-menu.steps --no-snapshot --opt stick=update               d
+   7     rm -rf $S/ss && sh $F/seeds.sh safe-start $S/ss && $E run $F/safe-start.steps --no-snapshot --opt extra=$S/ss
+                                                                                    b c
+
+   A step that fails for the first time may be the step's text, not the build: read the console log before changing
+   code. Checks marked --warn in a suite only note a WARN until their first run shows they read right; the gate suites
+   have no --warn check left, and a new --warn needs a written reason beside it.
+   What the suites check beyond the main menu (hard checks): bt alive (one live process, not a zombie; also in the
+   safe start), connect_mgr alive with wcpcm mapped in normal mode, the shutdown pass with status 0 exactly (step 3
+   only; SKIP with cpdelay=5), the watcher count skips run.sh's own subshells (same command line, parent run.sh) and
+   zombies (the emulator's init does not reap orphans, so an unreaped "[launch.sh]" is expected); the native
+   suites read this boot's line in /pss2/wcpui/hmi-history; update-menu: no flag.ini before
+   the taps, the checked package is the WCPFULL, flag.ini exactly FLAG_UPDATE_HOST.
+
+What the gate does not cover (on purpose or because the emulator cannot): our device plug-in bound in the emulator
+(EINVAL on the initramfs; the cable path through our wrapper is covered in the car and by the rehearsal), the 8821cu
+probe with a real dongle (manual: tests/desk-test/desk-test.sh, for builds that change kernel/patches/1*), a real
+iPhone, the VIP's self-reset, and anything about sessions, sound, screens' looks or logs. The shutdown pass of a knob
+restart (rcS stop runs launch.sh again) is in the rehearsal and in the last step of boot.steps.
+
+Not in the gate (kept): wcpd's host unit tests, WCP_CARGO_TEST=1 scripts/build-all.sh wcpd_audio (or cargo test
+--release [--features codecs] in src/wcpd/, inside the container; the codecs ones need stage_codecs' host half).
+
+Rough time: the whole standing set (rehearsal to s11) about 6-7 min, with both emulator instances in parallel.

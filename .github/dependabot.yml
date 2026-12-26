@@ -1,0 +1,11 @@
+# Dependency updates as pull requests into develop.
+version: 2
+updates:
+# No cargo updates: src/wcpd depends on carplay-iap2-core by path into the ./carplayd checkout (config/pins.env,
+# scripts/fetch-deps.sh), which Dependabot cannot fetch, so it could not resolve the crate graph. Crate updates are made
+# by hand (cargo update in the build image, then the full build and the boot gate).
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: monthly

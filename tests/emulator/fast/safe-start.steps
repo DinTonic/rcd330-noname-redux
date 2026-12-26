@@ -1,0 +1,28 @@
+# Boot gate (b/c/e), the safe start, the last link of the no-bootloop chain: after two starts in a row that
+# went off with hmi still "stuck" (record stuck2 in /pss2/wcp/hmi), the next start binds nothing and starts no
+# wireless (run.sh's SAFE START), and the radio reaches its main menu and the App screen (there is no screen
+# add-on marker or check.sh). The state is seeded through an extra= folder:
+#   tests/emulator/fast/seeds.sh safe-start <folder>
+#   emulator/emu-fast.py run tests/emulator/fast/safe-start.steps --no-snapshot --opt extra=<folder>
+# cpfix=1 only (no cpwrap): in a safe start run.sh makes no
+# CarPlay start in order, so the stock start_carplay.sh is the one that runs.
+# (The rehearsal's safestart section checks the same decision with stand-ins.)
+# EMULATOR ONLY.
+profile installed ui=real ramdisk=1 mode=normal cpfix=1
+mem 1536
+wait log "Freeing init memory" 60
+mark booted
+wait page 249 90
+wait sh "/opt/dbg/busybox grep -q 'SAFE START' /pss2/wcp/log/summary.txt" 60
+sh "/opt/dbg/busybox tail -n 6 /pss2/wcp/log/summary.txt; cat /pss2/wcp/hmi; ls /tmp/wcp 2>&1 | /opt/dbg/busybox head -n 20" 10
+# nothing bound: no connect_mgr filter (and so no plug-in or CarPlay start in order: run.sh binds all three or none)
+expect sh "echo cm $(cat /tmp/wcp/wcpbind.log 2>/dev/null | /opt/dbg/busybox grep -c 'cm: on')" "cm 0"
+# (c) the radio's bt runs in the safe start too (one live process, not a zombie)
+expect sh "k=0; for p in $(pidof bt); do [ \"$(/opt/dbg/busybox awk '{print $3}' /proc/$p/stat 2>/dev/null)\" = Z ] || k=$((k+1)); done; echo bt $k" "^bt 1\r?$"
+key APP
+wait page 4 30
+expect sh "pidof hmi >/dev/null && echo alive" "alive"
+# the watcher's record: this start was the safe one, and hmi came up in it
+wait sh "/opt/dbg/busybox grep -q '^safe-up ' /pss2/wcp/hmi" 40
+expect nolog "Freeing init memory" since booted
+expect nolog "GATE: reboot asked"

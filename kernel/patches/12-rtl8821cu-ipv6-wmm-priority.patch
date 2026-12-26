@@ -1,0 +1,31 @@
+WCP: the WMM queue for IPv6 frames too. The driver picks a frame's queue from the IPv4 TOS only; the
+iPhone reaches the radio over IPv6 link-local addresses, so every frame went out best-effort. With this, the
+traffic class picks the queue the same way (precedence: class >> 5), and wcpd's touch and timing sockets
+(IPV6_TCLASS 0xC0) go out in the voice queue. Unmarked frames (class 0) stay best-effort, as before.
+
+diff --git a/core/rtw_xmit.c b/core/rtw_xmit.c
+index dd121d1..bed20eb 100644
+--- a/core/rtw_xmit.c
++++ b/core/rtw_xmit.c
+@@ -1195,6 +1195,21 @@ static void set_qos(_pkt *pkt, struct pkt_attrib *pattrib)
+ 		/*		UserPriority = (ntohs(ip_hdr.tos) >> 5) & 0x3; */
+ 		UserPriority = tos_to_up(ip_hdr.tos);
+ 	}
++	else if (pattrib->ether_type == 0x86DD) {
++		/*
++		 * WCP: IPv6 too (the iPhone reaches the radio over IPv6 link-local addresses): the traffic class
++		 * (the 8 bits after the 4-bit version) picks the WMM queue exactly as the IPv4 TOS above, so the
++		 * translator's marked touch and timing packets go out in the voice queue.
++		 */
++		struct pkt_file ppktfile;
++		struct ethhdr etherhdr;
++		u8 ip6[2];
++
++		_rtw_open_pktfile(pkt, &ppktfile);
++		_rtw_pktfile_read(&ppktfile, (unsigned char *)&etherhdr, ETH_HLEN);
++		_rtw_pktfile_read(&ppktfile, ip6, 2);
++		UserPriority = tos_to_up((u8)(((ip6[0] & 0x0f) << 4) | (ip6[1] >> 4)));
++	}
+ 	/*
+ 		else if (pattrib->ether_type == 0x888e) {
+ 

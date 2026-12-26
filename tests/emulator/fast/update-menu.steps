@@ -1,0 +1,47 @@
+# Boot gate (d), the way back: with our package installed, holding Setup still opens the radio's update menu and the
+# updater accepts a package on the stick (a clone of the stick this package's install used, kept by emu-fast.py
+# install with the state: the same WCPFULL). It stops at the
+# updater's package check; nothing is flashed (the emulator ends there; emu-fast.py puts its files back).
+#   emulator/emu-fast.py run tests/emulator/fast/update-menu.steps --no-snapshot --opt stick=update
+# The same build on the stick passes the check (update-test/README.md: the same build on the stick).
+# Taps: Software update -> Update software -> the release -> Are you sure -> Continue -> Next (checked with a
+# hand-made stick image and with stick=update).
+# EMULATOR ONLY.
+profile installed ui=real ramdisk=1 mode=normal
+mem 1536
+wait log "Freeing init memory" 60
+wait page 249 90
+sleep 8
+# no update flag before the taps: the one checked at the end is written by this run's updater
+expect sh "ls /sysupdate/flag.ini 2>&1" "No such file"
+key SETUP 6
+sleep 4
+shot 1-setup-hold
+tap 400 100
+sleep 3
+shot 2-software-update
+tap 400 100
+sleep 4
+shot 3-update-software
+tap 210 438
+sleep 6
+shot 4-select-release
+tap 400 100
+sleep 5
+shot 5-are-you-sure
+tap 210 438
+sleep 6
+shot 6-are-you-sure
+tap 210 438
+sleep 8
+shot 7-after-continue
+tap 590 438
+sleep 10
+shot 8-after-next
+# the package the updater checked is the WCPFULL on the stick, and its final check line says ret=1
+expect log "IsPackageValid,m_latestPackageName = /[^ ]*/std_plus_pss-6\.5inch_5614_VW_PQ_ROW_WCPFULL\.tar"
+expect log "IsPackageValid\(\) ret=1 error_result=0 FLAG ="
+expect nolog "IsPackageValid\(\) ret=0"
+# the updater then marks the next start as an update start (update-test/README.md: FLAG_UPDATE_HOST). After
+# this it may ask for a reboot (emu.sh's stub only reports it as "GATE: reboot asked": allowed here, it is the updater)
+expect sh "cat /sysupdate/flag.ini" "^FLAG_UPDATE_HOST\r?$"

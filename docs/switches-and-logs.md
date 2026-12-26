@@ -1,0 +1,98 @@
+# Card switches, settings files and logs
+
+Nothing needs a card to turn on: after the flash, wireless CarPlay (at every start, with the dongle in), the native
+App-Connect screen and the settings page are on. Cards are for turning things off, for tuning, and for logs.
+
+The radio looks at an SD card at each start and whenever a card goes in. Nothing on a card is ever run. Use a FAT32
+card with the lock switch up (unlocked): a locked card is seen, but nothing can be written to it, so a switch that
+acts once cannot be marked as used.
+
+## Switches
+
+Empty files at the root of the card. "Once" = it acts one time and is renamed to `<name>.done` (the setting it made is
+kept on the radio, so the card can come out).
+
+| File | Effect | Acts |
+|---|---|---|
+| `wcp-off` | Wireless CarPlay off at once and at every start, also after a flash. On again: Wireless > **Turn on** on the screen | Once |
+| `wcp-nativeui-off` | The radio's own screen program (no Phones/Wireless buttons) from the next start, and the radio's own file put back on flash. Wireless CarPlay keeps working. A flash of a build with a different native screen tries it again | Once |
+| `wcp-stockhmi` | The same as `wcp-nativeui-off` | Once |
+| `wcp-settingspage-off` / `wcp-settingspage` | The settings page off / on from the next start. Every flash turns it on | Once |
+| `wcp-resetsettings` | Deletes the settings made on the settings page; phones and the Wi-Fi password are kept | Once |
+| `wcp-pagehook-off` / `wcp-pagehook` | The native screen writes its texts inside the radio's own drawing step (on) or on its own next check (off). Acts within about 2 seconds. Every flash turns it on | Once |
+| `wcp-vwkbd-off` / `wcp-vwkbd` | The Car name row and the use of the radio's keyboard for it off / on. Every flash turns it on | Once |
+| `wcp-carname.txt` | Not empty: its first line becomes the car's Bluetooth and CarPlay name (empty line = back to RCD 330 Air XXXX). For when the keyboard is not wanted | Once |
+| `wcp-oldname` / `wcp-oldname-off` | The early names (Bluetooth `RCD330 AIR`, Wi-Fi `RCD330-TEST`) from the next start / this radio's own names again. Wins over the car name | Once |
+| `wcp-noracecalm` | The calming of the radio's SD-card watcher is not done while a card with this file is in | While the card is in |
+| `wcp-rescue` | The next start (two knobs) runs the radio's updater from the USB stick without the screen program; see [recovery.md](recovery.md). Renamed to `wcp-rescue.used`; `wcp-rescue.txt` says what happened | Once |
+
+Files of test builds before 1.0.0 (for example `wcp-normal`, `wcp-test`, `wcp-nativeui`, `wcp-faststart`) are
+ignored: the summary log gets one "no longer used" line, and nothing is renamed.
+
+## Settings files
+
+Small text files at the root of the card. Whenever the radio looks at a **settings card** it **copies these files
+from it** and uses them **from the next start**. A settings card is one that carries at least one file this build
+still acts on: one of the settings files below, or one of the switches above. On a settings card, a settings file
+that is not on it is dropped from the radio, so the card looked at last is the whole truth.
+
+Any other card changes nothing: an empty card, a card with only this project's logs (`wcp-logs/`, `wcp-status.txt`)
+or used switches (`*.done`, `*.used`), a card with only old files of test builds, or a music or navigation card. A
+flash clears the stored copies (the card in the slot is read again at the next start). Each file may be at most
+4 KiB; a bigger one is not taken.
+
+| File | Contents |
+|---|---|
+| `wcp-ap.txt` | One word per line: `ch36`, `ch40`, `ch44` or `ch48` (first 5 GHz channel; 44 is the default), `narrow` (no 80 MHz try, 20 MHz), `open` (no password: a diagnostic only, CarPlay will not connect), `keepawake` (experimental: a small packet to the iPhone every 20 ms while its screen is still; `keepawake<ms>`, `keepawakesilent`, `keepawakevo` vary it) |
+| `wcp-standby.txt` | Seconds the session, Wi-Fi and Bluetooth are kept after the car is switched off (0-3600; default 120) |
+| `wcp-country.txt` | Two-letter Wi-Fi country for the driver and the access point (default `GB`) |
+| `wcp-country-wait.txt` | Milliseconds the access point waits for the channel list after setting the country (0-5000; default 300) |
+| `wcp-audio.txt` | Sound offered to the iPhone and the decoders (default `opus`; also `pcm`, `pcm-typed`, plus tuning words read by `src/wcpd/src/translate/audio.rs`) |
+| `wcp-video.txt` | Video buffer sizes and thread priority (tuning; read by `src/wcpd/src/translate/media.rs`) |
+| `wcp-earlydongle-off` | (empty) No early dongle start: the dongle's drivers start later in the start-up, as before |
+| `wcp-carname-off` | (empty) Your own car name is not used |
+| `wcp-namelive-off` | (empty) A Bluetooth rename waits until no iPhone is connected |
+
+A value from a settings file wins over the settings page, which shows it as "(settings card)".
+
+## Logs on an SD card
+
+Leave any SD card in the radio. Every start gets its own folder, `wcp-logs/001`, `wcp-logs/002`, ... (at most 50 MiB in
+all; the oldest go first). The card is written only outside a wireless session, so a session's logs reach the card
+after it ends (or at the next start).
+
+The same logs have two sets of names: on the SD card (`wcp-….txt`) and in the `car.local` download (`….log`).
+
+| On the card | In the download | Contents |
+|---|---|---|
+| `wcp-result.txt` | `result.log` | The start step by step: file checks, the dongle, the access point, standby, the card, timings |
+| `wcp-pairing.txt` | `wcpd.log` | The translator: Bluetooth pairing, iAP2, the Wi-Fi hand-over, phones, names |
+| `wcp-translate.txt` | `translate.log` | The CarPlay session: AirPlay, video and audio statistics every 2 seconds, stutter details |
+| `wcp-screen.txt` | `screen.log` | Video frames per second, cable and wireless |
+| `wcp-vmf.txt` | `vmf.log` | The messages between the translator and the radio's screen software |
+| `wcp-wifi.txt`, `wcp-dhcp.txt` | `hostapd.log`, `udhcpd.log` | Phones joining the access point, and their addresses |
+| `wcp-bt.txt` | `bt.log` | The radio's own Bluetooth program |
+| `wcp-load.txt`, `wcp-cpu.txt`, `wcp-irq.txt`, `wcp-threads.txt` | `load.log`, `cpu.log`, `irq.log`, `threads.log` | How busy the radio is, and how its programs are scheduled |
+| `wcp-power.txt` | `power.log` | Standby and wake |
+| `wcp-boot.txt`, `wcp-bind.txt`, `wcp-plugin.txt` | `boot.log`, `wcpbind.log`, `devplugin.log` | The start-up hook and the CarPlay plug-in |
+| `wcp-native.txt` | | The native screen: its start, verdict and events |
+| `wcp-status.txt` | `wcp-status.txt` | A few lines per card event |
+| `radio-summary.txt` | `radio/summary.txt` | The radio's own short record of every start and event (kept on the radio) |
+| | `radio/history.txt` | Each start's early steps (kept on the radio) |
+| `radio-phones.txt` | | The native screen's stored state and its history |
+| `prev-*.log.gz` | `previous-drive/` | The previous start's logs |
+
+## Logs over Wi-Fi: `car.local`
+
+While wireless CarPlay runs, open **`http://car.local`** (or `http://192.168.43.1`) in Safari on the iPhone and tap
+**Download logs**: this start, the previous drive (kept on the radio) and the newest folders of the SD card, in one
+file. AirDrop it to a computer.
+
+The page only reads: it cannot change anything on the radio, and it answers only on the dongle's own Wi-Fi. Password
+files are never part of the download. It can be turned off on the settings page.
+
+## Before you share logs
+
+The logs hold personal data: your iPhone's name, its Bluetooth and Wi-Fi addresses, the dongle's address, serial
+numbers, the radio's own four-character code, and **a line with the car's Wi-Fi password**. Replace them (for example
+with `XX`) before you share a log anywhere.

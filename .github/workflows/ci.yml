@@ -1,0 +1,114 @@
+# CI: only what needs no file from Volkswagen. The full build, the rehearsal, the emulator boot gate and the desk
+# test need your own VW update (and a Mac for the emulator): they stay a local step before a pull request.
+#
+# Not run on GitHub yet. wcpd builds against lvalen91/carplayd at CARPLAYD_COMMIT (config/pins.env), checked out
+# into ./carplayd by scripts/fetch-deps.sh carplayd: src/wcpd/Cargo.toml takes carplay-iap2-core from that checkout by
+# path, and src/wcpd/src/main.rs compiles three of its Bluetooth modules from it, so a git dependency alone would not do.
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wcpd-test:
+    name: wcpd tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: lvalen91/carplayd at CARPLAYD_COMMIT (config/pins.env)
+        run: sh scripts/fetch-deps.sh carplayd
+      - name: Rust 1.91 (as the build image)
+        run: |
+          rustup toolchain install 1.91 --profile minimal
+          rustup default 1.91
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src/wcpd/target
+          key: wcpd-${{ hashFiles('src/wcpd/Cargo.lock') }}
+      - name: cargo test --release --locked
+        working-directory: src/wcpd
+        run: cargo test --release --locked
+
+  host-tests:
+    name: host tests (hmiprep, wcp-racecalm)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: hmiprep host test (made-up screen program, no VW file)
+        run: |
+          T=$(mktemp -d)
+          python3 -I src/hmiprep/test/mkfake.py "$T/fake-hmi"
+          gcc -O1 -Wall -Wextra -Werror -DHMIPREP_TEST -DHMI_SIZE=4096 \
+              -DHMI_SHA256="\"$(sha256sum < "$T/fake-hmi" | cut -d' ' -f1)\"" \
+              -o "$T/hmiprep-host" src/hmiprep/hmiprep.c
+          HMIPREP_HOST="$T/hmiprep-host" HMIPREP_FAKE="$T/fake-hmi" bash src/hmiprep/test/host_test.sh
+      - name: ARM cross compiler (for wcp-racecalm's site finder test)
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-arm-linux-gnueabi
+      - name: wcp-racecalm host tests
+        run: XCC=arm-linux-gnueabi-gcc sh src/wcp-racecalm/test/run_tests.sh
+
+  scripts:
+    name: script syntax
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: shell syntax (bash -n for bash scripts, sh -n for the rest)
+        shell: bash
+        run: |
+          rc=0
+          while IFS= read -r -d '' f; do
+            case "$(head -n1 "$f")" in
+              *bash*) bash -n "$f" || { echo "bash -n failed: $f"; rc=1; } ;;
+              *)      sh -n "$f"   || { echo "sh -n failed: $f"; rc=1; } ;;
+            esac
+          done < <(git ls-files -z '*.sh')
+          exit $rc
+      - name: shellcheck (advice only)
+        continue-on-error: true
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q shellcheck
+          git ls-files -z '*.sh' | xargs -0 shellcheck -S warning
+      - name: python compile check
+        run: |
+          export PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache"
+          git ls-files -z '*.py' | xargs -0 python3 -m py_compile
+
+  # TODO(publish): the link source is public (src/native/link), but its host harness (test/host_test.c) is not in this
+  # repository yet, and it compiles against the headers the locator generates from a screen program. Enable once the
+  # harness has a fake-header mode.
+  link-host-test:
+    name: native link host test
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: host harness
+        run: |
+          W=src/native/link; T=$(mktemp -d)
+          gcc -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-format-truncation \
+              -DLINK_DISC_LATCH_MS=3000 -I"$W" -Isrc/wcpui \
+              "$W/core.c" "$W/list.c" "$W/page.c" "$W/mark.c" "$W/kbd.c" "$W/test/host_test.c" -o "$T/host" -lpthread
+          "$T/host"
+
+  # TODO(publish): enable once the locator has a rules-only check (syntax, every rule names one site, no numeric
+  # address in the rules). src/native/locator/lint.py needs your own hmi, so it runs in every native build instead.
+  locator-rules:
+    name: locator rules lint
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -I src/native/locator/locate.py --check-rules src/native/locator/rules.loc

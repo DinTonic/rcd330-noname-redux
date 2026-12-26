@@ -1,0 +1,108 @@
+# Boot gate: a cold start of the
+# installed package in normal mode reaches the main menu, hmi starts, the App screen opens, the radio's
+# CarPlay start path runs (carplay_App's CarPlayCreate reaches carplayd; a bug seen on a real radio was that it
+# never came), the radio's programs stay up, nothing reboots (no second kernel start; no "GATE: reboot asked" from
+# emu.sh's reporting reboot stub, as the native emulator ignores a real reboot), and the dongle's drivers load into the
+# radio's kernel.
+# Cold boot every run (no snapshot: the bugs it guards against are at start-up). cpfix=1: carplayd gets the variable _
+# as the radio's shell gives it (without it carplayd dies at start in the emulator and this gate means nothing).
+# What the emulator cannot show: our device plug-in is not bound here (wcpbind: EINVAL on the initramfs), so the
+# gate is the stock plug-in's "Sending Device Activate" line (printed inside CarPlayCreate), not devplugin.log;
+# carplayd then dies on a mutex assertion after ActivateNetwork (emulator only, no usb0), so no TCP 5000 check.
+# There is no dongle either, so run.sh's normal-mode handler (unpack, modules, wcpd) never starts: the last steps load
+# the drivers by hand, with run.sh's order and options. A "knob restart" here is this cold start; the radio's shutdown
+# pass (rcS stop runs launch.sh again) is checked by the rehearsal, and once more by the last step here (as
+# update-test/cardtest-reboot.sh does it).
+# Runs of the gate (tests/emulator/fast/boot-gate.txt): as it is, and with --opt cpdelay=5 (the lost race).
+# Options: --opt load=<1|2|3> (busy loops from the shell's start),
+#          --opt cpdelay=<s> (carplayd started that late: the lost race, as seen on a real radio), --opt cpwrap=0 (the stock
+#          start order, for older packages without it: --opt pkg=<sha> --opt cpwrap=0).
+# cpwrap=1 is the radio's CarPlay start in order (wcpbind cp: carplay_App only once carplayd listens, at most
+# 3 s; on the radio a bind mount, here the same bytes in the image). cpdelay=2: the wait absorbs it (no lost race, no
+# restart); cpdelay=5: the wait ends after 3 s, carplay_App misses carplayd and run.sh's safety net restarts it.
+# Race margin: console "[IPC] Server started" (carplayd) vs "[IPC] Accepted connection" (carplay_App's connect).
+profile installed ui=real ramdisk=1 mode=normal cpfix=1 cpwrap=1
+mem 1536
+wait log "Freeing init memory" 60
+mark booted
+wait shell 30
+?load=1 sh "for i in 1; do (while :; do :; done) & done; echo started" 5
+?load=2 sh "for i in 1 2; do (while :; do :; done) & done; echo started" 5
+?load=3 sh "for i in 1 2 3; do (while :; do :; done) & done; echo started" 5
+wait page 249 90
+# a WCPFULL install with the native screen off leaves VW's /opt/hmi byte-identical (SHA-256 = VW's 5614 file) and no record
+expect sh "/opt/wcpui/hmiprep flash sha; [ -e /opt/wcpui/hmi.rec ] && echo record || echo no-record" "^stock sha-ok\r?\nno-record"
+wait log "CARPLAY_HMI_NOTIFY_INITIALIZATION_COMPLETE" 120 --soft
+?cpdelay= wait log "Sending Device Activate" 30 --soft
+?cpdelay=2 wait log "Sending Device Activate" 30 --soft
+# cpdelay=5: the first carplay_App misses carplayd; run.sh's safety net (race poller, watcher) restarts it
+# about 20 s after its start: CarPlayCreate then comes late
+?cpdelay=5 wait log "Sending Device Activate" 90
+sh "cat /proc/uptime; for p in $(pidof carplayd carplay_App); do echo $p $(cat /proc/$p/comm) state $(/opt/dbg/busybox awk '{print $3}' /proc/$p/stat) threads: $(ls /proc/$p/task 2>/dev/null); done" 10
+expect log "RecieveVmfMsg: group_id = 195, event_id = 16"
+expect log "RecieveVmfMsg: group_id = 195, event_id = 22"
+?cpdelay= expect nolog "CPIPCClient\] status: -1"
+?cpdelay=2 expect nolog "CPIPCClient\] status: -1"
+expect log "Sending Device Activate"
+# the start in order: the wait line's result (wcpbind.log), and the script as carplay_App's start ran it
+?cpwrap=1 sh "/opt/dbg/busybox grep -h 'cpwait\|cp:' /tmp/wcp/wcpbind.log; /opt/dbg/busybox grep -c WCPCPS-WAIT-1 /opt/start_carplay.sh" 10
+?cpwrap=1 expect sh "/opt/dbg/busybox grep -h cpwait: /tmp/wcp/wcpbind.log" "cpwait: carplayd (listens on TCP 3722 after|NOT listening)"
+?cpdelay=2 expect sh "/opt/dbg/busybox grep -h cpwait: /tmp/wcp/wcpbind.log" "cpwait: carplayd listens on TCP 3722 after [0-9]+ ms"
+?cpdelay=5 expect sh "/opt/dbg/busybox grep -h cpwait: /tmp/wcp/wcpbind.log" "cpwait: carplayd NOT listening on TCP 3722 after 3[0-9][0-9][0-9] ms"
+# run.sh's race poller: decided (listen / connected / create / timeout) and when; the safety net only with cpdelay=5
+sh "cat /proc/uptime; cat /tmp/wcp-race; /opt/dbg/busybox head -n 4 /tmp/wcp-race.log" 10
+sh "/opt/dbg/busybox tail -n +5 /tmp/wcp-race.log" 10
+expect sh "cat /tmp/wcp-race" "^(listen|connected|create|timeout) up=[0-9.]+"
+# (start in order: "listen", or "connected" when carplay_App connected before the poller's next look, 250 ms)
+?cpwrap=1 expect sh "cat /tmp/wcp-race" "^(listen|connected) up=[0-9.]+"
+?cpdelay= expect sh "/opt/dbg/busybox grep -c 'cpwatch: carplay_App started again' /tmp/wcp-race.log" "^0"
+?cpdelay=2 expect sh "/opt/dbg/busybox grep -c 'cpwatch: carplay_App started again' /tmp/wcp-race.log" "^0"
+?cpdelay=5 expect sh "cat /tmp/wcp-race.log" "cpwatch: carplay_App started again"
+# (the wait ended before carplayd listened, so the restart comes 1 s after carplayd listens, not 20 s later)
+?cpdelay=5 expect sh "cat /tmp/wcp-race.log" "carplay_App missed carplayd; restarted 1 s after carplayd listens"
+?cpdelay=5 expect sh "cat /tmp/wcp-race.log" "connected to carplayd now \(after 1 restart"
+# no power-mode logger, no nice 19 for anything of ours; the watcher's record of hmi's start (the emulator's
+# stand-in for the GPU evidence: /tmp/wcp-hmi-up once hmi's first page shows) says "up"
+expect sh "ls /tmp/wcp-clamp.log 2>&1" "No such file"
+expect sh "/opt/dbg/busybox grep -c 'nice 19' /tmp/wcp-race.log" "^0"
+wait sh "/opt/dbg/busybox grep -q '^up ' /pss2/wcp/hmi" 20
+sh "cat /pss2/wcp/hmi; /opt/dbg/busybox grep -h -e 'graphics' -e 'paired-device' -e 'SAFE' /pss2/wcp/log/summary.txt | /opt/dbg/busybox tail -n 4" 10
+expect sh "cat /pss2/wcp/hmi" "^up [0-9a-f]{8} up=[0-9.]+ /tmp/wcp-hmi-up"
+# (boot gate) the App screen opens from the main menu (there is no screen add-on)
+key APP
+wait page 4 30 --soft
+# (boot gate) the radio's own programs are up (bt among them); boot.sh and launch.sh have ended; no
+# wcpbind step hit its time limit; our dongle filter is inside connect_mgr (wcpbind cm, every start in normal mode);
+# nothing rebooted (a second kernel start in the console, or a reboot asked). Hard checks. A process counts only when it is there and not a zombie
+# (the emulator's init never reaps: state Z), and a name with two live processes fails.
+expect sh "m=; for n in hmi pwr_agent connect_mgr carplay_App bt; do k=0; for p in $(pidof $n); do [ \"$(/opt/dbg/busybox awk '{print $3}' /proc/$p/stat 2>/dev/null)\" = Z ] || k=$((k+1)); done; [ $k = 1 ] || m=\"$m $n:$k\"; done; echo missing:${m:-none}" "^missing:none\r?$"
+# (the emulator's /sbin/init never reaps the ended launch.sh, which stays as a zombie "[launch.sh]"
+#  (state Z, parent 1); ended processes are not counted)
+expect sh "echo boot.sh $(/opt/dbg/busybox ps -o stat,args | /opt/dbg/busybox grep -v '^ *Z' | /opt/dbg/busybox grep -c '[w]cp/boot.sh') launch.sh $(/opt/dbg/busybox ps -o stat,args | /opt/dbg/busybox grep -v '^ *Z' | /opt/dbg/busybox grep -c '[l]aunch.sh')" "^boot.sh 0 launch.sh 0\r?$"
+expect sh "echo limits $(cat /tmp/wcp/boot.log 2>/dev/null | /opt/dbg/busybox grep -c 'took more than')" "^limits 0\r?$"
+expect sh "echo bootlog $(cat /tmp/wcp/boot.log 2>/dev/null | /opt/dbg/busybox wc -l)" "bootlog [1-9]"
+# (c) normal mode binds the dongle filter into connect_mgr: wcpbind says so, and the live connect_mgr (the RAM copy's
+# start script) has wcpcm mapped
+?mode=normal expect sh "/opt/dbg/busybox grep -h 'cm: on' /tmp/wcp/wcpbind.log" "cm: on"
+?mode=normal expect sh "P=$(pidof connect_mgr); echo maps $(/opt/dbg/busybox grep -c wcpcm /proc/$P/maps)" "^maps [1-9][0-9]*\r?$"
+expect nolog "Freeing init memory" since booted
+expect nolog "GATE: reboot asked"
+# (boot gate f) the dongle's drivers load into the radio's kernel as run.sh loads them
+# (same order, same 8821cu options; no dongle here, so the drivers only register): each insmod status 0, the driver's
+# own init line, the shell still answers
+?cpdelay= sh "mkdir -p /tmp/wx && /opt/dbg/busybox tar -xzf /opt/wcp/wifi.tar.gz -C /tmp/wx 8821cu.ko && ls -l /tmp/wx/8821cu.ko" 60
+?cpdelay= expect sh "r=; for m in cfg80211 bluetooth rfcomm btusb; do insmod /opt/wcp/fast/$m.ko > /tmp/wx/$m.out 2>&1; r=\"$r $?\"; done; insmod /tmp/wx/8821cu.ko rtw_country_code=GB rtw_power_mgnt=0 rtw_ips_mode=0 rtw_enusbss=0 rtw_vht_enable=2 > /tmp/wx/8821cu.out 2>&1; r=\"$r $?\"; echo all rc$r; cat /tmp/wx/*.out" "^all rc 0 0 0 0 0\r?$"
+?cpdelay= expect sh "dmesg | /opt/dbg/busybox grep -c 'RTW: module init ret=0'" "^[1-9]"
+?cpdelay= expect sh "dmesg | /opt/dbg/busybox grep -c -E 'Oops|BUG:|Unable to handle'" "^0"
+?cpdelay= wait shell 30
+?cpdelay= expect sh "pidof hmi >/dev/null && echo still answering" "still answering"
+# (boot gate c) the shutdown pass of a knob restart: rcS stop runs launch.sh again. It must end with
+# status 0 (a time-limit kill is 143, other kills 137 or the like: all fail) and leave at most one watcher of ours. Hard
+# check. Last step: it starts radio programs again. Runs in step 3
+# only (?cpdelay=: SKIP with --opt cpdelay=5).
+?cpdelay= expect sh "( cd /opt && /opt/dbg/busybox timeout 20 ./launch.sh >/dev/null 2>&1 ); r=$?; [ $r = 143 ] && echo TIMEOUT || echo ended rc $r" "^ended rc 0\r?$"
+# (watchers: run.sh processes whose parent is not a run.sh, not zombies; run.sh's own background subshells carry the
+#  same command line (seen: pids 764/765 with parent 663, the one watcher) and are not counted)
+# (pgrep's list joined with spaces first: with one pid per line the " $L " match never sees the parent, so a
+#  subshell alive at the look would count as a second watcher; the hmi-wait subshell may still run then)
+?cpdelay= expect sh "sleep 2; L=$(echo $(/opt/dbg/busybox pgrep -f 'opt/wcp/[r]un.sh')); n=0; for p in $L; do set -- $(/opt/dbg/busybox awk '{print $3, $4}' /proc/$p/stat 2>/dev/null); [ $# = 2 ] && [ $1 != Z ] || continue; case \" $L \" in *\" $2 \"*) ;; *) n=$((n+1)) ;; esac; done; echo watchers $n" "^watchers [01]\r?$"

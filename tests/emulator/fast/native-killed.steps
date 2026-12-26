@@ -1,0 +1,14 @@
+# Boot gate (e): the flash job killed while it writes its temporary file (as the install's time limit would): VW's
+# /opt/hmi untouched (SHA-256 = VW's 5614 file), no record, the start is VW's hmi (no add-on).
+#   rm -rf build/emu-fast/seeds/kl && sh tests/emulator/fast/seeds.sh n38-killed build/emu-fast/seeds/kl
+#   emulator/emu-fast.py run tests/emulator/fast/native-killed.steps --no-snapshot --opt extra=build/emu-fast/seeds/kl
+# EMULATOR ONLY.
+profile installed ui=real ramdisk=1 mode=normal prestart=1
+mem 1536
+wait log "Freeing init memory" 60
+wait page 249 120
+wait sh "pidof hmi >/dev/null && pidof pwr_agent >/dev/null" 30
+expect sh "cat /tmp/wcp-emu-prestart.log" "killed at part=[0-9]+"
+expect sh "/opt/wcpui/hmiprep flash sha" "^stock sha-ok"
+expect sh "[ ! -e /opt/wcpui/hmi.rec ] && echo no-record" "no-record"
+expect sh "pidof hmi >/dev/null && echo alive" "alive"

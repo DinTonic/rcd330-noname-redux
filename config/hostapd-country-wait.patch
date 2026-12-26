@@ -1,0 +1,76 @@
+WCP: the radio has no CRDA, so hostapd's wait for the kernel's channel list after setting the country
+always ran its full 5 s. WCP_COUNTRY_WAIT_MS (0..5000 ms) shortens it; unset = stock. Logs how the wait ended.
+Applied by scripts/build-all.sh (stage hostapd) to Ubuntu 24.04's wpa 2.10 source, in a copy.
+
+--- a/src/ap/hostapd.c	2026-12-18 09:44:05.670749001 +0000
++++ b/src/ap/hostapd.c	2026-12-18 09:44:05.776136543 +0000
+@@ -1527,6 +1527,19 @@
+ }
+ 
+ 
++/* WCP (VW RCD 330 wireless CarPlay): how long the country wait took, for the log */
++static struct os_reltime wcp_wait_start;
++
++static unsigned int wcp_wait_ms(void)
++{
++	struct os_reltime now, diff;
++
++	os_get_reltime(&now);
++	os_reltime_sub(&now, &wcp_wait_start, &diff);
++	return diff.sec * 1000 + diff.usec / 1000;
++}
++
++
+ static void channel_list_update_timeout(void *eloop_ctx, void *timeout_ctx)
+ {
+ 	struct hostapd_iface *iface = eloop_ctx;
+@@ -1540,6 +1553,8 @@
+ 	 * It is possible that the existing channel list is acceptable, so try
+ 	 * to proceed.
+ 	 */
++	wpa_printf(MSG_INFO, "wcp: country wait ended after %u ms: time limit (no channel list update from the kernel)",
++		   wcp_wait_ms());
+ 	wpa_printf(MSG_DEBUG, "Channel list update timeout - try to continue anyway");
+ 	setup_interface2(iface);
+ }
+@@ -1550,6 +1565,8 @@
+ 	if (!iface->wait_channel_update || initiator != REGDOM_SET_BY_USER)
+ 		return;
+ 
++	wpa_printf(MSG_INFO, "wcp: country wait ended after %u ms: the kernel updated the channel list",
++		   wcp_wait_ms());
+ 	wpa_printf(MSG_DEBUG, "Channel list updated - continue setup");
+ 	eloop_cancel_timeout(channel_list_update_timeout, iface, NULL);
+ 	setup_interface2(iface);
+@@ -1616,9 +1633,30 @@
+ 			   previous_country, country);
+ 
+ 		if (os_strncmp(previous_country, country, 2) != 0) {
++			/*
++			 * WCP: the radio has no CRDA, so the kernel never answers
++			 * the country request and the stock wait always ran its full
++			 * 5 s. WCP_COUNTRY_WAIT_MS (0..5000) shortens it; unset or
++			 * invalid: the stock 5 s. The path after the wait is the
++			 * same as the stock time limit's.
++			 */
++			unsigned int wait_ms = 5000;
++			const char *w = getenv("WCP_COUNTRY_WAIT_MS");
++
++			if (w && *w) {
++				char *end;
++				unsigned long v = strtoul(w, &end, 10);
++
++				if (*end == '\0' && v <= 5000)
++					wait_ms = v;
++			}
++			os_get_reltime(&wcp_wait_start);
++			wpa_printf(MSG_INFO, "wcp: country %s set (was %s); waiting up to %u ms for the kernel's channel list",
++				   country, previous_country, wait_ms);
+ 			wpa_printf(MSG_DEBUG, "Continue interface setup after channel list update");
+ 			iface->wait_channel_update = 1;
+-			eloop_register_timeout(5, 0,
++			eloop_register_timeout(wait_ms / 1000,
++					       (wait_ms % 1000) * 1000,
+ 					       channel_list_update_timeout,
+ 					       iface, NULL);
+ 			return 0;

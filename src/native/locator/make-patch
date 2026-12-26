@@ -1,0 +1,99 @@
+#!/bin/bash
+# make-patch <VW's hmi> <hmi.patch to write>: the native screen's patch, made at build time from YOUR OWN copy of the
+# radio's hmi program (taken from VW's 5614 update by src/hmiprep/build.sh, which calls this as its locator).
+#
+#   1. locate.py finds every position the native screen needs (rules.loc, derive.loc; our scene data in screens.loc).
+#      Every rule must hit exactly once, and the result must hash to locator.pin (the known 5614 hmi), or nothing is made.
+#      lint.py then checks that no located value or stock word is in any file of this repository, or nothing is made.
+#   2. the generators (gen/) make the scene parts, the guards and the link's headers from that output; code shapes are
+#      checked by digest (shapesum.py, shapes.txt).
+#   3. the native link (C sources in $HMI_LINK_SRC) is compiled for the radio (ARM) against those headers.
+#   4. mkpatch.py, join.py and ship.py put the parts together as one hmiprep patch.
+#
+# Nothing of VW's is stored in this folder: positions and the link's addresses exist only in a temporary folder while
+# this runs, and in the patch it writes. Exit status != 0 = no patch: the build goes on with VW's own screen and says why.
+#
+# Settings (environment):
+#   HMI_LINK_SRC  the native link's source folder (core.c, link.ld.in, stubs.S, ...)
+#                 default: src/native/link in this checkout
+#   HMI_WCPUI     the shared screen headers the link is built with (default: src/wcpui/ in this checkout)
+#   LINK_CC       the ARM compiler (default arm-linux-gnueabi-gcc-9, as in the build image)
+set -euo pipefail
+[ $# = 2 ] || { echo "usage: make-patch <VW's hmi> <hmi.patch to write>" >&2; exit 2; }
+HMI=$1; OUTP=$2
+D=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$D/../../.." && pwd)
+LINK=${HMI_LINK_SRC:-$ROOT/src/native/link}
+LIVE=${HMI_WCPUI:-$ROOT/src/wcpui}
+CC=${LINK_CC:-arm-linux-gnueabi-gcc-9}
+TOOLS=${CC%gcc*}
+PY="python3 -I -B"
+no() { echo "make-patch: $*: NO native screen in this build (VW's own screen)" >&2; exit 1; }
+
+[ -f "$HMI" ] || no "no hmi file at $HMI"
+[ -f "$LINK/core.c" ] && [ -f "$LINK/link.ld.in" ] && [ -f "$LINK/stubs.S" ] || no "no native link source at $LINK (set HMI_LINK_SRC)"
+WCPUI=$LIVE
+# the shared headers, in the order of the patch's '# wcpui' line (the rehearsal recomputes it from src/wcpui)
+WCPUI_FILES="panel.h npop.h npanel.h early.h derive.py buildinfo.h skip113.h"
+for f in $WCPUI_FILES; do [ -f "$WCPUI/$f" ] || no "no $WCPUI/$f"; done
+command -v "$CC" >/dev/null || no "no ARM compiler $CC (run inside the build image)"
+command -v gcc >/dev/null || no "no host gcc"
+
+
+T=$(mktemp -d /tmp/make-patch.XXXXXX); trap 'rm -rf "$T"' EXIT
+O=$T/out; mkdir -p "$O/settings" "$T/o" "$T/wcpui"
+for f in $WCPUI_FILES; do cp "$WCPUI/$f" "$T/wcpui/$f"; done
+(cd "$T/wcpui" && sha256sum $WCPUI_FILES > SNAPSHOT.sha256)   # ship.py reads the names and hashes the files from here
+step() { echo "make-patch: $*"; }
+
+step "1. locate"
+$PY "$D/locate.py" "$HMI" "$D/screens.loc" "$D/rules.loc" "$D/derive.loc" --pin "$D/locator.pin" \
+    --json "$O/locate.json" --hand "$O/hand.txt" --quiet || no "the locator failed (a rule did not hit exactly once, or the pin)"
+
+step "1b. lint: no number from VW's file in the repository ($ROOT)"
+$PY "$D/lint.py" "$HMI" "$ROOT" || no "lint.py found a value that comes from VW's file in the repository (list above; take it out)"
+
+step "2. generators"
+{
+    $PY "$WCPUI/derive.py" "$HMI" "$O/hand.txt" "$O/hmi_gen.h" &&
+    $PY "$D/gen/gen_stage1.py" "$HMI" "$O/locate.json" "$O" --ours &&
+    $PY "$D/gen/gen_phones.py" "$HMI" "$O/locate.json" "$O" &&
+    $PY "$D/gen/gen_settings.py" "$HMI" "$O/locate.json" "$O/settings" &&
+    cp "$O/settings/hmi_page.h" "$O/hmi_page.h" &&
+    $PY "$D/gen/gate30.py" "$HMI" "$O/locate.json" "$O/gate30.patch" &&
+    $PY "$D/gen/dcfactory.py" "$HMI" "$O/locate.json" "$O/dcfactory.patch" &&
+    $PY "$D/gen/gen_addrs.py" "$HMI" "$O/locate.json" "$O" "$O/stage1-ours.json" "$O/phones.json" "$O/phones.patch"
+} || no "a generator failed"
+
+step "3. the native link (ARM)"
+CF="-std=gnu11 -Os -marm -march=armv7-a -mfloat-abi=soft -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-stack-protector \
+    -fno-asynchronous-unwind-tables -fno-unwind-tables -ffunction-sections -fdata-sections -fno-common -fomit-frame-pointer \
+    -U_FORTIFY_SOURCE -Wall -Wextra -Werror -Wno-unused-function -I$LINK -I$WCPUI -I$O"
+for f in core list page os_hmi mini mark kbd; do $CC $CF -c "$LINK/$f.c" -o "$T/o/$f.o" || no "the link's $f.c does not compile"; done
+$CC $CF -c "$LINK/stubs.S" -o "$T/o/stubs.o" || no "the link's stubs.S does not assemble"
+BASE=$($PY -c "import json,sys; print(hex(json.load(open(sys.argv[1]))['SEG_VA']))" "$O/link.json")
+LIM=$($PY -c "import json,sys; print(json.load(open(sys.argv[1]))['LINK_SIZE'])" "$O/link.json")
+sed -e "s/@BASE@/$BASE/g" -e "s/@LIM@/$(printf '%#x' "$LIM")/g" "$LINK/link.ld.in" > "$O/link.ld"
+$CC -nostdlib -static -no-pie -Wl,--gc-sections -Wl,--build-id=none -Wl,-T,"$O/link.ld" -o "$O/link.elf" \
+    "$T/o/stubs.o" "$T/o/core.o" "$T/o/list.o" "$T/o/page.o" "$T/o/os_hmi.o" "$T/o/mini.o" "$T/o/mark.o" "$T/o/kbd.o" -lgcc \
+    || no "the link does not link"
+"${TOOLS}objcopy" -O binary "$O/link.elf" "$O/link.bin"
+"${TOOLS}nm" -n "$O/link.elf" > "$O/link.nm"
+SZ=$(stat -c %s "$O/link.bin")
+[ "$SZ" -le "$LIM" ] || no "the link blob ($SZ bytes) is bigger than its part ($LIM)"
+[ -z "$("${TOOLS}nm" -u "$O/link.elf")" ] || no "the link has undefined symbols"
+"${TOOLS}readelf" -rW "$O/link.elf" | grep -q "There are no relocations" || no "the link blob has relocations"
+printf '#include "link.h"\n#include <stdio.h>\nint main(void) { printf("%%u\\n", (unsigned)(sizeof(struct link_stats) / 4)); return 0; }\n' > "$T/nw.c"
+gcc -I"$LINK" -I"$WCPUI" -o "$T/nw" "$T/nw.c" || no "link_stats size"
+NW=$("$T/nw")
+[ "$NW" -le 128 ] || no "link_stats has $NW words (run.sh reads at most 128)"
+
+step "4. patch"
+{
+    $PY "$D/gen/mkpatch.py" "$O/link.json" "$O/link.bin" "$O/link.nm" "$HMI" "$O/link.patch" "$O/hmi_gen.h" &&
+    $PY "$D/gen/join.py" "$O/link.patch" "$O/stage1-ours.patch" "$O/dcfactory.patch" "$O/phones.patch" \
+        "$O/settings/settings.patch" "$O/gate30.patch" "$O/joined.noresult" &&
+    $PY "$D/gen/ship.py" "$O/joined.noresult" "$HMI" "$O/link.nm" "$NW" "$T/wcpui" "$T/hmi.patch"
+} || no "the patch could not be put together"
+[ -s "$T/hmi.patch" ] || no "empty patch"
+cp "$T/hmi.patch" "$OUTP.tmp.$$" && mv "$OUTP.tmp.$$" "$OUTP"
+step "written $OUTP ($(stat -c %s "$OUTP") bytes, sha256 $(sha256sum "$OUTP" | cut -c1-16)...)"

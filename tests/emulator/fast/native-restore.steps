@@ -1,0 +1,29 @@
+# Boot gate (e): a start while VW's hmi must go back (a restore pending: marker /pss2/wcpui/hmi-restore) and the
+# changed file is still on flash. hmiprep go rebuilds VW's bytes in RAM from the flash + the undo (5614 SHA-256 checked),
+# binds them, pwr_agent starts (VW's own screen; no add-on), and VW's file goes back onto the flash in the background. Seeds:
+#   n38-restore   marker only
+#   n38-cut       marker + a cut restore's .part (power gone during the last restore): removed, restore done now
+#   n38-undo1     marker + undo copy 1 damaged: copy 2 used (--opt case=undo1)
+#   n38-nv        no marker: the last native start ended before its verdict and its screen never drew,
+#                 one such before it: this start restores (--opt case=nv); n38-nvdr (screen drew) is native.steps case=nvdr
+#   rm -rf build/emu-fast/seeds/rs && sh tests/emulator/fast/seeds.sh n38-restore build/emu-fast/seeds/rs
+#   emulator/emu-fast.py run tests/emulator/fast/native-restore.steps --no-snapshot --opt extra=build/emu-fast/seeds/rs
+# EMULATOR ONLY.
+profile installed ui=real ramdisk=1 mode=normal prestart=1 phones="Anna s iPhone,iPhone von Jurgen"
+mem 1536
+wait log "Freeing init memory" 60
+wait page 249 120
+sh "cat /tmp/wcp-emu-prestart.log; cat /pss2/wcpui/hmi-history; /opt/dbg/busybox tail -n 12 /tmp/wcp-hmiprep.log"
+expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history" "start: VW.s hmi rebuilt in RAM from the flash \+ undo copy [12] and bound in [0-9]+ ms"
+?case=nv expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history" "2 native starts in a row ended before their verdict without the screen ever drawing: counted as bad"
+?case=nv expect sh "echo \"$(cat /pss2/wcpui/hmi-bad) $([ ! -e /pss2/wcpui/nativeui ] && echo nativeui-gone)\"" "^patch=[0-9a-f]{64} 2 native starts.* nativeui-gone"
+?case=undo1 expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history" "undo copy 2 and bound"
+# a restore start = VW's screen: hmi runs VW's bytes
+expect sh "P=$(pidof hmi); S=$(/opt/dbg/busybox stat -L -c %s /proc/$P/exe); K=$(/opt/wcpui/hmiprep version | /opt/dbg/busybox sed 's/.*known hmi \([0-9]*\) bytes.*/\1/'); [ \"$S\" = \"$K\" ] && echo vw-bytes" "vw-bytes"
+wait sh "/opt/dbg/busybox grep -q 'flash: VW.s hmi back on /opt/hmi' /pss2/wcpui/hmi-history" 120
+expect sh "/opt/wcpui/hmiprep flash sha" "^stock sha-ok"
+expect sh "[ ! -e /opt/wcpui/hmi.rec ] && [ ! -e /pss2/wcpui/hmi-restore ] && [ ! -e /opt/hmi.wcp-part ] && echo clean" "clean"
+expect sh "P=$(pidof hmi); S=$(/opt/dbg/busybox stat -L -c %s /proc/$P/exe); K=$(/opt/wcpui/hmiprep version | /opt/dbg/busybox sed 's/.*known hmi \([0-9]*\) bytes.*/\1/'); [ \"$S\" = \"$K\" ] && echo vw-bytes" "vw-bytes"
+key APP
+wait page 4 20
+expect sh "pidof hmi >/dev/null && echo alive" "alive"

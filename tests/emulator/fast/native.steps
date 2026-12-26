@@ -1,0 +1,26 @@
+# Boot gate (e): the native screen = VW's /opt/hmi CHANGED ON FLASH. The seed (seeds.sh n38) switches it on
+# (nativeui) and its prestart script runs "hmiprep apply install" in launch.sh right before our start line (emu-fast.py
+# --opt prestart=1), as the WCPFULL install does it on the radio. Then: the flash holds the changed file (SHA-256 = the
+# record's), the undo data twice, pwr_agent starts after hmiprep (no add-on exists), hmi runs the file from flash
+# (no copy, nothing bound), the App screen opens, the verdict is GOOD.
+#   rm -rf build/emu-fast/seeds/n38 && sh tests/emulator/fast/seeds.sh n38 build/emu-fast/seeds/n38
+#   emulator/emu-fast.py run tests/emulator/fast/native.steps --no-snapshot --opt extra=build/emu-fast/seeds/n38
+# EMULATOR ONLY (nothing here has run on the radio; the emulator's root is always writable: the remount path is not run).
+profile installed ui=real ramdisk=1 mode=normal prestart=1 phones="Anna s iPhone,iPhone von Jurgen"
+mem 1536
+wait log "Freeing init memory" 60
+wait page 249 120
+sh "cat /tmp/wcp-emu-prestart.log; cat /pss2/wcpui/hmi-history; /opt/dbg/busybox tail -n 12 /tmp/wcp-hmiprep.log"
+expect sh "/opt/wcpui/hmiprep flash sha" "^patched sha-ok"
+expect sh "[ -s /opt/wcpui/hmi.rec ] && [ -s /opt/wcpui/hmi.undo ] && /opt/dbg/busybox cmp -s /opt/wcpui/hmi.undo /pss2/wcpui/hmi.undo && [ ! -e /opt/hmi.wcp-part ] && echo undo-twice" "undo-twice"
+expect sh "/opt/dbg/busybox grep 'flash: the changed hmi written over /opt/hmi' /pss2/wcpui/hmi-history" "in [0-9]+ ms"
+expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history | /opt/dbg/busybox grep -q 'start: native screen: the changed hmi from flash (patched), no copy' && echo native-start" "native-start"
+?case=nvdr expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history | /opt/dbg/busybox grep -q 'start 0badb00f ended without a verdict .* after the screen had drawn: not counted' && echo nvdr-not-counted" "^nvdr-not-counted"
+expect sh "P=$(pidof hmi); [ \"$(/opt/dbg/busybox stat -L -c %i /proc/$P/exe)\" = \"$(/opt/dbg/busybox stat -c %i /opt/hmi)\" ] && echo flash-file binds $(/opt/dbg/busybox grep -c ' /opt/hmi ' /proc/mounts)" "^flash-file binds 0"
+expect sh "set -- $(/opt/dbg/busybox grep '^segment ' /opt/wcpui/hmi.patch); A=$(printf %08x $((0x$2))); E=$(printf %08x $((0x$2 + 0x$3))); P=$(pidof hmi); /opt/dbg/busybox grep -q ^$A-$E' rwxp ' /proc/$P/maps && echo segment-mapped" "^segment-mapped"
+key APP
+wait page 4 20
+expect sh "pidof hmi >/dev/null && echo alive" "alive"
+wait sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history | /opt/dbg/busybox grep -q 'verdict [GB]'" 120
+expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history" "verdict GOOD"
+expect sh "/opt/wcpui/hmiprep flash sha" "^patched sha-ok"

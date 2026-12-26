@@ -1,0 +1,194 @@
+# The add-on header's recipe: every value src/wcpui/derive.py writes into hmi_gen.h, from the
+# located positions (rules.loc) and our scene data (screens.loc). No addresses and no code words; the
+# small offsets below are shape offsets inside functions the rules located.
+# locate.py --hand writes the flat hand file (values + guard words) that the unchanged src/wcpui/derive.py reads.
+section hand
+
+# ---- the graphics lock, the frame trigger (alpha) of a group, the swap
+MUTEX = MUTEX
+check jump(lock_fn + 4) == plt('pthread_mutex_lock')
+check literal(lock_fn + 12) == MUTEX and jump(lock_fn + 16) == plt('pthread_mutex_unlock')
+guard lock_fn, 6
+ALPHA_SET = ALPHA_SET
+check [call(ALPHA_SET + 12), call(ALPHA_SET + 24), call(ALPHA_SET + 32)] == [lock_fn, ALPHA_API, lock_fn + 12]
+guard ALPHA_SET, 11
+check call(ALPHA_API + 8) == ALPHA_IMPL and literal(ALPHA_API + 16) == MUTEX
+DIRTY = MUTEX + low12(ALPHA_API + 24)
+guard ALPHA_API, 9
+idx = INFO_TAG & 0xffff
+check INFO_TAG & 0x40000000 and not (INFO_TAG >> 24) & 0xf
+check idx <= literal(ALPHA_IMPL + 0x1c)
+check shape('alpha', [(ALPHA_API + 24, 1), (ALPHA_IMPL + 0x54, 1), (EMIT + 0x28, 1)])
+galpha = lambda i: literal(ALPHA_IMPL + 0x44) + ((i + add_imm(ALPHA_IMPL + 0x48) + add_imm(ALPHA_IMPL + 0x4c)) << 4) - low12(ALPHA_IMPL + 0x54)
+INFO_ALPHA = galpha(idx)
+check in_rw(INFO_ALPHA)
+guard ALPHA_IMPL, 36
+guard ALPHA_IMPL + 0x1c + 8 + low12(ALPHA_IMPL + 0x1c), 1
+guard ALPHA_IMPL + 0x44 + 8 + low12(ALPHA_IMPL + 0x44), 1
+guard ALPHA_IMPL + 0x34 + 8 + low12(ALPHA_IMPL + 0x34), 1
+check call(SWAP_CALL) == plt('eglSwapBuffers')
+guard SWAP_CALL, 1
+NLAYERS = byte(DISPLAY_TABLE)
+LAYERS = word(DISPLAY_TABLE + 12)
+check 8 <= NLAYERS <= 64 and in_rw(LAYERS)
+guard DISPLAY_TABLE, 4
+FBO_A = FBO_A
+FBO_B = FBO_B
+check in_rw(FBO_A) and in_rw(FBO_B)
+GOT_TS_READ = slot('ts_read')
+GOT_SWAP = slot('eglSwapBuffers')
+icon = max(record('gresfiles/img_btn_tuner_main_cb_send_n_icon_ovg.bin', '<BBHhhIHHII', 0x14), key=lambda r: r[6] * r[7])
+check icon[0] == 0x41 and icon[1] & 0x7f == 2
+ICON_W = icon[6]
+ICON_H = icon[7]
+ICON_SIZE = icon[5]
+check galpha(idx) == INFO_ALPHA
+check APPCP_TAG & 0x40000000 and not (APPCP_TAG >> 24) & 0xf and (APPCP_TAG & 0xfffff) <= literal(ALPHA_IMPL + 0x1c)
+check SWUPD_TAG & 0x40000000 and not (SWUPD_TAG >> 24) & 0xf and (SWUPD_TAG & 0xfffff) <= literal(ALPHA_IMPL + 0x1c)
+check SYSINFO_TAG & 0x40000000 and not (SYSINFO_TAG >> 24) & 0xf and (SYSINFO_TAG & 0xfffff) <= literal(ALPHA_IMPL + 0x1c)
+APPCP_ALPHA = galpha(APPCP_TAG & 0xfffff)
+SWUPD_ALPHA = galpha(SWUPD_TAG & 0xfffff)
+SYSINFO_ALPHA = galpha(SYSINFO_TAG & 0xfffff)
+check in_rw(APPCP_ALPHA) and in_rw(SWUPD_ALPHA) and in_rw(SYSINFO_ALPHA)
+ALPHA_BASE = galpha(0)
+GROUP_MAX = literal(ALPHA_IMPL + 0x1c)
+check galpha(1) - galpha(0) == ALPHA_STRIDE and in_rw(ALPHA_BASE)
+
+# ---- App-Connect's screen records (16 bytes: count word, path list, -, root list)
+SCR_A_REC = SCR_TABLE + SCR_APPCONN * 16
+SCR_P_REC = SCR_TABLE + SCR_APPCP * 16
+nguard SCR_A_REC, 4
+nguard SCR_P_REC, 4
+check byte(SCR_A_REC + 2) == 7 and byte(SCR_A_REC + 3) == 1 and byte(SCR_P_REC + 2) == 7 and byte(SCR_P_REC + 3) == 28
+nguard word(SCR_A_REC + 4), 1
+nguard word(SCR_P_REC + 4), 28
+nguard word(SCR_A_REC + 12), 21
+nguard word(SCR_P_REC + 12), 21
+
+# ---- texts: the two setters, the id array, the engine, the runtime buffer, the layout table
+SET_TEXT_LIT = SET_TEXT_LIT
+SET_TEXT_ID = SET_TEXT_ID
+SET_BRANCH = SET_BRANCH
+nguard SET_TEXT_LIT, 16
+nguard SET_TEXT_ID, 13
+nguard SET_BRANCH, 11
+check call(SET_TEXT_ID + 0x28) and call(SET_BRANCH + 0xc)
+TEXT_IDS = TEXT_IDS
+check literal(SET_TEXT_ID + 0x1c) == TEXT_IDS and in_rw(TEXT_IDS)
+nguard text_impl, 42
+TEXT_BUF = TEXT_BUF
+nguard TEXT_BUF_AT, 1
+check in_rw(TEXT_BUF)
+lay = lambda l: (l, TEXT_BUF + word(TL + l * TL_STRIDE) * 4, byte(TL + l * TL_STRIDE + 6))
+
+# ---- SigIgdtTouchEvent: the emitter's literal meta-object and the signal index; activate's link-table slot
+nguard EMIT, 19
+nguard DISP_SHOW, 8
+MO_TOUCH = literal(EMIT + 0x20)
+check MO_TOUCH == moc('VDisplayTask')
+SIG_TOUCH = word(EMIT + 0x28) & 0xff
+GOT_ACTIVATE = slot('_ZN11QMetaObject8activateEP7QObjectPKS_iPPv')
+# ---- the stock click (VAudioProxy getter's instance word; onSetClickCmd), as a stock button handler calls them
+AUDIO_PTR_LIT = AUDIO_PTR_LIT
+CLICK = CLICK
+nguard AUDIO_GET, 12
+nguard CLICK, 4
+nguard CLICK_W, 6
+# ---- icons and the press glow from the radio's own pictures, by name; App-Connect's buttons and lines
+texi = lambda n: pic_rec(n) - TEX
+check texi(PIC_ICON_PH) % 24 == 0
+ICON_PH = texi(PIC_ICON_PH) // 24
+ICON_WL = texi(PIC_ICON_WL) // 24
+GLOW = texi(PIC_GLOW) // 24
+btn = lambda t: (t[0], t[1], t[2], t[3], 0x01000000 | t[3], word(BR_INIT + t[3] * 2 - (t[3] * 2) % 4) >> 16 * ((t[3] * 2) % 4 // 2) & 0xffff) + (lay(t[4])[0], t[5], lay(t[4])[1], lay(t[4])[2])
+B_A_PH = btn(BTN_A_PH)
+B_A_WL = btn(BTN_A_WL)
+B_P_PH = btn(BTN_P_PH)
+B_P_WL = btn(BTN_P_WL)
+CT_TITLE = lay(CT_LAYOUTS[0])
+CT_SUB = lay(CT_LAYOUTS[1])
+CT_EXTRA = lay(CT_LAYOUTS[2]) + (CT_EXTRA_TAG,)
+SI_ROW = lay(SI_LAYOUT)
+nguard TL + SI_LAYOUT * TL_STRIDE, 10
+pic = lambda n: (lambda r: (r[6], r[7], r[5], r[0], r[1] & 0x7f))(max(record('gresfiles/' + n + '_ovg.bin', '<BBHhhIHHII', 0x14), key=lambda r: r[6] * r[7]))
+PIC_CLOSE = pic('image_btn_car_ops_cancel_icon')
+PIC_WARN = pic('img_car_entry_main_vs_warn_n')
+PIC_SPIN = pic('im_loading_icon_1')
+
+# ---- native pop-ups: engine show/hide, position/scale/state wrappers, the label fitter, the layout table
+NP_SHOW = NP_SHOW
+NP_HIDE = NP_HIDE
+NP_SET_XY = NP_SET_XY
+NP_SET_X = NP_SET_X
+NP_SCALE = NP_SCALE
+NP_STATE = NP_STATE
+NP_GLOW8 = NP_GLOW8
+NP_GETXY = NP_GETXY
+NP_SCALE_REC = NP_SCALE_REC
+TXT_COLOR = TXT_COLOR
+nguard NP_SHOW, 8
+nguard NP_HIDE, 8
+nguard NP_SET_XY, 8
+nguard NP_SET_X, 8
+nguard NP_SCALE, 8
+nguard NP_STATE, 8
+nguard NP_GLOW8, 8
+nguard NP_GETXY, 8
+nguard NP_SCALE_REC, 8
+nguard TXT_COLOR, 8
+NP_TL = TL
+NP_BR_INIT = BR_INIT
+check NP_CONFIRM[0] == 0xb1 and NP_THREE[0] == 0xa2 and NP_PROGRESS[0] == 0xcf and NP_LOAD[0] == 0xc9
+# the templates' screens: record + every node (and the texts' layout entries)
+np_nodes = [nguard_all([SCR_TABLE + 16 * s], 4) + nguard_all(scene_nodes(SCR_TABLE, s, r)) for s, r in NP_GUARD_SCREENS]
+np_lays = [nguard_all([TL + l * TL_STRIDE], 5) for l in NP_GUARD_LAYOUTS]
+check all(screen(SCR_TABLE, NP_LOAD[0])['layer'] == 18 for x in [0]) and screen(SCR_TABLE, NP_LOAD[0])['roots'] == 1
+
+# ---- text records (runtime, 16 B per text tag index): the colour engine's base and bound
+txt_core = call(call(TXT_COLOR + 0x18) + 4)
+TXT_REC = literal(txt_core + 0x80)
+TXT_REC_MAX = literal(txt_core + 0x74)
+check in_rw(TXT_REC)
+nguard txt_core + 0x74, 4
+nguard litaddr(txt_core + 0x74), 2
+
+# ---- the radio's own "connecting" pop-up (0x71) and 0xc9's record
+SCR_CONN_REC = SCR_TABLE + SCR_CBL_CONN * 16
+SCR_LOAD_REC = SCR_TABLE + NP_LOAD[0] * 16
+check word(SCR_CONN_REC) == CONN_SHAPE[0] and node(screen(SCR_TABLE, SCR_CBL_CONN)['rlist'])[2] == CONN_SHAPE[1] and node(screen(SCR_TABLE, SCR_CBL_CONN)['rlist'])[0] == CONN_SHAPE[2]
+check word(SCR_LOAD_REC) == LOAD_SHAPE[0]
+nguard SCR_CONN_REC, 4
+nguard screen(SCR_TABLE, SCR_CBL_CONN)['rlist'], 3
+
+# ---- the phone mark: writer mk_set(proxy, choice) on the current serial, compare mk_cmp, the list owner's receiver
+check cmpi(MK_SET, 1) == 1
+MK_SERIAL = add_imm(MK_SET + 0x20) + add_imm(MK_SET + 0x28)
+check MK_SERIAL == add_imm(mk_cmp + 0x48) + add_imm(mk_cmp + 0x50)
+check shape('mark', [(MK_SET + 4, 1), (MK_SET + 0x2c, 2), (mk_cmp + 0xe4, 1), (txt_core + 0x84, 1)])
+check call(MK_SET + 0x3c) == plt('strcmp') and call(mk_cmp + 0x64) == plt('strcmp')
+MK_REC_SERIAL = add_imm(MK_SET + 0x38)
+check MK_REC_SERIAL == add_imm(mk_cmp + 0x60)
+MK_REC_CHOICE = low12(mk_cmp + 0xe4)
+check MK_REC_CHOICE == MK_REC_SERIAL + 50
+check cmpi(MK_SET + 0x4c) == MK_REC_N
+MK_SET = MK_SET
+MK_INST = MK_INST
+check in_rw(MK_INST)
+MK_VTBL = MK_VTBL
+MK_RECV = MK_RECV
+check word(MK_VTBL + 12) == MK_RECV and word(MK_VTBL - 8) == 0 and in_text(word(MK_VTBL + 8))
+MK_VTBL6 = (word(MK_VTBL - 8), word(MK_VTBL - 4), word(MK_VTBL), word(MK_VTBL + 4), word(MK_VTBL + 8), word(MK_VTBL + 12))
+MK_POP = MK_POP
+MK_POPFN = MK_POPFN
+check call(MK_POP[1]) == MK_POPFN
+MK_WHY_TIMER = MK_WHY_TIMER
+MK_WHY_DISC = MK_WHY_DISC
+MK_WHY_CANCEL = MK_WHY_CANCEL
+MK_WHY_RESFAIL = MK_WHY_RESFAIL
+MK_WHY_DATA = MK_WHY_DATA
+check all(call(x - 4) == MK_SET for x in (MK_WHY_TIMER, MK_WHY_CANCEL, MK_WHY_RESFAIL, MK_WHY_DISC[0], MK_WHY_DISC[1], MK_WHY_DATA))
+MK_GUARD = (MK_SET, word(MK_SET), MK_SET + 4, word(MK_SET + 4), MK_SET + 0x20, word(MK_SET + 0x20), MK_SET + 0x28, word(MK_SET + 0x28), MK_SET + 0x38, word(MK_SET + 0x38), mk_cmp + 0xe4, word(mk_cmp + 0xe4), MK_VTBL - 8, word(MK_VTBL - 8), MK_VTBL - 4, word(MK_VTBL - 4), MK_VTBL, word(MK_VTBL), MK_VTBL + 4, word(MK_VTBL + 4), MK_VTBL + 8, word(MK_VTBL + 8), MK_VTBL + 12, word(MK_VTBL + 12), MK_POP[0], word(MK_POP[0]), MK_POP[1], word(MK_POP[1]), MK_WHY_TIMER - 4, word(MK_WHY_TIMER - 4), MK_POPFN, word(MK_POPFN))
+# ---- page 113 skipped the stock way: the list owner's "157 already shown" byte
+SK_SHOWN = SK_SHOWN
+check low12(SK_STRB) == SK_SHOWN
+SK_GUARD = (SK_CALL, word(SK_CALL), SK_LDRB, word(SK_LDRB), SK_STRB, word(SK_STRB), SK_POPMOV, word(SK_POPMOV), MK_RECV_THIS, word(MK_RECV_THIS))

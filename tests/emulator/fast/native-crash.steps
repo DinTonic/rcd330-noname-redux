@@ -1,0 +1,22 @@
+# Boot gate (e): the changed hmi crashes. Seed n38 (changed hmi on flash, as native.steps), hmi killed by a
+# signal: the verdict is BAD at once: the native screen is off (nativeui removed), the restore marker and the bad mark
+# hmi-bad are written, and the flash is NOT touched in this start (no rename while hmi runs from
+# /opt/hmi's flash file). The next start (VW's hmi rebuilt in RAM, VW's file back onto the flash) is native-restore.steps.
+#   rm -rf build/emu-fast/seeds/cr && sh tests/emulator/fast/seeds.sh n38 build/emu-fast/seeds/cr
+#   emulator/emu-fast.py run tests/emulator/fast/native-crash.steps --no-snapshot --opt extra=build/emu-fast/seeds/cr
+# EMULATOR ONLY.
+profile installed ui=real ramdisk=1 mode=normal prestart=1
+mem 1536
+wait log "Freeing init memory" 60
+wait page 249 120
+expect sh "/opt/wcpui/hmiprep flash sha" "^patched sha-ok"
+expect sh "P=$(pidof hmi); [ \"$(/opt/dbg/busybox stat -L -c %i /proc/$P/exe)\" = \"$(/opt/dbg/busybox stat -c %i /opt/hmi)\" ] && echo SAME-FILE" "SAME-FILE"
+sh "kill -SEGV $(pidof hmi); echo sent"
+wait sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history | /opt/dbg/busybox grep -q 'verdict BAD'" 60
+sh "cat /pss2/wcpui/hmi-history; /opt/dbg/busybox tail -n 12 /tmp/wcp-hmiprep.log"
+expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history" "verdict BAD \(crash: .*the native screen is OFF until a WCPFULL with another hmi.patch \(a reflash of this build keeps it off\); the next start runs VW.s hmi from RAM"
+expect sh "[ ! -e /pss2/wcpui/nativeui ] && [ -e /pss2/wcpui/hmi-restore ] && [ -e /pss2/wcpui/hmi-bad ] && [ -s /opt/wcpui/hmi.rec ] && [ ! -e /opt/hmi.wcp-part ] && echo marked" "marked"
+expect sh "sleep 5; /opt/wcpui/hmiprep flash sha" "^patched sha-ok"
+# hmi-bad holds the SHA-256 of the hmi.patch that went bad: a reflash of the same build keeps the native screen off
+expect sh "cat /pss2/wcpui/hmi-bad" "^patch=[0-9a-f]{64} "
+fetch /pss2/wcpui/hmi-history hmi-history
