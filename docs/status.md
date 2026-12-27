@@ -39,7 +39,7 @@ logs (or, where marked, reported by the tester), not proven over months of drivi
 | Disconnect pauses wireless (the dongle keeps power); Turn on brings it back | In the car (earlier test builds reconnected slowly or not at all) |
 | Wireless > Turn off / Turn on | In the car (back in about 5 s). A reconnect within about 10 s of the iPhone leaving often failed; the fix (the radio holds the Wi-Fi details until 12 s after the iPhone left) is not yet confirmed in the car |
 | A bad native start falls back to the radio's own screen and puts the radio's own file back | Emulator only |
-| Two starts in a row in which the native screen never appeared bring the radio's own screen back | Emulator only |
+| Two starts in a row in which the native screen never appeared bring the radio's own screen back for one start; three such rounds turn it off | Host tests only (changed after a 1.0.0 car log: a start woken with the screen off had turned the native screen off) |
 | `wcp-rescue` (starts the radio's updater without its screen program) | Emulator only |
 | Early dongle start (drivers and Bluetooth load right after start-up) | Ran in the car once |
 | Settings page (Wireless on/off, Keep connected, Wi-Fi channel, log page, Reset) | In the car (opened and used; not every row checked one by one) |

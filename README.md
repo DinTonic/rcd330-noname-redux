@@ -205,8 +205,9 @@ The full list, the settings files (`wcp-ap.txt`, `wcp-standby.txt`, ...) and the
 
 - **Turn wireless off:** Wireless > Turn off, or a `wcp-off` card. It stays off until Wireless > Turn on.
 - **The radio's own screen back:** a `wcp-nativeui-off` card, then restart with the two knobs. A native start that
-  goes wrong (a crash, a frozen screen, buttons that stop working) switches back by itself, and so do two starts in a
-  row in which the native screen never appeared. **Black screen after the flash:** wait 90 seconds first; see
+  goes wrong (a crash, a stopped screen, buttons that stop working) switches back by itself; after two starts in a row
+  in which the native screen never appeared, the next start shows the radio's own screen. **Black screen after the
+  flash:** restart with the two knobs twice; see
   [docs/recovery.md](docs/recovery.md#the-screen-stays-black-after-the-flash).
 - **Remove it:** flash your plain VW 5614 update the same way. The radio's own start script and screen program come
   back; this project's folders stay on the radio, unused. (Tried in the emulator only.)
