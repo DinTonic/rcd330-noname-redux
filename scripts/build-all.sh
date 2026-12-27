@@ -242,12 +242,13 @@ stage_radioparts() {
     log "wcp-vmf and the dual-mode plug-in (linked against the radio's own libraries from FW, never shipped from it)"
     # wcp-vmf links against the radio's libvmf_client.so: from the emulator's unpacked firmware if there is one,
     # otherwise straight from the update file (temporary folder in the build volume, never in the repo)
+    # the radio's own /lib (glibc 2.13: libc, librt, libpthread and the files their links point to), which
+    # src/wcp-vmf/build.sh links against in both cases below; only in the build volume, never shipped
+    mkdir -p "$B/fwlib" && tar -xf "$FW" -C "$B/fwlib" --wildcards 'lib/*.so*'
     if ls "$B"/emulator/rcd330-fw/build/cache/*/stage/opt/lib/libvmf_client.so >/dev/null 2>&1; then
         OUT="$OUT" "$ROOT/src/wcp-vmf/build.sh"
     else
-        # libvmf_client.so and the radio's own /lib (glibc 2.13: libc, librt, libpthread and the files their links
-        # point to), which src/wcp-vmf/build.sh links against; only in the build volume, never shipped
-        mkdir -p "$B/fwlib" && tar -xf "$FW" -C "$B/fwlib" --wildcards 'lib/*.so*' opt/lib/libvmf_client.so
+        tar -xf "$FW" -C "$B/fwlib" opt/lib/libvmf_client.so
         OUT="$OUT" VMF_LIB="$B/fwlib/opt/lib/libvmf_client.so" "$ROOT/src/wcp-vmf/build.sh"
     fi
     FW="$FW" "$ROOT/src/plugin/build.sh"
