@@ -38,7 +38,7 @@ mkdir -p "$ROOT/out"
 WCP_COMMIT=${WCP_COMMIT:-$(sh "$ROOT/scripts/commit-id.sh")}
 
 docker run --rm -v "$ROOT":/work -v "$VOL":/work/build -v "$(dirname "$FW")":/fw:ro -v "$ROOT/out":/work/out \
-    -e FW="/fw/$(basename "$FW")" -e WCP_COMMIT="$WCP_COMMIT" -w /work "$IMG" bash scripts/build-all.sh "$@"
+    -e FW="/fw/$(basename "$FW")" -e WCP_COMMIT="$WCP_COMMIT" -e WCP_BUILD_DATE="${WCP_BUILD_DATE:-}" -w /work "$IMG" bash scripts/build-all.sh "$@"
 
 ls -l "$ROOT"/out/*.tar 2>/dev/null || true
 [ $# -gt 0 ] || tar -xOf "$ROOT/out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar" wcp/build-info 2>/dev/null || true
