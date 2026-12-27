@@ -11,8 +11,8 @@ project's files added).
   Mac the amd64 image (`docker/build.Dockerfile`). `./build.sh` picks the right one. Measured on Docker Desktop 29.7,
   Apple silicon, 10 CPUs and 8 GB for Docker; nothing needs installing outside Docker (no Homebrew, Rust or
   cross-compiler on the host).
-- About 6 GB of free disk: image ~2.5 GB, volume ~2 GB, ~0.8 GB in the checkout (`carplayd/`, `src/wcpd/target/`,
-  `out/`). A network connection for the pinned downloads (below).
+- About 6 GB of free disk: image ~2.5 GB, volume ~2 GB, ~0.5 GB in the checkout (`carplayd/`, `out/`; from 1.0.1
+  compiled programs stay in the volume, no `src/wcpd/target/`). A network connection for the pinned downloads (below).
 - Your 5614 update in `firmware/` (see [firmware/README.md](../firmware/README.md)), or `FW=/path/to/update.tar`.
 
 Environment variables of `./build.sh`: `FW` (the update file), `IMG` and `VOL` (image and volume names; defaults
@@ -82,7 +82,7 @@ tar -xOf out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar wcp/build-info
 
 `build-info` shows `version` (from `config/version`), `date`, `commit` (your checkout; `+` = tracked files changed,
 `unknown` = not a git checkout) and `github`. The package log also prints `flash footprint: … KiB` (must stay at or
-under 6144 KiB; 1.0.0 is 5808 KiB), `native screen: in this package (ui/hmi.patch)` and the locator's
+under 6144 KiB; 1.0.1 is 5808 KiB), `native screen: in this package (ui/hmi.patch)` and the locator's
 `lint: … 0 hits`. If it says `NO native screen in this build`, the package keeps VW's own screen (the locator's message
 above it says why).
 
@@ -98,14 +98,16 @@ scripts/quick-build.sh --full            # rebuild what changed, run the whole b
 scripts/quick-build.sh --no-flash ...    # build and check only, nothing to out/
 ```
 
-`quick-build.sh` starts the build container itself (it needs one full build first). It finds the update as
-`./build.sh` does: `FW=/path/to/update.tar`, else the `.tar` in `firmware/`, else `~/rcd330/*5614*.tar`. It takes the
-lock folder `/tmp/rcd330-docker.lock` and stops at once if another build holds it ("Docker is busy"); remove a stale
-lock folder only when no build runs. It rebuilds a program only when
-its sources changed (`wcpd`, `wcp-vmf`, the plug-in, `hostapd`, `wcp-racecalm`, `hmiprep`, `wcp-multi`) and refuses
-where a full stage is needed (kernel modules, BusyBox, the audio decoders). Run `--full` before any build goes into
-a car. The package goes to `out/` only after a rehearsal with no failure, and only when the version was raised for
-new contents (below). On a checkout you have not changed, or before you raise the version, rehearse with
+`quick-build.sh` starts the build container itself (it needs one full build first). It also takes `IMG` and `VOL`,
+but always defaults to the arm64 names: on amd64, or if you gave `./build.sh` other names, pass the same ones
+(`IMG=rcd330-build VOL=rcd330-build scripts/quick-build.sh ...`). It finds the update in this order:
+`FW=/path/to/update.tar`, else the first `.tar` in `firmware/`, else `~/rcd330/*5614*.tar` (`./build.sh` takes only
+`FW=` or exactly one `.tar` in `firmware/`). It takes the lock folder `/tmp/rcd330-docker.lock` and stops at once if
+another build holds it ("Docker is busy"); remove a stale lock folder only when no build runs. It rebuilds a program only when its sources changed
+(`wcpd`, `wcp-vmf`, the plug-in, `hostapd`, `wcp-racecalm`, `hmiprep`, `wcp-multi`) and refuses where a full stage
+is needed (kernel modules, BusyBox, the audio decoders). Run `--full` before any build goes into a car. The package
+goes to `out/` only after a rehearsal with no failure, and only when the version was raised for new contents (below).
+On a checkout you have not changed, or before you raise the version, rehearse with
 `scripts/quick-build.sh --full --no-flash` (nothing goes to `out/`; `./build.sh` already put the package there).
 
 ## Versions
@@ -147,7 +149,7 @@ it by itself, and refuses to put a package with new contents under an old versio
 | `refused: … is not the pinned 5614 update` | Another file (other variant or version, or a damaged copy). Only the update with `FIRMWARE_SHA256` is supported. |
 | `Cannot connect to the Docker daemon` | Start Docker Desktop (or the Docker service) and run again. |
 | `build/linux is not at LINUX_COMMIT` | The kernel branch moved upstream. Remove the clone: `docker run --rm -v rcd330-native-build:/b rcd330-build-native rm -rf /b/linux`, run again; if it repeats, report it. |
-| `checksum mismatch: ffmpeg-…` / `opus-…` | A broken download; the file was removed, run again. |
+| `checksum mismatch: ffmpeg-…` / `opus-…` (often after a `curl: (35) … SSL_connect` or other `curl:` error) | A failed or broken download (each is tried 4 times); the file was removed, run again. |
 | `no /work/build/fwlib/lib/libc.so.6 (the radio's own /lib)` | Builds before 1.0.1 did not extract the radio's `/lib`. Update, or once: `docker run --rm -v rcd330-native-build:/work/build -v "$PWD/firmware":/fw:ro rcd330-build-native bash -c 'mkdir -p /work/build/fwlib && tar -xf /fw/*.tar -C /work/build/fwlib --wildcards "lib/*.so*"'`, then `./build.sh` again. |
 | `error[E0460]: found possibly newer version of crate 'cfg_if' which 'std' depends on` (then `can't find crate for 'crypto_common'`, `could not compile 'digest'`) | A stale `-Zbuild-std` target from an earlier run. 1.0.1 and later rebuild it by themselves; before that run `./build.sh wcpd` (or remove `src/wcpd/target/armv7-unknown-linux-musleabi`) and `./build.sh` again. |
 | `WARNING: the payload differs from the one first built as 1.0.0` | Your files differ from the release's recorded payload. Expected after you changed code; raise the version with `scripts/bump-build.sh` before the build goes into a car. On an unchanged release checkout (1.0.1 and later) it should not appear: report it. |

@@ -122,7 +122,8 @@ An RTL8821CU USB Wi-Fi and Bluetooth dongle. The one used in the car is an **ALF
   `./build.sh` picks it. Nothing else needs installing on the Mac or Linux machine: no Homebrew package, no Rust, no
   cross-compiler (all of it is inside the image).
 - **Disk:** about 6 GB for a first build: the build image ~2.5 GB, the Docker volume `rcd330-native-build` ~2 GB,
-  and in your checkout `carplayd/` (~280 MB), `src/wcpd/target/` (~230 MB) and `out/` (~230 MB, the package).
+  and in your checkout `carplayd/` (~280 MB) and `out/` (~230 MB, the package). Compiled programs stay in the
+  volume (from 1.0.1 there is no `src/wcpd/target/` in the checkout).
 - **Network** for the pinned downloads (about 1 GB; list in [docs/building.md](docs/building.md#what-the-build-downloads)).
 - **Your own 5614 update file**, the one pinned in `config/pins.env` (`FIRMWARE_SHA256`): VW's
   `std_plus_pss-6_5inch_5614_VW_PQ_ROW_CarPlayCallSoundFixed.tar` (about 212 MiB). No other file is accepted.
@@ -143,9 +144,9 @@ Or point at the file with `FW=/path/to/update.tar ./build.sh`. The first build t
 downloads); a second `./build.sh` about 4 minutes. It ends with the package's SHA-256 and its build details:
 
 ```
-version 1.0.0
+version 1.0.1
 date <today, UTC>
-commit <the commit you built, e.g. abb0f9c; with "+" if you changed tracked files>
+commit <the commit you built, e.g. 08903bb; with "+" if you changed tracked files>
 github DinTonic/rcd330-noname-redux
 ```
 

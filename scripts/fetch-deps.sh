@@ -18,7 +18,7 @@ if [ "${1:-}" = codecs ]; then
              "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1"; do
         set -- $f
         n=$(basename "$1")
-        [ -f "$n" ] || curl -sSfL -o "$n.part" "$1" && { [ -f "$n" ] || mv "$n.part" "$n"; }
+        [ -f "$n" ] || curl -sSfL --retry 3 --retry-all-errors -o "$n.part" "$1" && { [ -f "$n" ] || mv "$n.part" "$n"; }
         echo "$2  $n" | sha256sum -c - >/dev/null || { echo "checksum mismatch: $n (removed)" >&2; rm -f "$n"; exit 1; }
     done
     exit 0

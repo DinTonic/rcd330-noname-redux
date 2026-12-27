@@ -21,6 +21,9 @@ RTL8821CU driver's build-time string.
 - `./build.sh` writes the commit into the build details from the host and prints them at the end.
 - `scripts/quick-build.sh` finds the update in `firmware/` or at `FW=` (it only looked in `~/rcd330`).
 - Docs: requirements (disk, Docker), what the build downloads, time per stage, checking the result, troubleshooting.
+- `scripts/fetch-deps.sh` retries a failed codec download 3 times (a TLS blip at downloads.xiph.org stopped a build).
+- Docs from a second clean build: expected build details 1.0.1, disk use (no `src/wcpd/target/` in the checkout),
+  quick-build's update lookup order and its `IMG`/`VOL` defaults, `curl:` errors in the checksum-mismatch row.
 
 ## [1.0.0] - 2026-12-26
 
