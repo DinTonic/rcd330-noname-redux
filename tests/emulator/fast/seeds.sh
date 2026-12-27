@@ -7,7 +7,7 @@
 #   n38, n38-restore, n38-cut, n38-undo1, n38-undobad, n38-killed, n38-nv, n38-nvdr   the changed hmi on flash: nativeui
 #                       + a prestart script (emu-fast.py --opt prestart=1): hmiprep apply install, then an earlier start's
 #                       leftovers (n38-nv: hmi-state of a native start that ended before its verdict without drawing,
-#                       1 such before it: this start restores; n38-nvdr: the same, but its screen had drawn: native stays)
+#                       1 such before it: this start runs VW's hmi once; n38-nvdr: the same, but its screen had drawn: native stays)
 #   rescue              /sysupdate/flag.ini + update_info.ini as the card file wcp-rescue writes them
 #   safe-start          /pss2/wcp/hmi = two starts in a row that went off still "stuck" (stuck2)
 set -eu

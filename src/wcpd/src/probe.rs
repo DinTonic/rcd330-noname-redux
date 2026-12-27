@@ -883,7 +883,9 @@ fn join_watch(iface: &str, sock: UdpSocket, dest: SocketAddrV6, name: &str, txt:
             sent.push(match sock.send_to(&p, dest) { Ok(_) => "ok".to_string(), Err(e) => format!("failed ({e})") });
             if at == 0 {
                 let m = mac.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(":");
-                log(&format!("mDNS: announced (phone joined: {m}), {} IPv6 address(es): {}; again in 1 s and 3 s", v6.len(), sent[0]));
+                // wall clock too: hostapd.log stamps its lines with it, so a leave/join there lines up with this log
+                let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                log(&format!("mDNS: announced (phone joined: {m}, wall clock {wall:.3}), {} IPv6 address(es): {}; again in 1 s and 3 s", v6.len(), sent[0]));
             }
         }
         if sent.iter().any(|x| x != "ok") {

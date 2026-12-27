@@ -137,14 +137,20 @@ check "/opt/hmi of an unknown size: exit 5" '[ $RC = 5 ]'
 fresh; patched; cp $R/opt/hmi $R/opt/hmi.x; mv $R/opt/hmi.x $R/opt/hmi; boot 88888887; proc S 0 copy; go
 check "changed size but another inode than the record: VW's from RAM (proven), then VW's file back on flash" '[ $RC = 1 ] && grep -q "not the file the record describes" $R/pss2/wcpui/hmi-history && isstock && [ ! -e $R/opt/wcpui/hmi.rec ]'
 
-# 9. bad verdicts: link not working, frozen (final at once), no hmi, SHA-256: native off + markers, restore next start
+# 9. bad verdicts: link not working, frozen (stopped), SHA-256: native off + markers, restore next start. No drawing
+#    and no hmi are NOT verdicts (a start woken with the screen off): the start counts as never drawn if it ends so
 bad() { [ -e $R/pss2/wcpui/hmi-restore ] && [ -e $R/pss2/wcpui/hmi-bad ] && [ ! -e $R/pss2/wcpui/nativeui ] && ispatched; }
 fresh; patched; boot 99999991; proc S 0 flash; gpu; echo "S the link stopped" > $R/tmp/wcp-link-bad; go
 check "link not working after GOOD: native off, restore pending, why in the history" 'bad && grep -q "verdict BAD (the link in the changed hmi is not working (run.sh: S the link stopped))" $R/pss2/wcpui/hmi-history'
+stays() { [ ! -e $R/pss2/wcpui/hmi-restore ] && [ ! -e $R/pss2/wcpui/hmi-bad ] && [ -e $R/pss2/wcpui/nativeui ] && ispatched; }
 fresh; patched; boot 99999992; echo "100.00 1" > $R/proc/uptime; proc S 9900 flash; go
-check "frozen at 60 s: native off at once, restore pending (no take-back)" 'bad && grep -q "verdict BAD (frozen: no drawing" $R/pss2/wcpui/hmi-history'
+check "no drawing at 60 s (screen off?): no verdict, native stays on, no marks, pend kept (dr=0)" 'stays && grep -q "no drawing 60 s after hmi.s start .*no verdict yet" $R/pss2/wcpui/hmi-history && ! grep -q "verdict BAD" $R/pss2/wcpui/hmi-history && grep -q "pend=99999992 .*dr=0" $R/pss2/wcpui/hmi-state'
+fresh; patched; boot 99999995; echo "100.00 1" > $R/proc/uptime; proc S 9900 flash; env -u HMIPREP_TEST_ONCE $H go; sleep 0.5; : > $R/tmp/wcp-hmi-up; t=0; while ! grep -q "verdict GOOD" $R/pss2/wcpui/hmi-history 2>/dev/null && [ $t -lt 100 ]; do sleep 0.05; t=$((t+1)); done; nokids
+check "no drawing at 60 s, then the screen comes on: verdict GOOD (late), native stays" 'stays && grep -q "verdict GOOD: .*after its first 60 s (the screen came on late)" $R/pss2/wcpui/hmi-history && grep -q "pend=- " $R/pss2/wcpui/hmi-state'
+fresh; patched; boot 99999998; echo "100.00 1" > $R/proc/uptime; proc T 9900 flash; go
+check "stopped at 60 s (state T): frozen, native off at once, restore pending" 'bad && grep -q "verdict BAD (frozen: no drawing, state T" $R/pss2/wcpui/hmi-history'
 fresh; patched; boot 99999993; go
-check "no hmi process 30 s after the start: native off, restore pending" 'bad && grep -q "no hmi process 30 s" $R/pss2/wcpui/hmi-history'
+check "no hmi process 30 s after the start: no verdict, native stays on, no marks" 'stays && grep -q "no hmi process 30 s after the start: no verdict" $R/pss2/wcpui/hmi-history'
 fresh; patched; sed -i "s/sha=[0-9a-f]*/sha=$(z 1)/" $R/opt/wcpui/hmi.rec; boot 99999994; proc S 0 flash; gpu; go
 check "flash file's SHA-256 not the record's: native off, restore pending" 'bad && grep -q "SHA-256 on flash is not the record" $R/pss2/wcpui/hmi-history'
 # 9b. starts that end before their verdict: counted only when the screen never drew
@@ -164,8 +170,16 @@ fresh; patched; boot 9b000006; proc S 9990 flash; $H go; sleep 0.3; gpu; sleep 0
 check "never-drew rule: the GPU interrupts grew after hmi's start: drew (dr=1); the display interrupts alone never count" 'grep -q "hmi drew (GPU interrupts 300 (-1 at hmi.s start))" $R/pss2/wcpui/hmi-history && grep -q "dr=1" $R/pss2/wcpui/hmi-state'
 fresh; patched; nv_start 9b000011 never; R1=$RC; nv_start 9b000012 never; R2=$RC
 check "never-drew rule: first never-drawn start counted 1 of 2, the second still native" '[ $R1 = 0 ] && [ $R2 = 0 ] && grep -q "counted (1 of 2 in a row)" $R/pss2/wcpui/hmi-history && [ -e $R/pss2/wcpui/nativeui ] && [ ! -e $R/pss2/wcpui/hmi-bad ]'
-boot 9b000013; proc S 0 copy; go
-check "never-drew rule: two never-drawn native starts in a row: this start VW's hmi from RAM (exit 1), VW's file back, hmi-bad patch=<sha>, nativeui gone" '[ $RC = 1 ] && isstock && [ ! -e $R/pss2/wcpui/nativeui ] && [ "$(cut -d" " -f1 $R/pss2/wcpui/hmi-bad)" = "patch=$(sha256sum $R/opt/wcpui/hmi.patch | cut -d" " -f1)" ] && grep -q "2 native starts in a row ended before their verdict without the screen ever drawing: counted as bad" $R/pss2/wcpui/hmi-history && grep -q "nv=0" $R/pss2/wcpui/hmi-state'
+once_start() { boot $1; proc S 0 copy; go; }
+once_start 9b000013
+check "never-drew rule: two never-drawn native starts in a row: VW's hmi from RAM for this start only (exit 1, bound), the changed hmi stays on flash, native stays on, no marks, fb=1" '[ $RC = 1 ] && [ -e $R/test-bound ] && stays && grep -q "round 1 of 3): VW.s hmi from RAM for this start only" $R/pss2/wcpui/hmi-history && grep -q "nv=0 .*fb=1" $R/pss2/wcpui/hmi-state'
+nv_start 9b000014 drew; R4=$RC
+check "never-drew rule: the start after the VW one is native again (exit 0); it drew: rounds back to 0 (fb=0)" '[ $R4 = 0 ] && stays && grep -q "fb=0" $R/pss2/wcpui/hmi-state'
+nv_start 9b000015 never; nv_start 9b000016 never; once_start 9b000017; RA=$RC
+nv_start 9b000018 never; nv_start 9b000019 never; once_start 9b00001a; RB=$RC
+check "never-drew rule: rounds 1 and 2 (no native start drew between): VW's hmi once each, native stays on" '[ $RA = 1 ] && [ $RB = 1 ] && stays && grep -q "round 2 of 3" $R/pss2/wcpui/hmi-history && grep -q "fb=2" $R/pss2/wcpui/hmi-state'
+nv_start 9b00001b never; nv_start 9b00001c never; boot 9b00001d; proc S 0 copy; go
+check "never-drew rule: the third round: VW's hmi (exit 1), VW's file back, hmi-bad patch=<sha>, nativeui gone, fb=0" '[ $RC = 1 ] && isstock && [ ! -e $R/pss2/wcpui/nativeui ] && [ "$(cut -d" " -f1 $R/pss2/wcpui/hmi-bad)" = "patch=$(sha256sum $R/opt/wcpui/hmi.patch | cut -d" " -f1)" ] && grep -q "3 rounds of 2 native starts in a row that ended without the screen ever drawing" $R/pss2/wcpui/hmi-history && grep -q "nv=0 .*fb=0" $R/pss2/wcpui/hmi-state'
 fresh; patched; nv_start 9b000021 never; boot 9b000022; proc S 0 flash; gpu; echo "100.00 1" > $R/proc/uptime; go; nv_start 9b000023 never; R3=$RC
 check "never-drew rule: a never-drawn start, a start with its verdict GOOD, a never-drawn start: native (the row ended)" '[ $R3 = 0 ] && [ -e $R/pss2/wcpui/nativeui ] && [ ! -e $R/pss2/wcpui/hmi-bad ] && grep -q "verdict GOOD" $R/pss2/wcpui/hmi-history'
 fresh; patched; mkdir -p $R/opt/wcp; echo "$(sha256sum $R/opt/wcpui/hmi.patch | cut -d" " -f1)  ui/hmi.patch" > $R/opt/wcp/MANIFEST.sha256
