@@ -30,12 +30,16 @@ case "$(uname -m)" in
     arm64|aarch64) IMG=${IMG:-rcd330-build-native}; VOL=${VOL:-rcd330-native-build}; DF=docker/build-native.Dockerfile ;;
     *)             IMG=${IMG:-rcd330-build};        VOL=${VOL:-rcd330-build};        DF=docker/build.Dockerfile ;;
 esac
+echo "build image $IMG ($DF; the first time downloads Ubuntu 24.04 packages, ~2.5 GB, a few minutes)"
 docker build -q -t "$IMG" -f "$ROOT/$DF" "$ROOT" >/dev/null
 docker volume inspect "$VOL" >/dev/null 2>&1 || docker volume create "$VOL" >/dev/null
 mkdir -p "$ROOT/out"
+# the commit for opt/wcp/build-info, read here on the host (as scripts/quick-build.sh does)
+WCP_COMMIT=${WCP_COMMIT:-$(sh "$ROOT/scripts/commit-id.sh")}
 
 docker run --rm -v "$ROOT":/work -v "$VOL":/work/build -v "$(dirname "$FW")":/fw:ro -v "$ROOT/out":/work/out \
-    -e FW="/fw/$(basename "$FW")" -w /work "$IMG" bash scripts/build-all.sh "$@"
+    -e FW="/fw/$(basename "$FW")" -e WCP_COMMIT="$WCP_COMMIT" -w /work "$IMG" bash scripts/build-all.sh "$@"
 
 ls -l "$ROOT"/out/*.tar 2>/dev/null || true
+[ $# -gt 0 ] || tar -xOf "$ROOT/out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar" wcp/build-info 2>/dev/null || true
 echo "Done. Copy only the WCPFULL .tar to a FAT32 stick and check it against out/SHA256SUMS (docs/install.md)."

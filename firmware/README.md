@@ -7,8 +7,11 @@ Put your stock 5614 update here, unchanged:
 
 ```
 firmware/
-└── std_plus_pss-6.5inch_5614_VW_PQ_ROW_<…>.tar
+└── std_plus_pss-6_5inch_5614_VW_PQ_ROW_CarPlayCallSoundFixed.tar
 ```
+
+(VW's own name for it; the name does not matter, the SHA-256 does. On a Mac, `cp -c` makes an APFS clone that takes no
+extra space.)
 
 The build accepts exactly one update file: the 5614 6.5" VW PQ ROW update whose SHA-256 is pinned in
 `config/pins.env` (`FIRMWARE_SHA256`). It refuses any other file, including other 5614 variants and other software
@@ -18,7 +21,7 @@ versions, before it reads anything from it. Check yours first:
 shasum -a 256 firmware/*.tar          # must print the value in config/pins.env
 ```
 
-To keep the file somewhere else, run `FW=/path/to/update.tar ./build.sh`.
+To keep the file somewhere else, run `FW=/path/to/update.tar ./build.sh` (and `FW=… scripts/quick-build.sh`).
 
 ## What the build takes from it
 

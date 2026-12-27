@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds wcp-vmf (src/wcp-vmf/wcp-vmf.c) for the radio: ARM, against the radio's own glibc 2.13 and its
 # libvmf_client.so, both taken from the firmware unpacked in the build volume (never copied into the repo).
-# Run inside the rcd330-build container from the repo root, after emulator/docker-build.sh (which unpacks the
-# firmware) and with build/fwlib (the radio's /lib):
+# Run inside the build container from the repo root with build/fwlib/lib (the radio's /lib) and libvmf_client.so:
+# scripts/build-all.sh radioparts extracts both from your update file (or emulator/docker-build.sh's unpacked firmware):
 #
 #   src/wcp-vmf/build.sh            -> build/out/wcp-vmf
 #
@@ -16,7 +16,7 @@ ID=${P3_ID:-std_plus_pss-6.5inch_5614_VW_PQ_ROW}
 VMF_LIB=${VMF_LIB:-$B/emulator/rcd330-fw/build/cache/$ID/stage/opt/lib/libvmf_client.so}
 OUT=${OUT:-$B/out}
 [ -f "$VMF_LIB" ] || { echo "no $VMF_LIB (run emulator/docker-build.sh first, or set VMF_LIB)" >&2; exit 1; }
-[ -f "$L/libc.so.6" ] || { echo "no $L/libc.so.6 (the radio's own /lib)" >&2; exit 1; }
+[ -f "$L/libc.so.6" ] || { echo "no $L/libc.so.6 (the radio's own /lib; scripts/build-all.sh radioparts extracts it from your update)" >&2; exit 1; }
 mkdir -p "$OUT"
 CRT=/usr/arm-linux-gnueabi/lib
 GCCLIB=$(dirname "$(arm-linux-gnueabi-gcc-9 -print-libgcc-file-name)")
