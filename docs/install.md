@@ -84,8 +84,8 @@ the emulator, not yet on a real radio.
 
 ## If the radio does not reach its screen
 
-The updater needs the radio's menu. If the screen stays black or frozen after a flash, **wait 90 seconds** first:
-the radio judges the native screen at 60 seconds and turns it off by itself. Then follow
+The updater needs the radio's menu. If the screen stays black or frozen after a flash, restart with the two knobs twice:
+after two starts in which the native screen never appeared, the next one shows the radio's own screen. See
 [recovery.md](recovery.md#the-screen-stays-black-after-the-flash) (two knob restarts, or the dongle out and a card
 with `wcp-nativeui-off` or `wcp-rescue`). Beyond that, only the serial console inside the radio is left, and it has
 not been tried on this radio. The kernel, bootloader, car-interface chip and Bluetooth firmware are not changed by

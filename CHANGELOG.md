@@ -5,7 +5,13 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ## [Unreleased]
 
-Nothing yet.
+- Native screen: a start in which the screen never draws (the radio woken with its screen off, e.g. at unlocking) no
+  longer turns the native screen off. No drawing 60 s after the start, or no screen program 30 s after it, is no
+  verdict any more. Two never-drawn starts in a row give one start with the radio's own screen (the flash keeps the
+  native one); three such rounds with no native start drawing in between turn it off. Seen in the car on 1.0.0.
+- Install: a "bad" mark written only because the screen never drew is set aside, so the native screen comes back.
+- Log page: the native screen's records (`hmi-history`, `hmi-state`, the marks) are in the download.
+- Wi-Fi: the iPhone's join line carries the wall clock, to line it up with `hostapd.log`.
 
 ## [1.0.1] - unreleased
 

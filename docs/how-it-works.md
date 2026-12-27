@@ -56,8 +56,11 @@ program**, with its own buttons, fonts and frames. That needs small changes to t
   found at build time in the screen program of your own update file, by a locator that matches code patterns and
   refuses anything it cannot match exactly (`src/native/locator`). The native screen's own code is
   `src/native/link`. If the locator cannot match your file, the build goes on with the radio's own screen and says why.
-- Every start is judged; a bad start (or two starts in a row in which the native screen never appeared) turns the
-  native screen off and puts the original back ([recovery.md](recovery.md#the-native-screen-goes-wrong)). With it off, wireless CarPlay still works on the radio's
+- Every start is judged; a bad start (a crash, a stopped screen program, a damaged file) turns the native screen off
+  and puts the original back. A start in which the screen never appears is not judged on its own (the radio also
+  wakes with its screen off, e.g. when the car is unlocked): after two such starts in a row the next start runs the
+  radio's own screen once, and after three such rounds with no native start in between that showed the screen, the
+  native screen is turned off ([recovery.md](recovery.md#the-native-screen-goes-wrong)). With it off, wireless CarPlay still works on the radio's
   own App-Connect.
 
 ## Start-up and safety

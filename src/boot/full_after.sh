@@ -244,6 +244,8 @@ note() { # the note on the stick (best effort: a read-only or full stick changes
 # (<mark>.held: hmiprep's apply does not see it) and removed at the very end when the changed hmi really is on flash
 # with native on; any other end (install not verified, start line refused, flash job failed, margin) puts it back, so a
 # failed install of another build never erases a mark. A .held left by a cut install goes back first.
+# An hmi-bad written only because the screen never drew (old rule) is set aside like another patch's mark: a start
+# woken with the screen off looks the same.
 NATIVE_ON=1; NATIVE_SRC="the default"
 # this package's hmi.patch: its line in our manifest (taken out of the package with the busybox above, checked here
 # against the manifest's SHA-256 built into this script; no second pass over the package)
@@ -293,6 +295,10 @@ for _nm in nativeui-off:"switched off (wcp-nativeui-off)" hmi-bad:"the last nati
     esac
     if [ -z "$NEWPSHA" ]; then
         N_BLOCK="${N_BLOCK:+$N_BLOCK; }$_nwhy (this package's hmi.patch could not be read: the mark kept)"
+    elif [ "$_nf" = hmi-bad ] && case "$_nr" in "frozen: no drawing, state "[!T]*|"no hmi process 30 s"*|*"native starts in a row ended before their verdict without the screen ever drawing"*) true ;; *) false ;; esac \
+         && mv -f ${R}/pss2/wcpui/$_nf ${R}/pss2/wcpui/$_nf.held 2>/dev/null && [ ! -e ${R}/pss2/wcpui/$_nf ]; then
+        sync; N_HELD="$N_HELD $_nf"
+        say "native screen: the mark hmi-bad set aside: it was written only because the screen never drew ($_nr), which a start woken with the screen off also does; the native screen is tried again (the mark is removed only once it is on flash)"
     elif [ "$_nw" = bad ]; then
         N_BLOCK="${N_BLOCK:+$N_BLOCK; }$_nwhy (the mark does not say which hmi.patch: kept)"
     elif [ "$_nw" = "$NEWPSHA" ]; then

@@ -2263,6 +2263,7 @@ nativeline() {
             say "!! native screen: restore impossible: ${_nl#*start: }" ;;
         *"(patched) from flash although"*) NATIVE=link; _nw="changed hmi (VW's wanted, its RAM copy was late; the next start tries again)" ;;
         *"(patched)"*) NATIVE=link; _nw="changed hmi from flash (link$($B grep -q 'var=left-out' ${R}/opt/wcpui/hmi.rec 2>/dev/null && echo '; Phones list off: wcp-list-off'))" ;;
+        *"rebuilt in RAM"*"for this start only"*) _nw="VW's hmi rebuilt in RAM for this start only (the native screen never drew in the last starts; it stays on flash and runs again next start)" ;;
         *"rebuilt in RAM"*) _nw="VW's hmi rebuilt in RAM from the changed file + undo (VW's own screen, no buttons of ours); VW's file goes back onto the flash" ;;
         *) _nw="VW's hmi (VW's own screen, no buttons of ours)" ;;
     esac
@@ -3377,7 +3378,8 @@ replug() { # $1 = seconds since the last call
 CR=$(printf '\r')
 # ---- the log page on the car's Wi-Fi (docs/carplay.md "Logs over Wi-Fi"): wcpd --logserve
 # (src/wcpd/src/logserve.rs), its own process at nice 10, on 192.168.43.1:80 only, read-only, fixed files (this start's
-# logs in RAM, /pss2/wcp/log, the history, the SD card's newest wcp-logs folders), one line per download in this log.
+# logs in RAM, /pss2/wcp/log, the history, the native screen's records in /pss2/wcpui, the SD card's newest wcp-logs
+# folders), one line per download in this log.
 # Started with the access point, stopped with it; wcp-nologpage on the card keeps it off.
 LS=
 LSOFF=
@@ -3385,7 +3387,7 @@ ls_start() {
     [ -z "$LS" ] && [ -n "$DHCP" ] || return 0
     if [ -f "$C/wcp-nologpage" ]; then [ -n "$LSOFF" ] || say "log page: off (wcp-nologpage on the card)"; LSOFF=1; return 0; fi
     [ -x $X/wcpd ] || { say "log page: no wcpd, not started"; return 0; }
-    $X/wcpd --logserve "$(mark)" "run=$T" "radio=$NML" "status=$C/wcp-status.txt" "history=$H" "cards=${R}/proc/mounts" "cardroot=${R}" "old=$T/old" "prev=$P2/lastdrive" >> "$L" 2>&1 &
+    $X/wcpd --logserve "$(mark)" "run=$T" "radio=$NML" "status=$C/wcp-status.txt" "history=$H" "native=$UI" "cards=${R}/proc/mounts" "cardroot=${R}" "old=$T/old" "prev=$P2/lastdrive" >> "$L" 2>&1 &
     LS=$!
     say "log page: http://192.168.43.1/ or http://car.local/ (pid $LS)"
 }

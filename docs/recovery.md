@@ -32,11 +32,12 @@ in the car.
 
 ## The screen stays black after the flash
 
-1. **Wait 90 seconds** before anything else. The radio judges the native screen at 60 seconds and turns it off by
-   itself.
-2. **Still black:** restart with the two knobs, and let that start run until the screen should be up (a minute or
-   so). Do it **twice**: after two starts in which the native screen never appeared, the radio's own screen comes
-   back.
+1. **Restart with the two knobs, twice**, letting each start run until the screen should be up (a minute or so).
+   After two starts in a row in which the native screen never appeared, the next start runs the radio's own screen
+   (for that start: flash from its menu, or use the card below). A crash or a stopped screen program turns the native
+   screen off by itself within about a minute.
+2. **Black again on the start after that:** the same again. After three such rounds the native screen is turned off
+   for good (until a build with another native screen).
 3. **Or, with a card:** pull the **dongle out** (with the dongle in, the radio looks at the card only every 20-30
    seconds, later in the start). Put in an SD card with an empty file **`wcp-nativeui-off`**, restart with the knobs,
    wait a minute, restart with the knobs again.
