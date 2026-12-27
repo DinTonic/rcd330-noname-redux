@@ -7,6 +7,21 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 Nothing yet.
 
+## [1.0.1] - unreleased
+
+Build fixes found by building 1.0.0 from a fresh clone, as a newcomer. The radio side is unchanged but for the
+RTL8821CU driver's build-time string.
+
+- `./build.sh` on a fresh clone stopped at `no /work/build/fwlib/lib/libc.so.6`: the build now extracts the radio's
+  own `/lib` from your update for `wcp-vmf`'s link (build volume only, never shipped).
+- The RTL8821CU driver is built with `SOURCE_DATE_EPOCH` (its commit date): the same sources give the same
+  `8821cu.ko`, so an unchanged checkout no longer warns that the payload differs from the release.
+- `wcpd`'s plain build uses a target folder in the build volume and rebuilds its ARM target once from scratch on a
+  stale `-Zbuild-std` error (`E0460` … `could not compile digest`).
+- `./build.sh` writes the commit into the build details from the host and prints them at the end.
+- `scripts/quick-build.sh` finds the update in `firmware/` or at `FW=` (it only looked in `~/rcd330`).
+- Docs: requirements (disk, Docker), what the build downloads, time per stage, checking the result, troubleshooting.
+
 ## [1.0.0] - 2026-12-26
 
 The first public release. Nothing from Volkswagen, Visteon or Apple is included: you build the package from your own

@@ -60,7 +60,7 @@ repository.
 | **Cable CarPlay** unchanged with the dongle unplugged | ✅ |
 | **Dongle pulled out and plugged in again** while the radio runs | ✅ |
 | **Siri**: steering-wheel button and "Hey Siri" | ✅ |
-| **App-Connect**: Phones and Wireless buttons in the radio's own bar, the radio's own pop-ups, the iPhone's name | ✅ (made at build time by the locator from your own update; not yet built from a public clone) |
+| **App-Connect**: Phones and Wireless buttons in the radio's own bar, the radio's own pop-ups, the iPhone's name | ✅ (made at build time by the locator from your own update) |
 | **Phones list**: forget a phone, add a phone; **Disconnect** pauses wireless | ✅ (switching between two iPhones: not tried yet) |
 | **Log page** at `http://car.local` on the car's Wi-Fi; full logs on any SD card | ✅ |
 | **Settings page** (Wireless on/off, Keep connected, Wi-Fi channel, log page, Reset) and **own car name** typed with the radio's keyboard | ✅ (known issues: the keyboard opens with the radio's Bluetooth name; an iPhone may keep showing the first name it saw) |
@@ -117,34 +117,49 @@ An RTL8821CU USB Wi-Fi and Bluetooth dongle. The one used in the car is an **ALF
 
 ## Requirements
 
-- Docker: on Apple Silicon the native arm64 build image, on x86-64 Linux or an Intel Mac the amd64 image
-- Free disk space for the Docker volume: plan for about 40 GB (the maintainer's build volume after many builds; a
-  clean build was not measured separately), plus about 2.5 GB for the build image; and a network connection for the
-  pinned downloads
-- Your own 5614 update file (`std_plus_pss-6.5inch_5614_VW_PQ_ROW_….tar`), the one pinned in `config/pins.env`
-- An RTL8821CU dongle, a FAT32 USB stick for the update, and an SD card for logs
-- For the emulator only: a Mac with Homebrew
+- **Docker** (Docker Desktop on a Mac; tested with Docker 29.7 on an Apple-silicon Mac with 10 CPUs and 8 GB given to
+  Docker). On Apple Silicon the build uses the native arm64 image, on x86-64 Linux or an Intel Mac the amd64 image;
+  `./build.sh` picks it. Nothing else needs installing on the Mac or Linux machine: no Homebrew package, no Rust, no
+  cross-compiler (all of it is inside the image).
+- **Disk:** about 6 GB for a first build: the build image ~2.5 GB, the Docker volume `rcd330-native-build` ~2 GB,
+  and in your checkout `carplayd/` (~280 MB), `src/wcpd/target/` (~230 MB) and `out/` (~230 MB, the package).
+- **Network** for the pinned downloads (about 1 GB; list in [docs/building.md](docs/building.md#what-the-build-downloads)).
+- **Your own 5614 update file**, the one pinned in `config/pins.env` (`FIRMWARE_SHA256`): VW's
+  `std_plus_pss-6_5inch_5614_VW_PQ_ROW_CarPlayCallSoundFixed.tar` (about 212 MiB). No other file is accepted.
+- An RTL8821CU dongle, a FAT32 USB stick for the update, and an SD card for logs.
+- For the emulator only: a Mac with Homebrew (the emulator is not part of the build).
 
 ## Build
 
 ```bash
 git clone https://github.com/DinTonic/rcd330-noname-redux
 cd rcd330-noname-redux
-cp /path/to/your-5614-update.tar firmware/
+cp /path/to/your-5614-update.tar firmware/   # on a Mac, cp -c makes an APFS clone (no extra space)
+shasum -a 256 firmware/*.tar                 # must print FIRMWARE_SHA256 from config/pins.env
 ./build.sh
 ```
 
-Or point at the file with `FW=/path/to/update.tar ./build.sh`. After a full build, `scripts/quick-build.sh` rebuilds
-only what changed and repackages in a few minutes; `scripts/quick-build.sh --full` also runs the boot-safety
-rehearsal.
+Or point at the file with `FW=/path/to/update.tar ./build.sh`. The first build takes about 10 minutes (half of it
+downloads); a second `./build.sh` about 4 minutes. It ends with the package's SHA-256 and its build details:
+
+```
+version 1.0.0
+date <today, UTC>
+commit <the commit you built, e.g. abb0f9c; with "+" if you changed tracked files>
+github DinTonic/rcd330-noname-redux
+```
+
+After a full build, `scripts/quick-build.sh` rebuilds only what changed and repackages in a few minutes;
+`scripts/quick-build.sh --full --no-flash` runs the boot-safety rehearsal on what you built (docs/building.md).
 
 | Output | Contents |
 |---|---|
-| `out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar` | The install package: your 5614 update plus this project's files |
+| `out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar` | The install package: your 5614 update plus this project's files (about 218 MiB) |
 | `out/SHA256SUMS` | Its checksum, to check the copy on the stick |
 
 The build never touches a radio, a stick or a card. **`out/` contains your VW firmware: never publish it**, and never
-attach a package to an issue, pull request or release.
+attach a package to an issue, pull request or release. If something stops the build, see
+[docs/building.md](docs/building.md#troubleshooting).
 
 What the build does, step by step, and the tests: [docs/building.md](docs/building.md).
 

@@ -82,8 +82,17 @@ if [ "$ROOT" != /work ]; then   # on the Mac: the same command inside the build 
     else
         echo "quick-build: Docker is busy ($(cat "$DLK/owner" 2>/dev/null)); not waiting, run it again later" >&2; exit 3
     fi
-    docker run --rm --tmpfs /small:size=80m,exec -v "$ROOT":/work -v "$VOL":/work/build -v "$HOME/rcd330":/fw:ro ${REPH[@]+"${REPH[@]}"} \
-        -v "$ROOT/build/packages":/mac-packages -e FW="${FW:-}" -e RDEBUG="${RDEBUG:-}" -e RSERIAL="${RSERIAL:-}" \
+    # the update file, found as ./build.sh finds it: FW=/path/on/this/machine, else the one .tar in firmware/, else
+    # ~/rcd330/*5614*.tar; its folder is mounted at /fw and FW passed as its path in the container
+    if [ -n "${FW:-}" ]; then FWH=$FW
+    else
+        shopt -s nullglob; set_fw=("$ROOT"/firmware/*.tar "$HOME"/rcd330/*5614*.tar); shopt -u nullglob
+        FWH=${set_fw[0]:-}
+    fi
+    [ -n "$FWH" ] && [ -f "$FWH" ] || { echo "quick-build: no 5614 update: put it in firmware/ or set FW=/path/to/update.tar" >&2; exit 1; }
+    FWD=$(cd "$(dirname "$FWH")" && pwd); FW=/fw/$(basename "$FWH")
+    docker run --rm --tmpfs /small:size=80m,exec -v "$ROOT":/work -v "$VOL":/work/build -v "$FWD":/fw:ro ${REPH[@]+"${REPH[@]}"} \
+        -v "$ROOT/build/packages":/mac-packages -e FW="$FW" -e RDEBUG="${RDEBUG:-}" -e RSERIAL="${RSERIAL:-}" \
         -e WCP_COMMIT="$WCP_COMMIT" -e WCP_BUILD_DATE="${WCP_BUILD_DATE:-}" -e WCP_NATIVE_REQUIRED="${WCP_NATIVE_REQUIRED:-$NATREQ}" \
         -w /work "$IMG" bash scripts/quick-build.sh "$@"
     exit $?
@@ -108,7 +117,7 @@ done
 STG=$(realpath -m "$STG")   # the staging folder's *.tar are deleted first: never one of these places
 case "$STG/" in /work/out/*|/work/build/packages/*|/mac-packages/*|/fw/*|/work/|/work/build/|/) echo "--out: not $STG" >&2; exit 2 ;; esac
 FW=${FW:-$(ls /fw/*5614*.tar 2>/dev/null | head -n1)}
-[ -f "$FW" ] || { echo "no 5614 update file (FW=... or ~/rcd330/*5614*.tar)" >&2; exit 1; }
+[ -f "$FW" ] || { echo "no 5614 update file (firmware/, FW=... or ~/rcd330/*5614*.tar)" >&2; exit 1; }
 export FW
 NAME=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
 N8=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPTEST8.tar

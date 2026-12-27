@@ -91,6 +91,9 @@ stage_driver() {
     git checkout -q -- . && git clean -qfd
     # (flash space) 14-*: without MP, P2P and BR_EXT (~100 KiB less in wifi.tar.gz). WCP_DRIVER_FULL=1 builds the
     # driver with patches 10-13 only
+    # the driver prints its build time (__DATE__/__TIME__ in core/rtw_debug.c): fixed to the driver commit's date so
+    # that the same sources give the same 8821cu.ko (and the same payload as config/version records)
+    export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
     for p in "$ROOT"/kernel/patches/1*.patch; do
         case "${p##*/}" in 14-*) [ -z "${WCP_DRIVER_FULL:-}" ] || { echo "WCP_DRIVER_FULL: ${p##*/} left out"; continue; } ;; esac
         git apply "$p"
@@ -140,16 +143,28 @@ STDFEAT=-Zbuild-std-features=default,panic-unwind
 # (flash space) shorter source paths in wcpd's panic messages (std's and the crates' file names, ~150 of them; the
 # text only, no code change): /rust/library/... and /crates/<crate>/... instead of the build machine's long folders
 REMAP="--remap-path-prefix=/usr/lib/rust-1.91/lib/rustlib/src/rust=/rust --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src=/crates"
+# cargo build for the radio with -Zbuild-std. A rebuild in a reused target folder can stop with E0460/E0463 ("found
+# possibly newer version of crate `cfg_if` which `std` depends on", "can't find crate for `crypto_common`", seen on
+# a fresh clone's second ./build.sh): then the target's ARM part is removed and built once more from scratch.
+cargo_arm() {
+    local T=$CARGO_TARGET_DIR/armv7-unknown-linux-musleabi
+    /usr/lib/rust-1.91/bin/cargo build -q --release --target armv7-unknown-linux-musleabi -Zbuild-std=std,panic_abort $STDFEAT "$@" && return 0
+    echo "cargo failed; building the ARM target once more from scratch (rm -rf $T)" >&2
+    rm -rf "$T"
+    /usr/lib/rust-1.91/bin/cargo build -q --release --target armv7-unknown-linux-musleabi -Zbuild-std=std,panic_abort $STDFEAT "$@"
+}
 stage_wcpd() {
     log "wcpd"
     cd "$ROOT/src/wcpd"
-    export RUSTC_BOOTSTRAP=1 RUSTC=/usr/lib/rust-1.91/bin/rustc
+    # the target folder in the build volume (case-sensitive, not the Mac disk), as for wcpd-audio below
+    export RUSTC_BOOTSTRAP=1 RUSTC=/usr/lib/rust-1.91/bin/rustc CARGO_TARGET_DIR="$B/wcpd-target"
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_LINKER="$MUSL"
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_RUSTFLAGS="-C target-feature=+crt-static -C link-self-contained=no -C link-arg=-lc $REMAP"
-    /usr/lib/rust-1.91/bin/cargo build -q --release --target armv7-unknown-linux-musleabi -Zbuild-std=std,panic_abort $STDFEAT
-    cp target/armv7-unknown-linux-musleabi/release/wcpd "$OUT/wcpd"
+    cargo_arm
+    cp "$CARGO_TARGET_DIR/armv7-unknown-linux-musleabi/release/wcpd" "$OUT/wcpd"
     # wcpd's own unit tests are kept but are no part of the boot-safety gate: only with WCP_CARGO_TEST=1
     [ -z "${WCP_CARGO_TEST:-}" ] || env -u CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_LINKER /usr/lib/rust-1.91/bin/cargo test -q --release 2>&1 | grep "test result"
+    unset CARGO_TARGET_DIR
 }
 
 # ---- audio decoders for the translator (docs/translator.md). In the default run:
@@ -216,7 +231,7 @@ stage_wcpd_audio() {
     export RUSTC_BOOTSTRAP=1 RUSTC=/usr/lib/rust-1.91/bin/rustc CARGO_TARGET_DIR="$B/wcpd-audio-target"
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_LINKER="$MUSL"
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_RUSTFLAGS="-C target-feature=+crt-static -C link-self-contained=no -C link-arg=-lc $REMAP"
-    /usr/lib/rust-1.91/bin/cargo build -q --release --features codecs --target armv7-unknown-linux-musleabi -Zbuild-std=std,panic_abort $STDFEAT
+    cargo_arm --features codecs
     cp "$CARGO_TARGET_DIR/armv7-unknown-linux-musleabi/release/wcpd" "$OUT/wcpd-audio"
     [ -z "${WCP_CARGO_TEST:-}" ] || env -u CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_LINKER /usr/lib/rust-1.91/bin/cargo test -q --release --features codecs 2>&1 | grep "test result"   # (opt-in, as above)
     unset CARGO_TARGET_DIR
@@ -230,7 +245,9 @@ stage_radioparts() {
     if ls "$B"/emulator/rcd330-fw/build/cache/*/stage/opt/lib/libvmf_client.so >/dev/null 2>&1; then
         OUT="$OUT" "$ROOT/src/wcp-vmf/build.sh"
     else
-        mkdir -p "$B/fwlib" && tar -xf "$FW" -C "$B/fwlib" opt/lib/libvmf_client.so
+        # libvmf_client.so and the radio's own /lib (glibc 2.13: libc, librt, libpthread and the files their links
+        # point to), which src/wcp-vmf/build.sh links against; only in the build volume, never shipped
+        mkdir -p "$B/fwlib" && tar -xf "$FW" -C "$B/fwlib" --wildcards 'lib/*.so*' opt/lib/libvmf_client.so
         OUT="$OUT" VMF_LIB="$B/fwlib/opt/lib/libvmf_client.so" "$ROOT/src/wcp-vmf/build.sh"
     fi
     FW="$FW" "$ROOT/src/plugin/build.sh"
@@ -284,7 +301,7 @@ stage_package() {
     # refuses anything but the 5614 update pinned in config/pins.env (FIRMWARE_SHA256), checked as a whole 5614 6.5" VW PQ ROW update
     python3 -I "$ROOT/scripts/package_full.py" "$FW" "$B/packages/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPTEST8.tar" "$B/packages"
     ls -l "$B/packages"
-    # Ready-to-flash copies in the repo's git-ignored out/ folder (see out/README.md): WCPFULL only. Nothing else
+    # Ready-to-flash copies in the repo's git-ignored out/ folder (README.md, Build): WCPFULL only. Nothing else
     # belongs there; anything else found there (an older WCPTEST8, WCPREMOVE, WCPPHONES or WCPPHONESREMOVE) is
     # moved aside.
     mkdir -p "$ROOT/out" "$B/packages/old"
