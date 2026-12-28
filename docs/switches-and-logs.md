@@ -21,7 +21,7 @@ kept on the radio, so the card can come out).
 | `wcp-resetsettings` | Deletes the settings made on the settings page; phones and the Wi-Fi password are kept | Once |
 | `wcp-pagehook-off` / `wcp-pagehook` | The native screen writes its texts inside the radio's own drawing step (on) or on its own next check (off). Acts within about 2 seconds. Every flash turns it on | Once |
 | `wcp-vwkbd-off` / `wcp-vwkbd` | The Car name row and the use of the radio's keyboard for it off / on. Every flash turns it on | Once |
-| `wcp-carname.txt` | Not empty: its first line becomes the car's Bluetooth and CarPlay name (empty line = back to RCD 330 Air XXXX). For when the keyboard is not wanted | Once |
+| `wcp-carname.txt` | Not empty: its first line becomes the car's Bluetooth, CarPlay and Wi-Fi name (empty line = back to RCD 330 Air XXXX). For when the keyboard is not wanted | Once |
 | `wcp-oldname` / `wcp-oldname-off` | The early names (Bluetooth `RCD330 AIR`, Wi-Fi `RCD330-TEST`) from the next start / this radio's own names again. Wins over the car name | Once |
 | `wcp-noracecalm` | The calming of the radio's SD-card watcher is not done while a card with this file is in | While the card is in |
 | `wcp-rescue` | The next start (two knobs) runs the radio's updater from the USB stick without the screen program; see [recovery.md](recovery.md). Renamed to `wcp-rescue.used`; `wcp-rescue.txt` says what happened | Once |
@@ -50,7 +50,7 @@ flash clears the stored copies (the card in the slot is read again at the next s
 | `wcp-audio.txt` | Sound offered to the iPhone and the decoders (default `opus`; also `pcm`, `pcm-typed`, plus tuning words read by `src/wcpd/src/translate/audio.rs`) |
 | `wcp-video.txt` | Video buffer sizes and thread priority (tuning; read by `src/wcpd/src/translate/media.rs`) |
 | `wcp-earlydongle-off` | (empty) No early dongle start: the dongle's drivers start later in the start-up, as before |
-| `wcp-carname-off` | (empty) Your own car name is not used |
+| `wcp-carname-off` | (empty) Your own car name is not used (Bluetooth, CarPlay and Wi-Fi) |
 | `wcp-namelive-off` | (empty) A Bluetooth rename waits until no iPhone is connected |
 
 A value from a settings file wins over the settings page, which shows it as "(settings card)".

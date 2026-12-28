@@ -679,6 +679,20 @@ check "ownlive with the radio's read (stops at the first NUL): a live child with
 check "gone()'s look (cended): a live child is never taken as ended or waited for; a reused pid is ended without a wait; an ended one is reaped" 'echo "$W34OUT" | grep -q "^cended-ok$"'
 check "wcpdup: the wireless wcpd (ap.env after the first NUL) is found; the standby watcher is not it" 'echo "$W34OUT" | grep -q "^wcpdup-ok$"'
 check "run.sh: gone() waits only on a pid that does not run (no ownlive before a wait); udhcpd/standby watcher by name + word" '! grep -q "ownlive \$PW --power-watch; then" src/boot/run.sh && ! grep -q "ownlive \$DHCP udhcpd; then" src/boot/run.sh && grep -q "cended \$PW wcpd --power-watch" src/boot/run.sh && grep -q "cended \$DHCP busybox udhcpd" src/boot/run.sh'
+# ssidof: the car name as a Wi-Fi name (A-Z a-z 0-9 space -, spaces joined, 32 bytes; nothing left = the default)
+WS5=$WD/ssid-test.sh
+{ sed -n '/^ssidof() {/,/^}/p' src/boot/run.sh
+  cat <<'EOT'
+d="RCD 330 Air AB12"; n=0
+t() { r=$(ssidof "$1" "$d"); [ "$r" = "$2" ] || { echo "ssidof: '$1' gave '$r', not '$2'"; n=1; }; }
+t "" "$d"; t "Dad's Golf" "Dads Golf"; t "  Müller  GTI-7 " "Mller GTI-7"; t "Пассат" "$d"; t "Golf.GTI_2" "GolfGTI2"
+t "$(printf 'A\tB')" "A B"; t "abcdefghijklmnopqrstuvwxyz01234 5678" "abcdefghijklmnopqrstuvwxyz01234"
+t "abcdefghijklmnopqrstuvwxyz0123456789" "abcdefghijklmnopqrstuvwxyz012345"; t 'a[*]b?c\d' "abcd"
+[ $n = 0 ] && echo ssidof-ok
+EOT
+} > $WS5
+W35OUT=$( cd $WD && timeout 20 $W31SH $WS5 2>&1 ); echo "$W35OUT" | sed 's/^/   /'
+check "ssidof: the car name's Wi-Fi name keeps A-Z a-z 0-9 space -, joins spaces, cuts at 32 bytes; nothing left = the default" 'echo "$W35OUT" | grep -q "^ssidof-ok$"'
 fi
 
 rs2() { env -i PATH=$W/stubs2:$BBPATH R=$W/ra STEP=0 ROUNDS=0 WPOLLS=1 WSTEP=0 "$@" $SH $W/ra/opt/wcp/run.sh; }
@@ -790,7 +804,7 @@ check "normal start, no dongle: no fail-safe counter, the plug-in bound, nothing
 # a start with the dongle (USB 0bda:c820): the whole dongle side, no end until the rounds run out (ROUNDS: tests only)
 nmdev; nmb e02; rs2 STEP=1 TICK=1 ROUNDS=4
 NF=$(newest)
-check "normal start with the dongle: no counter, bound, unpacked at nice 10, access point with the stored password, wcpd, settings from /pss2 (wcp-video.txt in the RAM card folder)" '[ ! -e $P2/normal-starts ] && grep -q "^on" $W/wcpbind-calls && grep -q "^WCP_PSK=normalpass1$" $W/ra/tmp/run/wcp/ap.env && grep -q "^WCP_CARD_DIR=$W/ra/tmp/wcp/card$" $W/ra/tmp/run/wcp/ap.env && [ "$(cat $W/ra/tmp/wcp/card/wcp-video.txt)" = off ] && [ "$(cnt "^start " $W/wcpd-calls)" = 1 ] && [ "$(cnt "^hostapd " $W/net-calls)" = 1 ] && grep -q "Wi-Fi RCD330-Air-[0-9A-F]\{4\} password: normalpass1 (stored in /pss2/wcp/ap-password)" $NF/wcp-result.txt'
+check "normal start with the dongle: no counter, bound, unpacked at nice 10, access point with the stored password, wcpd, settings from /pss2 (wcp-video.txt in the RAM card folder)" '[ ! -e $P2/normal-starts ] && grep -q "^on" $W/wcpbind-calls && grep -q "^WCP_PSK=normalpass1$" $W/ra/tmp/run/wcp/ap.env && grep -q "^WCP_CARD_DIR=$W/ra/tmp/wcp/card$" $W/ra/tmp/run/wcp/ap.env && [ "$(cat $W/ra/tmp/wcp/card/wcp-video.txt)" = off ] && [ "$(cnt "^start " $W/wcpd-calls)" = 1 ] && [ "$(cnt "^hostapd " $W/net-calls)" = 1 ] && grep -q "Wi-Fi RCD 330 Air [0-9A-F]\{4\} password: normalpass1 (stored in /pss2/wcp/ap-password)" $NF/wcp-result.txt'
 check "... no root-file-system writes after the start window (history: start and bind only; test lines in /pss2/wcp/log/summary.txt); end: stopped, nothing left running" '[ "$(windows)" = 1/1 ] && rootro && ! grep -q "^e02 .*test: started" $HI && grep -q "^e02 up=[0-9.]* test: started; mode translator, plug-in bound: yes, card none; normal mode, dongle seen$" $NS && grep -q "normal mode stopped (end of the loop)" $NS && grep -q "== DONE" $NF/wcp-result.txt && ! left'
 check "... the handler wrote its wcp-logs folder onto the empty card: the stored wcp-video.txt kept (an empty card changes nothing on the dongle-in path too)" '[ -d $W/ra/card/wcp-logs ] && [ "$(cat $P2/opts/wcp-video.txt)" = off ]'
 # wcp-off while it runs

@@ -12,6 +12,10 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 - Install: a "bad" mark written only because the screen never drew is set aside, so the native screen comes back.
 - Log page: the native screen's records (`hmi-history`, `hmi-state`, the marks) are in the download.
 - Wi-Fi: the iPhone's join line carries the wall clock, to line it up with `hostapd.log`.
+- Car name: one name for Bluetooth, CarPlay and Wi-Fi. The Wi-Fi name is the car name with only A-Z, a-z, 0-9, spaces
+  and `-` kept (at most 32 characters; nothing left = the default); the default is now `RCD 330 Air XXXX` for Wi-Fi
+  too (was `RCD330-Air-XXXX`). It applies at the next start of wireless, never in a running session; the iPhone gets
+  it with the Wi-Fi details. `wcp-oldname` keeps `RCD330-TEST`.
 
 ## [1.0.1] - unreleased
 
