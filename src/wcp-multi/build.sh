@@ -9,8 +9,8 @@
 # sites.py) are read from your update file into a temporary folder: nothing of the radio's goes into the repository or
 # stays in build/, only inside the built program.
 # Checks here (build machine only; nothing built here has run on the radio):
-#   1. hmiprep's host tests (src/hmiprep/test/host_test.sh) on a HOST build of the same four-tool program, run through a
-#      link named hmiprep; wcp-racecalm's host tests (its rc_core matching, sites.py);
+#   1. hmiprep's host tests (src/hmiprep/test/host_test.sh; the build's only run of them) on a HOST build of the same
+#      four-tool program, run through a link named hmiprep; wcp-racecalm's host tests (its rc_core matching, sites.py);
 #   2. the ARM program is static, carries the hmi's and the watcher's SHA-256 and each tool's own texts;
 #   3. (when the container runs ARM programs, as for the rehearsal) each name of the ARM program gives exactly the
 #      output and exit status of that tool's own build ($OUT/rtk-btfw, $OUT/wcp-eject, $OUT/wcp-racecalm,

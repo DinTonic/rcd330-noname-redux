@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds hmiprep (the native screen's start, verdict and fallback; stage 0a) for the radio: a static ARM program (musl,
-# the same toolchain as wcp-eject and rtk-btfw in scripts/build-all.sh) in build/hmiprep/hmiprep, after the host
-# tests (src/hmiprep/test/host_test.sh, a host build with its paths under a test folder and the mounts faked).
+# the same toolchain as wcp-eject and rtk-btfw in scripts/build-all.sh) in build/hmiprep/hmiprep. Its host tests
+# (src/hmiprep/test/host_test.sh) run in src/wcp-multi/build.sh, on the program that ships.
 # Run inside the native build container, after build-all.sh has made build/sysroot (musl):
 #
 #   docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v ~/rcd330:/fw:ro -w /work \
@@ -27,12 +27,6 @@ tar -xf "$FW" -C "$TMP" opt/hmi || fail "no opt/hmi in $FW"
 SIZE=$(stat -c %s "$TMP/opt/hmi")
 SHA=$(sha256sum "$TMP/opt/hmi" | cut -d' ' -f1)
 DEFS="-DHMI_SIZE=$SIZE -DHMI_SHA256=\"$SHA\""
-
-echo "=== host tests"
-python3 -I "$HERE/test/mkfake.py" "$TMP/fake-hmi"
-gcc -O1 -Wall -Wextra -Werror -DHMIPREP_TEST -DHMI_SIZE=4096 -DHMI_SHA256="\"$(sha256sum < "$TMP/fake-hmi" | cut -d' ' -f1)\"" \
-    -o "$TMP/hmiprep-host" "$HERE/hmiprep.c"
-HMIPREP_HOST="$TMP/hmiprep-host" HMIPREP_FAKE="$TMP/fake-hmi" bash "$HERE/test/host_test.sh"
 
 # the patch (stage 0b on; HMIPREP_PATCH=<file>): checked at build time against your 5614 hmi by a host build of the
 # same code (overlaps, bounds, old bytes, the segment header, the result line; both variants of opt lines), then

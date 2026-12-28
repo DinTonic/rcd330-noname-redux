@@ -16,7 +16,7 @@ Wi-Fi driver 8821cu.ko (unpacked from the start's first second; ~2.4 s on the ra
 in the background.
 wcpd (fast/wcpd) is wcpd-audio: wcpd with the translator's audio decoders (scripts/build-all.sh codecs wcpd_audio; FFmpeg
 aac (float only, no aac_fixed) + libopus, docs/translator.md). Without wcp-audio.txt on the card it behaves exactly like the
-plain build (build/out/wcpd, kept for tests); the build refuses a wcpd-audio without the decoders.
+plain build (stage wcpd, not in the default build); the build refuses a wcpd-audio without the decoders.
 The radio's own stdplus.ini is copied from your update file with only AP_VER changed, so the
 updater accepts the package; it is never installed on the radio (only opt/wcp is listed).
 opt/wcp/ui/ holds the native screen's two files: hmiprep (the four-tool program) and hmi.patch.
