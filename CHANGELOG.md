@@ -12,6 +12,9 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 - Install: a "bad" mark written only because the screen never drew is set aside, so the native screen comes back.
 - Log page: the native screen's records (`hmi-history`, `hmi-state`, the marks) are in the download.
 - Wi-Fi: the iPhone's join line carries the wall clock, to line it up with `hostapd.log`.
+- Logs: every name sent out (Bluetooth, iAP2, `/info`, Bonjour, Wi-Fi name, the car name keyboard's start text) gets
+  one "name out" line per change, saying where it came from. `result.log`'s Bluetooth lines show the name in use, not
+  the default.
 
 ## [1.0.1] - unreleased
 

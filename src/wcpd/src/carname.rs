@@ -10,6 +10,8 @@
 //! - `session`: what iAP2 identification, AirPlay's /info and the mDNS announces say. It takes `wanted` only while no
 //!   iAP2 link and no AirPlay session runs, so a rename never touches a running connection: the CarPlay name changes
 //!   at the next connection. The Wi-Fi name is never changed here.
+//!
+//! `sent`: a "name out" line when a path sends a name other than its last one (not per packet).
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -117,6 +119,9 @@ struct State {
     file: Option<String>,
     wanted: String,
     session: String,
+    /// where `wanted` / `session` came from (for the "name out" lines)
+    wanted_src: &'static str,
+    session_src: &'static str,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -125,7 +130,7 @@ static BT_HOOK: OnceLock<BtHook> = OnceLock::new();
 
 fn why(r: &Result<String, NoName>) -> &'static str {
     match r {
-        Ok(_) => "set in the Settings page",
+        Ok(_) => "stored car name",
         Err(NoName::Missing) => "default: no name set",
         Err(NoName::Empty) => "default: the stored name is empty",
         Err(NoName::Invalid) => "default: the stored name is not UTF-8",
@@ -144,7 +149,7 @@ fn tell_run_sh(name: &str) {
 /// Returns the name to use from now on.
 pub fn init(default: &str, file: Option<String>) -> String {
     let (name, note) = match file.as_deref() {
-        None => (default.to_string(), "default: our own name not used (wcp-oldname or wcp-carname-off)"),
+        None => (default.to_string(), DEFAULT_ONLY),
         Some(f) => {
             let r = read_store(f);
             (effective(r.clone(), default, true).unwrap_or_else(|| default.to_string()), why(&r))
@@ -153,8 +158,65 @@ pub fn init(default: &str, file: Option<String>) -> String {
     log(&format!("car name '{name}' ({note})"));
     tell_run_sh(&name);
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(State { default: default.to_string(), file, wanted: name.clone(), session: name.clone() });
+        Some(State { default: default.to_string(), file, wanted: name.clone(), session: name.clone(), wanted_src: note, session_src: note });
     name
+}
+
+const DEFAULT_ONLY: &str = "default: our own name not used (wcp-oldname or wcp-carname-off)";
+
+/// Where a name goes out (one "name out" line per change on each).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Out {
+    Bluetooth,
+    Iap2,
+    Info,
+    Mdns,
+    Ssid,
+}
+
+impl Out {
+    fn label(self) -> &'static str {
+        match self {
+            Out::Bluetooth => "Bluetooth name",
+            Out::Iap2 => "iAP2 identification name",
+            Out::Info => "AirPlay /info name",
+            Out::Mdns => "Bonjour (mDNS) name",
+            Out::Ssid => "Wi-Fi SSID to the iPhone (iAP2)",
+        }
+    }
+}
+
+static SENT: Mutex<[Option<String>; 5]> = Mutex::new([None, None, None, None, None]);
+
+/// True (and kept) when `name` is not the last one sent on that path.
+pub fn changed(last: &mut Option<String>, name: &str) -> bool {
+    if last.as_deref() == Some(name) {
+        return false;
+    }
+    *last = Some(name.to_string());
+    true
+}
+
+/// A name went out on `to`: logged once per change, with where it came from. Silent before init.
+pub fn sent(to: Out, name: &str) {
+    let src = {
+        let g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = g.as_ref() else { return };
+        let src: &'static str = match to {
+            Out::Ssid => "WCP_SSID from run.sh",
+            _ if name == s.session => s.session_src,
+            _ if name == s.wanted => s.wanted_src,
+            _ => "WCP_NAME from run.sh",
+        };
+        src
+    };
+    {
+        let mut g = SENT.lock().unwrap_or_else(|e| e.into_inner());
+        if !changed(&mut g[to as usize], name) {
+            return;
+        }
+    }
+    log(&format!("name out: {} '{name}' ({src})", to.label()));
 }
 
 /// The name now (the dongle's Bluetooth name); `d` before init.
@@ -174,6 +236,7 @@ pub fn latch(why: &str) {
         if s.session != s.wanted {
             log(&format!("CarPlay name now '{}' (was '{}'; {why})", s.wanted, s.session));
             s.session = s.wanted.clone();
+            s.session_src = s.wanted_src;
         }
     }
 }
@@ -196,6 +259,7 @@ fn look() -> Option<String> {
     }
     log(&format!("the car name changed: car name '{n}' (was '{}'; {}); Bluetooth now, CarPlay at the next connection", s.wanted, why(&r)));
     s.wanted = n.clone();
+    s.wanted_src = why(&r);
     Some(n)
 }
 
@@ -229,6 +293,7 @@ pub fn start(idle: impl Fn() -> bool + Send + 'static, live: bool) {
                     let ok = f(&n);
                     log(&format!("Bluetooth name set to '{n}' {}: {}", if quiet { "(no iPhone connected)" } else { "with an iPhone connected (live)" },
                         if ok { "sent to the adapter" } else if bt_tries < BT_TRIES { "FAILED (again in 2 s)" } else { "FAILED (no more tries until the next change)" }));
+                    if ok { sent(Out::Bluetooth, &n); }
                     if ok || bt_tries >= BT_TRIES { bt_due = None; }
                 }
             }
@@ -297,6 +362,15 @@ mod tests {
         assert_eq!(effective(Err(NoName::Invalid), "D", false), Some("D".into()));
         assert_eq!(effective(Err(NoName::Unreadable), "D", true), Some("D".into()), "start: default");
         assert_eq!(effective(Err(NoName::Unreadable), "D", false), None, "running: keep");
+    }
+
+    #[test]
+    fn sent_once_per_change() {
+        let mut last = None;
+        assert!(changed(&mut last, "A"));
+        assert!(!changed(&mut last, "A"), "same name: no line");
+        assert!(changed(&mut last, "B"));
+        assert!(changed(&mut last, "A"), "back to an earlier name: a line again");
     }
 
     #[test]
