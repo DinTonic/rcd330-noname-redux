@@ -5,6 +5,8 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ## [Unreleased]
 
+- Pop-ups: "Restart now?" is two lines (it was cut off); other pop-up lines over about 38 characters are
+  shorter or wrapped at 38.
 - Native screen: a start in which the screen never draws (the radio woken with its screen off, e.g. at unlocking) no
   longer turns the native screen off. No drawing 60 s after the start, or no screen program 30 s after it, is no
   verdict any more. Two never-drawn starts in a row give one start with the radio's own screen (the flash keeps the
