@@ -38,7 +38,9 @@ the translator and `carplayd` waited for the CPU. Every video byte passes the do
 | Real-time priority for the screen, touch and audio threads, and a priority boost for `carplayd` during a wireless session | `translate/media.rs`, `src/boot/run.sh` | The video path is not starved by background work |
 | The radio's SD-card watcher polls once a second instead of ten times | `src/wcp-racecalm` | About 5 % of the CPU back |
 | Logs written at low priority and copied to the card only outside a session | `src/boot/run.sh` | No card writes while CarPlay runs |
-| 5 GHz access point at 80 MHz, channel 44 by default (an AWDL social channel), 20 MHz fallback | `src/boot/run.sh`, `config/hostapd*` | A clean, wide channel; settings page and `wcp-ap.txt` change it |
+| 5 GHz access point on channel 44 by default (an AWDL social channel): first the CarPlay profile of the commercial dongles (20 MHz, no U-APSD, Apple's element with name, maker and model, Interworking), then 80 MHz, then 20 MHz | `src/boot/run.sh`, `config/hostapd*` | As Apple and the dongles do it; an iPhone that never joins drops the profile; settings page and `wcp-ap.txt` change it |
+| Keep-awake: a small packet to the iPhone every 20 ms while its screen is still | `translate/keepawake.rs` | Against a late first frame after a still spell (its power save) |
+| WMM for normal data: backoff 7-63 slots, 3 ms send window | `src/boot/run.sh` (hostapd) | The iPhone's video frame out in one turn on the air |
 | Dongle power saving and USB autosuspend off | `src/boot/run.sh` | No wake-up latency |
 
 The settings page's Wi-Fi channel and the `wcp-video.txt` / `wcp-ap.txt` card files (see
