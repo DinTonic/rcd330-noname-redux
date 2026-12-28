@@ -2,9 +2,9 @@
 # (nativeui) and its prestart script runs "hmiprep apply install" in launch.sh right before our start line (emu-fast.py
 # --opt prestart=1), as the WCPFULL install does it on the radio. Then: the flash holds the changed file (SHA-256 = the
 # record's), the undo data twice, pwr_agent starts after hmiprep (no add-on exists), hmi runs the file from flash
-# (no copy, nothing bound), the App screen opens, the verdict is GOOD.
+# (no copy, nothing bound), the App screen opens, hmi still runs 10 s later (--opt verdict=1: the verdict is GOOD).
 #   rm -rf build/emu-fast/seeds/n38 && sh tests/emulator/fast/seeds.sh n38 build/emu-fast/seeds/n38
-#   emulator/emu-fast.py run tests/emulator/fast/native.steps --no-snapshot --opt extra=build/emu-fast/seeds/n38
+#   emulator/emu-fast.py run tests/emulator/fast/native.steps --no-snapshot --opt extra=build/emu-fast/seeds/n38 [--opt verdict=1]
 # EMULATOR ONLY (nothing here has run on the radio; the emulator's root is always writable: the remount path is not run).
 profile installed ui=real ramdisk=1 mode=normal prestart=1 phones="Anna s iPhone,iPhone von Jurgen"
 mem 1536
@@ -21,6 +21,9 @@ expect sh "set -- $(/opt/dbg/busybox grep '^segment ' /opt/wcpui/hmi.patch); A=$
 key APP
 wait page 4 20
 expect sh "pidof hmi >/dev/null && echo alive" "alive"
-wait sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history | /opt/dbg/busybox grep -q 'verdict [GB]'" 120
-expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history" "verdict GOOD"
+# the 60 s verdict only with --opt verdict=1; by default one more alive check 10 s later
+?verdict= sleep 10
+?verdict= expect sh "pidof hmi >/dev/null && echo alive" "alive"
+?verdict=1 wait sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history | /opt/dbg/busybox grep -q 'verdict [GB]'" 120
+?verdict=1 expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history" "verdict GOOD"
 expect sh "/opt/wcpui/hmiprep flash sha" "^patched sha-ok"

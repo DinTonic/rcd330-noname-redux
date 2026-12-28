@@ -45,5 +45,7 @@ L=$( cd / && for f in $($B diff /tmp/before.md5 /tmp/after.md5 | $B sed -n 's/^+
 echo "TEST-B64-BEGIN" $L   # one line (word splitting joins the names)
 ( cd / && $B tar -cf - $L | $B gzip -9 | $B base64 )
 echo "TEST-B64-END"
+# (s11) /opt/hmi's SHA-256 and the installed hmi.patch's result lines
+[ ! -f /opt/wcp/ui/hmi.patch ] || echo "TEST-HMI sha256 $($B sha256sum /opt/hmi 2>/dev/null | $B cut -c1-64) patch $($B grep -E '^(opt)?result ' /opt/wcp/ui/hmi.patch | $B tr -d '\r' | $B tr '\n' ' ')"
 echo "TEST END"
 while true; do sleep 3600; done
