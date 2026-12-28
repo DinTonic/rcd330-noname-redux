@@ -55,7 +55,8 @@ br = [A['branches'][k] for k in ('A', 'P', 'title', 'sub')] + [H['B_A_PH'][3], H
 glow_init = [H['B_A_PH'][5], H['B_A_WL'][5]]
 
 # the link's own segment: our choices (part 0 104 KiB, part 1 after it) placed right after hmi's RW segment's file end
-SEG_VA, SEG_SIZE, LINK_SIZE = 0x1000000, 0x30000, 0x1a000
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hmimodel import SEG_VA, SEG_SIZE, LINK_SIZE
 SEG_OFF = (len(raw) + 0xfff) & ~0xfff
 V = dict(SEG_VA=SEG_VA, SEG_SIZE=SEG_SIZE, LINK_SIZE=LINK_SIZE, SEG_OFF=SEG_OFF,
          HOOK_BOOT=HOOK_BOOT, HOOK_TOUCH=HOOK_TOUCH, PLT_EXEC=EXEC, PLT_ACTIVATE=ACT, PLT_LOCK=LOCK, PLT_UNLOCK=UNLOCK,
@@ -77,7 +78,13 @@ def live_array(wrapper, group):
     api, f = impl_of(wrapper)
     shape(group, [(wrapper, 1), (api, 2), (f, 2), (f + 0x28, 1), (f + 0x3c, 1), (f + 0x44, 1)], 'wrapper, API, kind check, bound compare, live word load')
     bound = lit(f + 0x20)
-    base, off = lit(f + 0x34), lit(f + 0x38)
+    base = lit(f + 0x34)
+    if asm(f + 0x38)[0] == 'ldr=': off = lit(f + 0x38)        # base and offset literals
+    else:                                                      # one literal, then an immediate add/sub on it before ldrh
+        rb = asm(f + 0x34)[1]
+        im = [x for x in (asm(v) for v in range(f + 0x38, f + 0x44, 4)) if x[0] in ('add', 'sub') and x[1:3] == (rb, rb) and isinstance(x[3], int)]
+        assert len(im) == 1 and asm(f + 0x44)[:4] == ('ldrh', asm(f + 0x44)[1], rb, 0), 'live word load %#x' % f
+        off = im[0][3] if im[0][0] == 'add' else -im[0][3]
     return (base + off) & 0xffffffff, bound
 BR_RAM, BR_MAX = live_array(H['SET_BRANCH'], 'live_branch')
 ST_RAM, ST_MAX = live_array(H['NP_STATE'], 'live_state')

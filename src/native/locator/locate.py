@@ -12,6 +12,8 @@ A rules file is a list of lines:
     nguard expr[, n]     the same for the native screen's data (HMI_NGUARDS)
     section hand         UPPER values after this line also go into the hand file (--hand, read by src/wcpui/derive.py)
     section pos          UPPER values after this line go into the JSON only (default)
+    hmi <sha256>         the lines after it count only for the hmi file with this SHA-256 (its own scene data, where
+                         it differs from the lines before); 'hmi any' ends that, as does the end of the file
     # ...                comment (a '#' inside quotes is text)
 Files are read in order and share one set of names, so a data file (our scene IDs) can come first.
 Every search primitive covers the whole program and returns every hit; one(...) turns a hit list into a value and
@@ -31,6 +33,7 @@ own record format, and as a last resort instruction CLASSES with wildcards (neve
 import hashlib, json, os, re, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hmiscan import Hmi, Fail, rot_imm
+from armshape import asm
 
 
 def build_env(h, stats, guards, nguards):
@@ -169,6 +172,31 @@ def build_env(h, stats, guards, nguards):
         v = h.add_imm(a)
         if v is None: raise Fail('not an add immediate')
         return v
+    def subi(a): return h.sub_imm(a)
+    def bcond(a, c): return h.is_bcond(a, c)
+    def lin(a, n, reg):    # straight-line address sums from a (n words, up to the first b) with register reg = i: every
+        R = {reg: (0, 1)}  # ldrb/strb [rn, #+-imm] whose rn is c + k*i -> [(site, 'ldrb'|'strb', rt, c, k)]
+        out = []
+        for x in range(a, a + 4 * n, 4):
+            if h.is_b(x): break
+            v = h.w(x); al = v >> 28 == 14; i = asm(h, x); op = i[0]
+            if op == 'ldr=':
+                R.pop(i[1], None)
+                if al: R[i[1]] = (i[2], 0)
+            elif op in ('add', 'sub') and al and len(i) == 4 and i[2] in R and isinstance(i[3], int):
+                c, k = R[i[2]]; R[i[1]] = ((c + i[3] if op == 'add' else c - i[3]) & 0xffffffff, k)
+            elif op == 'add' and al and len(i) == 4 and i[2] in R and isinstance(i[3], tuple) and i[3][0] in ('r', 'lsl') and i[3][1] in R:
+                sh = i[3][2] if i[3][0] == 'lsl' else 0; (c1, k1), (c2, k2) = R[i[2]], R[i[3][1]]
+                R[i[1]] = ((c1 + (c2 << sh)) & 0xffffffff, k1 + (k2 << sh))
+            elif op in ('ldrb', 'strb'):
+                if i[2] in R:
+                    c, k = R[i[2]]; out.append((x, op, i[1], (c + i[3]) & 0xffffffff, k))
+                if op == 'ldrb': R.pop(i[1], None)
+            elif op in ('push', 'pop', 'bl', 'stm_sp') or (op == '?' and (v >> 25) & 7 == 4):
+                if op != 'push' and op != 'stm_sp': R.clear()    # pop/ldm or a call: forget everything
+            elif op not in ('cmp', 'tst', 'str', 'strh', 'b', 'bx'):
+                R.pop((v >> 12) & 15, None)                     # any other result: its register is unknown
+        return out
     def low12(a): return h.w(a) & 0xfff
     def is_op(a, mask, value): return h.w(a) & mask == value
     def in_rw(v): return h.in_rw(v)
@@ -241,8 +269,9 @@ def run(hmi, rule_files, quiet=False):
     h = _H = Hmi(hmi); stats = []; guards = {}; nguards = {}
     env, cur = build_env(h, stats, guards, nguards)
     out, origin, hand_names, errors = {}, {}, [], []
+    me = hashlib.sha256(h.d).hexdigest()
     for rf in rule_files:
-        section = 'pos'; cur['file'] = os.path.basename(rf)
+        section = 'pos'; cur['file'] = os.path.basename(rf); skip = False
         pend, pend_n = '', 0
         for n, raw in enumerate(open(rf).read().splitlines(), 1):
             l = strip_comment(raw)
@@ -264,6 +293,9 @@ def run(hmi, rule_files, quiet=False):
             try:
                 if l in ('section hand', 'section pos'):
                     section = l.split()[1]; continue
+                if l.startswith('hmi ') and len(l.split()) == 2:
+                    skip = l.split()[1] not in ('any', me); continue
+                if skip: continue
                 if l.startswith('check '):
                     cur['name'] = 'check'
                     if not eval(l[6:], env): raise Fail('check failed')
@@ -336,16 +368,16 @@ if __name__ == '__main__':
     can = canonical(r); pin = hashlib.sha256(can.encode()).hexdigest()
     if '--print-pin' in flags: print(pin)
     if '--pin' in opt:
-        want = open(opt['--pin']).read().split()[0]
-        if want != pin:
-            print('locate.py: the output (%s) is not the pinned one (%s): NOTHING written' % (pin[:16], want[:16]), file=sys.stderr)
+        want = [l.split()[0] for l in open(opt['--pin']) if l.split() and not l.startswith('#')]
+        if pin not in want:
+            print('locate.py: the output (%s) is not a pinned one (%s): NOTHING written' % (pin[:16], ', '.join(x[:16] for x in want)), file=sys.stderr)
             sys.exit(2)
     if '--explain' in flags:
         by = {}
         for f, n, k, what, cnt in r['stats']: by.setdefault((f, n), []).append('%s=%d' % (what or 'one()', cnt))
         for k in r['values']:
             f, n, raw = r['origin'][k]
-            print('%-16s %s:%d  %s' % (k, f, n, '; '.join(by.get((f, n), [])) or '(derived: ' + raw.split('=', 1)[1].strip()[:70] + ')'))
+            print('%-16s %s:%d  %s' % (k, f, n, '; '.join(by.get((f, n), [])) or '(derived: ' + raw.split('=', 1)[-1].strip()[:70] + ')'))
     if '--json' in opt:
         json.dump(dict(values=r['values'], guards={'%x' % k: v for k, v in r['guards'].items()},
                        nguards={'%x' % k: v for k, v in r['nguards'].items()}, pin=pin,
