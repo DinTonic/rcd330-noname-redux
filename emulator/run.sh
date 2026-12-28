@@ -24,6 +24,7 @@
 # or "quit" on the monitor socket.
 set -euo pipefail
 . "$(dirname "$0")/instance.sh"
+bash "$(dirname "$0")/check-upstream.sh" --warn >&2 || :   # a newer emulator upstream: a warning, never a stop
 if [ "$RCD330_INST" = 1 ]; then
 W=${RCD330_NATIVE_DIR:-$HOME/rcd330-native-emu}
 R=$W/src/rcd330-fw
