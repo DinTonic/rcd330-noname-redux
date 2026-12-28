@@ -9,7 +9,8 @@
 //! - `wanted`: the name now; the dongle's Bluetooth name follows it live (main.rs, hci::set_name).
 //! - `session`: what iAP2 identification, AirPlay's /info and the mDNS announces say. It takes `wanted` only while no
 //!   iAP2 link and no AirPlay session runs, so a rename never touches a running connection: the CarPlay name changes
-//!   at the next connection. The Wi-Fi name is never changed here.
+//!   at the next connection. The Wi-Fi name is not set here: run.sh makes it from the same store (ssidof) when it
+//!   next starts hostapd and wcpd together.
 //!
 //! `sent`: a "name out" line when a path sends a name other than its last one (not per packet).
 use std::sync::{Mutex, OnceLock};

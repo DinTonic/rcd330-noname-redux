@@ -2,10 +2,16 @@
 
 ## Names
 
-The car appears as **RCD 330 Air XXXX** in Bluetooth and CarPlay, and its Wi-Fi as **RCD330-Air-XXXX**. XXXX is your
-radio's own four-character code, the same at every start. You can give the car your own Bluetooth and CarPlay name on
-the settings page (below); the Wi-Fi name never changes. The radio's own Bluetooth name (Setup > Bluetooth) is a
-different thing and is never changed.
+The car appears as **RCD 330 Air XXXX** in Bluetooth, CarPlay and Wi-Fi. XXXX is your radio's own four-character
+code, the same at every start. You can give the car your own name on the settings page (below): it is the Bluetooth,
+CarPlay and Wi-Fi name. The radio's own Bluetooth name (Setup > Bluetooth) is a different thing and is never changed.
+Up to 1.0.1 a timing race could save the text typed for the car name as the radio's own Bluetooth name; if that
+happened, set it back in Setup > Bluetooth > Name.
+
+The Wi-Fi name keeps only the letters A-Z and a-z, the digits, spaces and `-` of the car name; other characters
+(accents, dots, apostrophes, emoji) are left out, and it is cut at 32 characters. "Dad's Golf" gives the Wi-Fi name
+`Dads Golf`, "Müller GTI" gives `Mller GTI`. When nothing is left (a name in Cyrillic, say), the Wi-Fi name is
+RCD 330 Air XXXX.
 
 ## First pairing
 
@@ -17,7 +23,7 @@ different thing and is never changed.
    to a new iPhone only while Add phone is open.
 3. Tap it, then **Pair** if asked. The radio confirms by itself.
 4. Choose **Use CarPlay**. Allowing CarPlay while the phone is locked makes reconnecting automatic.
-5. The radio sends its Wi-Fi details over Bluetooth and the iPhone joins `RCD330-Air-XXXX`. You never type a password.
+5. The radio sends its Wi-Fi details over Bluetooth and the iPhone joins the car's Wi-Fi. You never type a password.
    CarPlay opens on the screen.
 
 If the iPhone still remembers the car or its Wi-Fi from before a flash or another dongle, forget both on the iPhone
@@ -53,7 +59,7 @@ Wireless > **Settings**:
 
 | Row | Effect |
 |---|---|
-| Car name | Your own Bluetooth and CarPlay name, typed with the radio's keyboard (OK saves, Back keeps the old one). Bluetooth shows it at once, CarPlay at the next connection. Empty = RCD 330 Air XXXX |
+| Car name | Your own Bluetooth, CarPlay and Wi-Fi name, typed with the radio's keyboard (OK saves, Back keeps the old one). Bluetooth shows it at once, CarPlay at the next connection, Wi-Fi at the next start of wireless (radio start, Wireless off and on, Restart); a running session is never dropped. Empty = RCD 330 Air XXXX |
 | Wireless CarPlay | On or off at once |
 | Keep connected | Off / 1 / 2 / 5 minutes after the car is switched off |
 | Wi-Fi channel | Automatic, 36, 40, 44 or 48 (all 5 GHz; 44 is the default) |

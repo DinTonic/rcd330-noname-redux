@@ -43,7 +43,7 @@ fi
 # ---- fetch + check
 mkdir -p "$DL"
 T=$DL/busybox-$V.tar.bz2
-[ -f "$T" ] || { curl -sSfL -o "$T.part" "$URL" && mv "$T.part" "$T"; }
+[ -f "$T" ] || { curl -sSfL --retry 3 --retry-all-errors -o "$T.part" "$URL" && mv "$T.part" "$T"; }
 got=$(sha256 "$T")
 [ "$got" = "$SHA" ] || { echo "build-bb120: checksum mismatch for $T ($got, pinned $SHA): removed" >&2; rm -f "$T"; exit 1; }
 echo "build-bb120: $T sha256 OK"

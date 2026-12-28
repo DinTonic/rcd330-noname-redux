@@ -28,7 +28,7 @@ The Linux kernel tree needs a case-sensitive file system, so the build folder is
 ```bash
 ./build.sh                                   # image, volume, every stage, the package into out/
 FW=/path/to/your-5614-update.tar ./build.sh  # with the update elsewhere
-./build.sh wcpd package                      # only these stages (the names of scripts/build-all.sh)
+./build.sh wcpd_audio package                # only these stages (the names of scripts/build-all.sh)
 ```
 
 `./build.sh` checks the update's SHA-256 against `config/pins.env` before anything else and stops on any other file.
@@ -50,10 +50,10 @@ update file.
 | build image (`docker build`, first time) | a few minutes (Ubuntu packages, ~2.5 GB) |
 | `sources` (clones and source packages) | ~4 min (carplayd ~2 min, kernel tree ~1 min) |
 | `sysroot`, `radio`, `kernel`, `driver`, `userland` | ~45 s together |
-| `wcpd`, `codecs`, `wcpd_audio` | ~1 min 40 s |
+| `codecs`, `wcpd_audio` | ~1 min 40 s (`codecs` is skipped when its inputs are unchanged) |
 | `radioparts`, `racecalm` | a few seconds |
-| `hmiprep` (host tests, the locator, the native link) | ~50 s |
-| `multi` | ~50 s |
+| `hmiprep` (the locator, the native link) | ~50 s |
+| `multi` (with `hmiprep`'s host tests) | ~50 s |
 | `bb120`, `package` | ~15 s |
 
 ### What the build downloads
@@ -62,16 +62,20 @@ Everything is pinned; nothing is fetched from the radio's maker.
 
 | What | From | Pin |
 |---|---|---|
-| Build image packages | Ubuntu 24.04 (`ubuntu:24.04`, apt), pip: `pyelftools==0.33`, `capstone==5.0.9`, `cryptography` | Dockerfile |
+| Build image | `ubuntu:24.04` from Docker Hub | its digest in `docker/*.Dockerfile` |
+| Build image packages (apt) | https://snapshot.ubuntu.com (the Ubuntu 24.04 archive at one point in time) | `UBUNTU_SNAPSHOT` in `docker/*.Dockerfile`; the cross compilers and Rust also by version |
+| Build image packages (pip): `pyelftools`, `capstone`, `cryptography` and its dependencies | https://pypi.org | versions and SHA-256 in `docker/requirements.txt` |
 | lvalen91/carplayd (~280 MB clone, into `./carplayd`) | https://github.com/lvalen91/carplayd | `CARPLAYD_COMMIT` |
 | Linux 3.0.35 i.MX6 tree (depth 1) | https://github.com/boundarydevices/linux-imx6, branch `imx_3.0.35_4.1.0` | `LINUX_COMMIT` |
 | RTL8821CU driver | https://github.com/axiomware/RTL8821CU_driver_v5.8.1 | `RTL8821CU_COMMIT` |
 | FFmpeg 9.0.3, libopus 1.6.1 | https://ffmpeg.org/releases/, https://downloads.xiph.org/releases/opus/ | SHA-256 in `scripts/fetch-deps.sh` |
 | BusyBox 1.20.2 (rehearsal only) | https://busybox.net/downloads/ | `BUSYBOX120_SHA256` |
-| musl, libnl3, wpa (hostapd), busybox sources; `linux-firmware-realtek` | Ubuntu 24.04 (`apt-get source`, `apt-get download`) | the archive's current version |
+| musl, libnl3, wpa (hostapd), busybox sources; `linux-firmware-realtek` | The same snapshot (`apt-get source`, `apt-get download`) | `UBUNTU_SRC_*`, `UBUNTU_DEB_*` in `config/pins.env` |
 | Rust crates | crates.io | `src/wcpd/Cargo.lock` |
 
-apt prints `W: Download is performed unsandboxed as root ...` for the source packages: harmless.
+To move to newer Ubuntu packages, change the base image digest and `UBUNTU_SNAPSHOT` together (the snapshot must not
+be older than the base image), then the versions in both Dockerfiles and `config/pins.env`, and check with a full
+build that the package is still the same (or raise the version).
 
 ### Checking the result
 
@@ -119,10 +123,11 @@ it by itself, and refuses to put a package with new contents under an old versio
 
 ## What the build does
 
-1. **Sources** (`scripts/fetch-deps.sh`): the radio's Linux 3.0.35 tree, the RTL8821CU driver and
-   `lvalen91/carplayd` at the commits in `config/pins.env`; FFmpeg and libopus release tarballs checked against their
-   SHA-256; Ubuntu 24.04's source packages for musl, libnl, hostapd and BusyBox; Realtek's Bluetooth firmware from
-   Ubuntu's `linux-firmware-realtek`.
+1. **Sources** (`scripts/fetch-deps.sh`): the radio's Linux 3.0.35 tree (a shallow, blobless clone, checked against
+   `LINUX_COMMIT`), the RTL8821CU driver and `lvalen91/carplayd` at the commits in `config/pins.env`; FFmpeg and libopus
+   release tarballs checked against their SHA-256; Ubuntu 24.04's source packages for musl, libnl, hostapd and BusyBox;
+   Realtek's Bluetooth firmware from Ubuntu's `linux-firmware-realtek`. `apt-get update` runs only when one of these
+   Ubuntu packages is missing.
 2. **The update file** is checked against `config/pins.env`; anything else is refused. The radio's kernel image,
    module symbol CRCs and the libraries the helpers link against are read from it.
 3. **Kernel modules**: the kernel tree with `kernel/patches/0*`, then `cfg80211`, Bluetooth, `rfcomm`, `btusb`, and the
@@ -131,15 +136,28 @@ it by itself, and refuses to put a package with new contents under an old versio
 4. **Userland** with a small musl sysroot: `hostapd` (with `config/`'s build configuration and patch), BusyBox
    (the radio's, and BusyBox 1.20.2 for the rehearsal: the radio's own shell version).
 5. **`wcpd`**: Rust for `armv7-unknown-linux-musleabi`, with the FFmpeg AAC decoder and libopus linked in, and
-   OpenSSL's ARMv7 assembly for the screen re-wrap.
-6. **Radio parts**: the plug-in, `wcp-vmf`, `hmiprep` (its host tests run first), `wcp-racecalm` (its host tests run
-   first), `wcp-multi`, and the native screen (its hook sites located in your update file's screen program by
-   `src/native/locator`, which then checks that no located value is in any file of the repository: `lint: … 0 hits`).
+   OpenSSL's ARMv7 assembly for the screen re-wrap. The decoder libraries are rebuilt only when their stamp changes
+   (tarballs, patch, `wcp_codec.c`, configure lines, compiler; `WCP_CODECS_FORCE=1` rebuilds). Their host build is
+   made only with `WCP_CARGO_TEST=1`. The plain `wcpd` (stage `wcpd`) is not in the default run.
+6. **Radio parts**: the plug-in, `wcp-vmf`, `hmiprep`, `wcp-racecalm` (its host tests run first), `wcp-multi` (with
+   `hmiprep`'s host tests, run on the program that ships), and the native screen (its hook sites located in your
+   update file's screen program by `src/native/locator`, which then checks that no located value is in any file of the
+   repository: `lint: … 0 hits`).
 7. **Package** (`scripts/package.py`, `scripts/package_full.py`): your whole update, every original file byte for byte
    and in order, with this project's files as a separate folder and the after-install wrapper. It refuses anything but
    a whole 5614 6.5" VW PQ update and checks that this project's part on flash stays at or under 6 MiB. The start
    scripts are shipped without comments, after checking that the shell parses them exactly as the source.
 8. **Rehearsal** (with `--full`): see [testing.md](testing.md#the-boot-gate).
+
+After `sources` and `sysroot`, the default run builds four chains in parallel: `radio kernel driver radioparts`,
+`codecs wcpd_audio`, `userland racecalm hmiprep multi` and `bb120`. Each chain keeps its order and environment, so
+the output is the same as a serial run. Each chain logs to `build/stage-logs/<chain>.log`; the logs are printed in
+that order when all are done, and any failed chain fails the build with the end of its log. `package` runs last.
+
+`WCP_REUSE=1` (off by default; an environment variable of `scripts/build-all.sh` in the container) skips `sysroot`,
+`kernel`, `driver` and `userland` when their stamp in `build/stage-stamps/` matches: the same inputs (scripts, source
+trees, build/linux's state, compilers), and outputs unchanged since that stage last ran. It is for quick local builds
+only: never use it for a build that goes into a car or for a release.
 
 ## Troubleshooting
 
@@ -147,6 +165,8 @@ it by itself, and refuses to put a package with new contents under an old versio
 |---|---|
 | `Put exactly one 5614 update .tar in firmware/, or set FW=...` | No `.tar` or more than one in `firmware/`. Keep one, or use `FW=`. |
 | `refused: … is not the pinned 5614 update` | Another file (other variant or version, or a damaged copy). Only the update with `FIRMWARE_SHA256` is supported. |
+| `docker build` stops at `apt-get` (`Version '…' for '…' was not found`, `Failed to fetch https://snapshot.ubuntu.com/…`) or at `pip3` (`THESE PACKAGES DO NOT MATCH THE HASHES`) | A download failed (run again), or a pin in `docker/*.Dockerfile` / `docker/requirements.txt` was changed by hand and does not exist: put it back. |
+| `E: Can not find version '…' of package '…'` or `E: Version '…' for 'linux-firmware-realtek' was not found` (stage `sources`) | `config/pins.env`'s `UBUNTU_SRC_*` / `UBUNTU_DEB_*` do not match the image's snapshot: keep them equal. |
 | `Cannot connect to the Docker daemon` | Start Docker Desktop (or the Docker service) and run again. |
 | `build/linux is not at LINUX_COMMIT` | The kernel branch moved upstream. Remove the clone: `docker run --rm -v rcd330-native-build:/b rcd330-build-native rm -rf /b/linux`, run again; if it repeats, report it. |
 | `checksum mismatch: ffmpeg-…` / `opus-…` (often after a `curl: (35) … SSL_connect` or other `curl:` error) | A failed or broken download (each is tried 4 times); the file was removed, run again. |
@@ -154,7 +174,6 @@ it by itself, and refuses to put a package with new contents under an old versio
 | `error[E0460]: found possibly newer version of crate 'cfg_if' which 'std' depends on` (then `can't find crate for 'crypto_common'`, `could not compile 'digest'`) | A stale `-Zbuild-std` target from an earlier run. 1.0.1 and later rebuild it by themselves; before that run `./build.sh wcpd` (or remove `src/wcpd/target/armv7-unknown-linux-musleabi`) and `./build.sh` again. |
 | `WARNING: the payload differs from the one first built as 1.0.0` | Your files differ from the release's recorded payload. Expected after you changed code; raise the version with `scripts/bump-build.sh` before the build goes into a car. On an unchanged release checkout (1.0.1 and later) it should not appear: report it. |
 | `quick-build: NOT for out/: the payload differs …` | As above; quick-build keeps such a package out of `out/`. Use `--no-flash` to rehearse anyway. |
-| Rehearsal `FAIL wcpdup: the wireless wcpd (ap.env after the first NUL) is found; …` (590 PASS, 1 FAIL with `--full`) | Known on 1.0.0/1.0.1 from a fresh clone: the check sees the wcpd stand-ins of rehearsal groups running in parallel. It passes when its group runs alone: `scripts/quick-build.sh --check boot,diag,watch,archive,limits --no-flash` (156 PASS, 0 FAIL). Being fixed; any other FAIL is real. |
 | `quick-build: Docker is busy (…)` | Another build holds `/tmp/rcd330-docker.lock`. Wait, or remove the folder if no build runs. |
 | `NO native screen in this build (VW's own screen)` | The locator did not find every hook site exactly once in your update's screen program, or found a VW value in the repository. The package is still valid, without the Phones/Wireless buttons. |
 
@@ -186,7 +205,7 @@ Change the code next to its tests (`src/<part>/` and `src/<part>/test/`). Run wh
 | You changed | Run |
 |---|---|
 | `src/wcpd` | `cargo test --release` in `src/wcpd`, inside the build container: `docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -w /work/src/wcpd rcd330-build-native cargo test --release` |
-| `src/hmiprep` | `src/hmiprep/test/host_test.sh` (the hmiprep build runs it too) |
+| `src/hmiprep` | `src/hmiprep/test/host_test.sh` (the multi build runs it too) |
 | `src/wcp-racecalm` | `sh src/wcp-racecalm/test/run_tests.sh` |
 | `src/plugin` | `sh src/plugin/test/run_host_test.sh`, `run_cm_test.sh` (and `run_cps_test.sh`, which needs `FW=`) |
 | `src/boot` (shell) | the rehearsal sections that cover it: `scripts/quick-build.sh --check <sections> --no-flash` |
@@ -201,7 +220,7 @@ scripts/bump-build.sh          # next test version, e.g. 1.1.0-beta.3 (only for 
 scripts/quick-build.sh --full  # rebuilds what changed, the whole boot-safety rehearsal, the package into out/
 ```
 
-`--full` must end with 0 failures and every rehearsal run finished, under both shells.
+`--full` must end with 0 failures and every rehearsal run finished (start-path sections under the radio's shell, realbin, package and space under both).
 
 ### 4. Look at it in the emulator
 
