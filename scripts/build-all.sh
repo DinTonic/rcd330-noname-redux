@@ -9,7 +9,10 @@
 # WCPFULL; there is no separate remove package): back to stock = flash the plain VW 5614 update.
 # Stages can be run on their own: scripts/build-all.sh sysroot|radio|kernel|driver|userland|hostapd|wcpd|codecs|
 # wcpd_audio|radioparts|racecalm|hmiprep|multi|bb120|package. The packages ship wcpd-audio (wcpd with the translator's audio decoders, stages
-# codecs + wcpd_audio) as /opt/wcp/fast/wcpd; the plain wcpd (stage wcpd) is kept for tests.
+# codecs + wcpd_audio) as /opt/wcp/fast/wcpd; the plain wcpd (stage wcpd) is not in the default run.
+# The default run builds independent stage chains in parallel (logs in build/stage-logs/).
+# WCP_REUSE=1: skip sysroot, kernel, driver and userland when their stamp (build/stage-stamps/) matches. For quick
+# local builds only, never for a build that goes to a car or a release.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 B=$ROOT/build
@@ -23,34 +26,103 @@ KM="ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- CC=arm-linux-gnueabi-gcc-9 HOSTCFL
 J=$(nproc)
 mkdir -p "$B" "$OUT/modules" "$SRC"
 log() { echo; echo "=== $*"; }
+STAMPS=$B/stage-stamps
+
+# A stamp: line 1 the hash of a stage's inputs, then the sha256 of its outputs (files or folders, one per line on stdin)
+stamp() {
+    local o; mkdir -p "$STAMPS"
+    { echo "$2"; while IFS= read -r o; do
+        if [ -d "$o" ]; then find "$o" -type f -print0 | sort -z | xargs -0 -r sha256sum; elif [ -f "$o" ]; then sha256sum "$o"; fi
+      done; } > "$STAMPS/$1.new" && mv "$STAMPS/$1.new" "$STAMPS/$1"
+}
+# 0 = the stamp has these inputs and its outputs are unchanged
+reusable() {
+    local f=$STAMPS/$1
+    [ -f "$f" ] && [ "$(head -n1 "$f")" = "$2" ] && [ "$(wc -l < "$f")" -gt 1 ] &&
+        tail -n +2 "$f" | sha256sum -c --quiet --strict - >/dev/null 2>&1
+}
+# contents only (no paths), for the input hashes
+fhash() { local f; for f; do sha256sum < "$f"; done; }
+# every file of these source trees, path and contents
+treehash() { local d; for d; do echo "$d"; (cd "$d" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum); done 2>&1 | sha256sum | cut -d' ' -f1; }
+cc_ids() { arm-linux-gnueabi-gcc-9 --version | head -n1; gcc --version | head -n1; }
+drv_epoch() { git -C "$B/rtl8821cu" log -1 --format=%ct; }
+globals() { echo "ROOT=$ROOT B=$B SYS=$SYS OUT=$OUT SRC=$SRC MUSL=$MUSL REALGCC=$REALGCC KM=$KM REMAP=${REMAP:-}"; }
+# build/linux as headers_install sees it: commit, changed and new files, the header folders' contents
+linux_hdr() { local L=$B/linux; git -C "$L" rev-parse HEAD; git -C "$L" status --porcelain
+    git -C "$L" diff HEAD -- include arch/arm/include | sha256sum
+    (cd "$L" && git ls-files -o -z -- include arch/arm/include | xargs -0 -r sha256sum); }
+# a stage built on the sysroot: its outputs as last stamped (not its inputs: build/linux may be changing meanwhile)
+dep_sysroot() { tail -n +2 "$STAMPS/sysroot"; }
+# musl and libnl3 build inside their source trees: their state after the stage goes into the stamp's first line
+tree_of() { case $1 in sysroot) treehash "$SRC"/musl-*/ "$SRC"/libnl3-*/ ;; *) echo - ;; esac; }
+
+# input hashes (errors go into the hash, so a missing input never matches)
+in_sysroot() { { set +e; declare -f stage_sysroot; globals; ls -d "$SRC"/musl-*/ "$SRC"/libnl3-*/; linux_hdr; cc_ids; true; } 2>&1 | sha256sum | cut -d' ' -f1; }
+in_kernel() { { set +e; declare -f stage_kernel; globals; echo "${SOURCE_DATE_EPOCH:-}"; git -C "$B/linux" rev-parse HEAD
+    fhash "$ROOT"/kernel/patches/0*.patch "$ROOT/kernel/patches/compiler-gcc9.h" "$ROOT/kernel/config-modules" "$B/radio/radio.symvers"; cc_ids; true; } 2>&1 | sha256sum | cut -d' ' -f1; }
+in_driver() { { set +e; declare -f stage_driver; in_kernel; echo "${WCP_DRIVER_FULL:-}"; git -C "$B/rtl8821cu" rev-parse HEAD
+    fhash "$ROOT"/kernel/patches/1*.patch; cc_ids; true; } 2>&1 | sha256sum | cut -d' ' -f1; }
+in_userland() { { set +e; declare -f stage_userland stage_hostapd; globals; dep_sysroot; echo "${SOURCE_DATE_EPOCH:-}"
+    treehash "$SRC"/wpa-*/ "$SRC"/busybox-*/; fhash "$SRC"/linux-firmware-realtek_*.deb
+    fhash "$ROOT"/config/hostapd.config "$ROOT"/config/hostapd-country-wait.patch "$ROOT"/config/busybox.config \
+        "$ROOT"/config/busybox-full-emulator.config "$ROOT"/src/wcp-eject/wcp_eject.c "$ROOT"/src/rtk-btfw/rtk_btfw.c; cc_ids; true; } 2>&1 | sha256sum | cut -d' ' -f1; }
+out_sysroot() { echo "$SYS"; }
+out_kernel() { local m; for m in cfg80211 bluetooth rfcomm btusb; do echo "$OUT/modules/$m.ko"; done
+    echo "$B/linux/Module.symvers"; echo "$B/linux/net/wireless/Module.symvers"; echo "$B/linux/net/bluetooth/Module.symvers"; }
+out_driver() { echo "$OUT/modules/8821cu.ko"; }
+out_userland() { local f; for f in hostapd busybox wcp-eject rtk-btfw rtl8821c_fw.bin rtl8821c_config.bin; do echo "$OUT/$f"; done
+    echo "$B/busybox-full-emulator/busybox"; }
+
+# runs one stage; stamped stages are skipped with WCP_REUSE=1 when their stamp matches
+st() {
+    local s=$1 h=
+    case $s in sysroot|kernel|driver|userland) h=$(in_$s) ;; esac
+    if [ -n "$h" ] && [ -n "${WCP_REUSE:-}" ] && reusable "$s" "$h $(tree_of "$s")"; then
+        log "$s: reused (WCP_REUSE, stamp matches)"
+    else
+        [ -z "$h" ] || rm -f "$STAMPS/$s"
+        cd "$ROOT"   # the same start folder whatever ran before
+        "stage_$s"
+        [ -z "$h" ] || "out_$s" | stamp "$s" "$h $(tree_of "$s")" || echo "stamp for $s not written"
+    fi
+    # the driver's date stays exported for the stages after it, also when it was reused
+    [ "$s" != driver ] || export SOURCE_DATE_EPOCH=$(drv_epoch)
+}
 
 stage_sources() {
     log "sources"
     "$ROOT/scripts/fetch-deps.sh"
     cd "$SRC"
-    # The container image drops apt's package lists to stay small; apt-get source/download need them.
-    ls /var/lib/apt/lists/*Sources* >/dev/null 2>&1 || apt-get -o APT::Update::Error-Mode=any update -q >/dev/null
     # Ubuntu 24.04's patched sources at the versions in config/pins.env, as used for the files that were tested.
-    # Root downloads into the volume: no apt sandbox user (it cannot write there).
     . "$ROOT/config/pins.env"
     # Kept only if it is the pinned version (its .dsc, one unpacked tree); otherwise the old one goes first.
-    local p n v old d
+    local p n v old d miss=
     for p in "musl=$UBUNTU_SRC_MUSL" "libnl3=$UBUNTU_SRC_LIBNL3" "wpa=$UBUNTU_SRC_WPA" "busybox=$UBUNTU_SRC_BUSYBOX"; do
         n=${p%%=*}; v=${p#*=}
         set -- "$n"-*/
-        [ -f "${n}_${v#*:}.dsc" ] && [ $# -eq 1 ] && [ -d "$1" ] && continue
+        [ -f "${n}_${v#*:}.dsc" ] && [ $# -eq 1 ] && [ -d "$1" ] || miss="$miss $p"
+    done
+    # apt-get download writes an epoch's colon as %3a
+    v=$UBUNTU_DEB_LINUX_FIRMWARE_REALTEK; d=linux-firmware-realtek_${v/:/%3a}_all.deb
+    [ -f "$d" ] || miss="$miss linux-firmware-realtek=$v"
+    [ -n "$miss" ] || return 0
+    # The image drops apt's package lists to stay small; fetched only when something is missing.
+    ls /var/lib/apt/lists/*Sources* >/dev/null 2>&1 || apt-get -o APT::Update::Error-Mode=any update -q >/dev/null
+    # Root downloads into the volume: no apt sandbox user (it cannot write there).
+    for p in $miss; do
+        n=${p%%=*}; v=${p#*=}
+        if [ "$n" = linux-firmware-realtek ]; then
+            old=$(ls linux-firmware-realtek_*.deb 2>/dev/null | tr '\n' ' ' || true)
+            [ -z "$old" ] || { echo "sources: ${old% } replaced by $d"; rm -f linux-firmware-realtek_*.deb; }
+            apt-get -o APT::Sandbox::User=root download "$p" >/dev/null
+            continue
+        fi
         old=$(ls "$n"_*.dsc 2>/dev/null | sed "s/^${n}_//; s/\.dsc\$//" | tr "\n" " " || true); old=${old% }
         [ -z "$old$(ls -d "$n"-*/ 2>/dev/null)" ] || echo "sources: $n ${old:-unknown version} replaced by $v"
         rm -rf "$n"-*/ "$n"_*
         apt-get -o APT::Sandbox::User=root source -q "$p" >/dev/null
     done
-    # apt-get download writes an epoch's colon as %3a
-    v=$UBUNTU_DEB_LINUX_FIRMWARE_REALTEK; d=linux-firmware-realtek_${v/:/%3a}_all.deb
-    if [ ! -f "$d" ]; then
-        old=$(ls linux-firmware-realtek_*.deb 2>/dev/null | tr '\n' ' ' || true)
-        [ -z "$old" ] || { echo "sources: ${old% } replaced by $d"; rm -f linux-firmware-realtek_*.deb; }
-        apt-get -o APT::Sandbox::User=root download "linux-firmware-realtek=$v" >/dev/null
-    fi
 }
 
 stage_sysroot() {
@@ -109,7 +181,7 @@ stage_driver() {
     # driver with patches 10-13 only
     # the driver prints its build time (__DATE__/__TIME__ in core/rtw_debug.c): fixed to the driver commit's date so
     # that the same sources give the same 8821cu.ko (and the same payload as config/version records)
-    export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+    export SOURCE_DATE_EPOCH=$(drv_epoch)
     for p in "$ROOT"/kernel/patches/1*.patch; do
         case "${p##*/}" in 14-*) [ -z "${WCP_DRIVER_FULL:-}" ] || { echo "WCP_DRIVER_FULL: ${p##*/} left out"; continue; } ;; esac
         git apply "$p"
@@ -191,8 +263,10 @@ stage_wcpd() {
 # codecs: FFmpeg 9.0.3 (only the float AAC decoder `aac`; (flash space) without the fixed-point `aac_fixed`, so a
 # card choice `aac_decoder=fixed` in wcp-audio.txt has no decoder: wcpd
 # uses the float decoder and says so; no --enable-gpl/--enable-nonfree, so LGPL-2.1-or-later) and libopus 1.6.1 (fixed-point, BSD-3-Clause), from the pinned
-# release tarballs (fetch-deps.sh codecs), plus src/wcpd/codec/wcp_codec.c, as static libraries for the host (cargo test)
-# in build/codecs/host/lib and for the radio (musl) in build/codecs/arm/lib.
+# release tarballs (fetch-deps.sh codecs), plus src/wcpd/codec/wcp_codec.c, as static libraries for the radio (musl) in
+# build/codecs/arm/lib and, only with WCP_CARGO_TEST=1, for the host (cargo test) in build/codecs/host/lib.
+# Each half is skipped when its stamp matches (tarballs, patch, wcp_codec.c, this stage's lines, compiler);
+# WCP_CODECS_FORCE=1 rebuilds.
 # Radio flags: libopus as armv7-a soft-float (no FPU code; its NEON paths are chosen at run time).
 # FFmpeg and wcp_codec.c with VFP/NEON code in the soft-float calling convention (-mfloat-abi=softfp: links with the
 # rest of wcpd, which is soft-float), tuned for the radio's Cortex-A9 (i.MX6, VFPv3 + NEON; /proc/cpuinfo on the radio),
@@ -205,18 +279,18 @@ stage_wcpd() {
 # 0 bad). Bringing it back: --enable-decoder=aac_fixed in the configure line below (wcp_codec.c picks it up by itself).
 FFMPEG_V=9.0.3
 OPUS_V=1.6.1
+in_codecs() { { set +e; declare -f stage_codecs; globals; echo "$1 $FFMPEG_V $OPUS_V ${SOURCE_DATE_EPOCH:-}"; dep_sysroot
+    fhash "$SRC/codecs/ffmpeg-$FFMPEG_V.tar.xz" "$SRC/codecs/opus-$OPUS_V.tar.gz" \
+        "$ROOT/src/wcpd/codec/ffmpeg-tx-no-double.patch" "$ROOT/src/wcpd/codec/wcp_codec.c"; cc_ids; true; } 2>&1 | sha256sum | cut -d' ' -f1; }
 stage_codecs() {
-    log "audio codecs: FFmpeg $FFMPEG_V aac (float) + libopus $OPUS_V fixed-point (host and ARM)"
+    log "audio codecs: FFmpeg $FFMPEG_V aac (float) + libopus $OPUS_V fixed-point (ARM; host too with WCP_CARGO_TEST=1)"
     "$ROOT/scripts/fetch-deps.sh" codecs
-    for t in host arm; do
-        local P=$B/codecs/$t W=$B/codecs-build/$t CC CFL FCFL AR FFX OPX
+    local t halves=arm
+    [ -z "${WCP_CARGO_TEST:-}" ] || halves="host arm"
+    for t in $halves; do
+        local P=$B/codecs/$t W=$B/codecs-build/$t CC CFL FCFL AR FFX OPX h
         # one section per function/object: wcpd's link (--gc-sections) drops what nothing calls
         local SECT="-ffunction-sections -fdata-sections"
-        rm -rf "$P" "$W"; mkdir -p "$P" "$W"
-        tar -xJf "$SRC/codecs/ffmpeg-$FFMPEG_V.tar.xz" -C "$W"
-        tar -xzf "$SRC/codecs/opus-$OPUS_V.tar.gz" -C "$W"
-        # (flash space; the float list kept for the float decoder) libavutil's tx without the double list
-        (cd "$W/ffmpeg-$FFMPEG_V" && patch -p1 --no-backup-if-mismatch < "$ROOT/src/wcpd/codec/ffmpeg-tx-no-double.patch" >/dev/null)
         if [ $t = host ]; then
             CC=gcc; CFL="-O2 -fPIC $SECT"; AR=ar; FFX="--enable-pic --disable-asm"; OPX=""; FCFL=$CFL
         else
@@ -224,6 +298,16 @@ stage_codecs() {
             FFX="--enable-cross-compile --arch=arm --target-os=linux --cross-prefix=arm-linux-gnueabi- --optflags=-O2"; OPX="--host=arm-linux-gnueabi"
             FCFL="-march=armv7-a -mtune=cortex-a9 -marm -mfpu=neon -mfloat-abi=softfp $SECT"
         fi
+        h=$(in_codecs $t)
+        if [ -z "${WCP_CODECS_FORCE:-}" ] && reusable codecs-$t "$h"; then
+            echo "codecs $t: skipped (stamp matches)"; continue
+        fi
+        rm -f "$STAMPS/codecs-$t"
+        rm -rf "$P" "$W"; mkdir -p "$P" "$W"
+        tar -xJf "$SRC/codecs/ffmpeg-$FFMPEG_V.tar.xz" -C "$W"
+        tar -xzf "$SRC/codecs/opus-$OPUS_V.tar.gz" -C "$W"
+        # (flash space; the float list kept for the float decoder) libavutil's tx without the double list
+        (cd "$W/ffmpeg-$FFMPEG_V" && patch -p1 --no-backup-if-mismatch < "$ROOT/src/wcpd/codec/ffmpeg-tx-no-double.patch" >/dev/null)
         (cd "$W/opus-$OPUS_V" && ./configure $OPX CC="$CC" CFLAGS="$CFL" --prefix="$P" --enable-fixed-point \
             --disable-shared --enable-static --disable-extra-programs --disable-doc --disable-intrinsics >/dev/null \
             && make -j"$J" >/dev/null && make install >/dev/null)
@@ -235,11 +319,12 @@ stage_codecs() {
         $CC $FCFL -O2 -Wall -I"$P/include" -I"$P/include/opus" -c "$ROOT/src/wcpd/codec/wcp_codec.c" -o "$W/wcp_codec.o"
         $AR rcs "$P/lib/libwcpcodec.a" "$W/wcp_codec.o"
         ls -l "$P/lib/"*.a
+        echo "$P" | stamp codecs-$t "$h" || echo "stamp for codecs $t not written"
     done
 }
 
 # wcpd with the decoders (cargo feature `codecs`, linked against build/codecs/arm) -> build/out/wcpd-audio, plus (with
-# WCP_CARGO_TEST=1) the host tests with the feature. Its own target folder; build/out/wcpd (stage wcpd, the plain build for tests) is untouched.
+# WCP_CARGO_TEST=1) the host tests with the feature. Its own target folder.
 # scripts/package.py ships build/out/wcpd-audio as /opt/wcp/fast/wcpd.
 stage_wcpd_audio() {
     log "wcpd with the audio decoders -> $OUT/wcpd-audio (shipped as /opt/wcp/fast/wcpd)"
@@ -251,7 +336,7 @@ stage_wcpd_audio() {
     cp "$CARGO_TARGET_DIR/armv7-unknown-linux-musleabi/release/wcpd" "$OUT/wcpd-audio"
     [ -z "${WCP_CARGO_TEST:-}" ] || env -u CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_LINKER /usr/lib/rust-1.91/bin/cargo test -q --release --features codecs 2>&1 | grep "test result"   # (opt-in, as above)
     unset CARGO_TARGET_DIR
-    ls -l "$OUT/wcpd" "$OUT/wcpd-audio"
+    ls -l "$OUT/wcpd-audio"
 }
 
 stage_radioparts() {
@@ -289,8 +374,8 @@ stage_multi() {
     FW="$FW" OUT="$OUT" MUSL="$MUSL" bash "$ROOT/src/wcp-multi/build.sh"   # (bash: a patch file carries no exec bit)
 }
 
-# (native screen, stage 0a) hmiprep: the start/verdict/fallback tool for the RAM copy of hmi (src/hmiprep/build.sh: host tests,
-# then a static musl program; the 5614 hmi's size and SHA-256 come from FW)
+# (native screen, stage 0a) hmiprep: the start/verdict/fallback tool for the RAM copy of hmi (src/hmiprep/build.sh: a static
+# musl program; the 5614 hmi's size and SHA-256 come from FW; its host tests run in stage multi)
 stage_hmiprep() {
     log "hmiprep (native screen start tool)"
     # with the native screen's patch when it is mounted (quick-build: /re-native, from build/re/native-hmi/ship);
@@ -338,11 +423,44 @@ stage_package() {
     cat "$ROOT/out/SHA256SUMS"
 }
 
+# chain <name> <stages...>: the stages in order, in the background, output in $L/<name>.log
+chain() {
+    local n=$1; shift
+    ( t0=$(date +%s)
+      for s in "$@"; do echo "$s" > "$L/$n.stage"; st "$s"; done
+      echo; echo "=== chain $n done in $(( $(date +%s) - t0 )) s" ) > "$L/$n.log" 2>&1 &
+    PIDS="$PIDS $!"; NAMES="$NAMES $n"
+}
+# waits for every chain, then prints their logs in a fixed order; any failure fails the build
+join_chains() {
+    local p n bad=
+    set -- $NAMES
+    for p in $PIDS; do
+        if wait "$p"; then :; else bad="$bad $1"; fi
+        shift
+    done
+    for n in $NAMES; do echo; echo "##### chain $n ($L/$n.log)"; cat "$L/$n.log"; done
+    [ -z "$bad" ] || {
+        for n in $bad; do echo; echo "FAILED: chain $n, stage $(cat "$L/$n.stage"); last lines of $L/$n.log:"; tail -n 40 "$L/$n.log"; done
+        exit 1; }
+    echo "=== parallel chains done in $(( $(date +%s) - T0 )) s"
+}
+
 if [ $# -gt 0 ]; then
-    for s in "$@"; do "stage_$s"; done
+    for s in "$@"; do st "$s"; done
 else
-    stage_sources; stage_sysroot; stage_radio; stage_kernel; stage_driver; stage_userland; stage_wcpd
-    stage_codecs; stage_wcpd_audio; stage_radioparts; stage_racecalm; stage_hmiprep; stage_multi; stage_bb120; stage_package
+    st sources; st sysroot
+    # Independent chains in parallel; each keeps the order and environment it had in the serial run.
+    L=$B/stage-logs; rm -rf "$L"; mkdir -p "$L"; PIDS= NAMES=; T0=$(date +%s)
+    chain kernel radio kernel driver radioparts   # radioparts checks against 8821cu.ko
+    # the serial run exported the driver's date for every stage after it
+    export SOURCE_DATE_EPOCH=$(drv_epoch)
+    chain codecs codecs wcpd_audio
+    chain userland userland racecalm hmiprep multi   # multi compares with the other three
+    chain bb120 bb120
+    echo "=== parallel chains started:$NAMES"
+    join_chains
+    st package
     # everything was just built from the current sources: scripts/quick-build.sh may reuse it from now on
     "$ROOT/scripts/quick-build.sh" --adopt all --status || true
 fi

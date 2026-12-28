@@ -16,7 +16,9 @@ wait sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/d
 sh "cat /pss2/wcpui/hmi-history; /opt/dbg/busybox tail -n 12 /tmp/wcp-hmiprep.log"
 expect sh "B=$(/opt/dbg/busybox cut -c1-8 /proc/sys/kernel/random/boot_id); /opt/dbg/busybox grep \"^$B \" /pss2/wcpui/hmi-history" "verdict BAD \(crash: .*the native screen is OFF until a WCPFULL with another hmi.patch \(a reflash of this build keeps it off\); the next start runs VW.s hmi from RAM"
 expect sh "[ ! -e /pss2/wcpui/nativeui ] && [ -e /pss2/wcpui/hmi-restore ] && [ -e /pss2/wcpui/hmi-bad ] && [ -s /opt/wcpui/hmi.rec ] && [ ! -e /opt/hmi.wcp-part ] && echo marked" "marked"
-expect sh "sleep 5; /opt/wcpui/hmiprep flash sha" "^patched sha-ok"
+# the watcher has ended (its last log line; nothing left that could touch the flash), then the flash is unchanged
+wait sh "/opt/dbg/busybox grep -q ' watcher ends$' /tmp/wcp-hmiprep.log" 30
+expect sh "/opt/wcpui/hmiprep flash sha" "^patched sha-ok"
 # hmi-bad holds the SHA-256 of the hmi.patch that went bad: a reflash of the same build keeps the native screen off
 expect sh "cat /pss2/wcpui/hmi-bad" "^patch=[0-9a-f]{64} "
 fetch /pss2/wcpui/hmi-history hmi-history

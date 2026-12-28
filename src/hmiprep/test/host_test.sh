@@ -1,7 +1,7 @@
 #!/bin/bash
 # Host tests for hmiprep (the changed hmi ON FLASH), with a test build (HMIPREP_TEST: every path under a test
-# folder, the bind faked by a file, the root never remounted, times scaled down). Run by src/hmiprep/build.sh and
-# src/wcp-multi/build.sh; HMIPREP_HOST = that build.
+# folder, the bind faked by a file, the root never remounted, times scaled down). Run by src/wcp-multi/build.sh and
+# CI; HMIPREP_HOST = that build.
 # The fake hmi (HMIPREP_FAKE, test/mkfake.py) is a 4096-byte ELF header with 'h' bytes after it. The fake /proc has: uptime,
 # boot_id, interrupts, and one process (pid 4242) whose comm, stat (state letter, start time) and exe (a link) the cases set.
 set -u
@@ -243,8 +243,10 @@ if [ -n "$WANT" ]; then
 else echo "  (peek of a live process skipped: /proc/<pid>/mem not readable here)"; fi
 kill $SP 2>/dev/null; wait $SP 2>/dev/null
 
-# 12. status and the history's length
-fresh; patched; for i in $(seq 1 35); do boot $(printf '9%07d' $i); go; done
+# 12. status and the history's length: a history already over 30 lines, then two starts
+fresh; patched
+for i in $(seq 1 34); do echo "$(printf '8%07d' $i) up=1.0 filler $i"; done >> $R/pss2/wcpui/hmi-history
+for i in 1 2; do boot $(printf '9%07d' $i); go; done
 check "history keeps its last 30 lines" '[ "$(grep -c "" $R/pss2/wcpui/hmi-history)" -le 30 ]'
 : > $R/pss2/wcpui/stockhmi
 check "status shows FORCED STOCK" '$H status | grep -q "FORCED STOCK"'
