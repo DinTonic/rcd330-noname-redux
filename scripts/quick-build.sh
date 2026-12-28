@@ -295,7 +295,7 @@ fi
 RSTAMPS=build/rehearse-stamps.txt
 # net and early: the whole start scripts (their helpers are shared); flash: hmiprep, multi, the built after-script
 # (full_after.sh with what package_full.py puts in, build numbers and hashes left out) and the shipped hmi.patch
-AFTERVAR='^(BUILD|PAYLOAD_KB|BB_SHA|P_MAN_SHA|P_MAN_LINES|MAN_SHA)='
+AFTERVAR='^(BUILD|PAYLOAD_KB|UI_OLD_KB|UI_NEW_RAW_B|BB_SHA|P_MAN_SHA|P_MAN_LINES|MAN_SHA)='
 parthash() { # none = its code was not found (run it)
     local t= a
     case "$1" in

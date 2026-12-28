@@ -33,7 +33,9 @@ same base. Its rules (enforced by `scripts/package_full.py` and checked by the r
   after-install script change; VW's own after-install script is kept byte for byte and runs first.
 - This project's files are a separate folder in the package that the radio's updater does not unpack. They are
   installed by the after-install step only after VW's step ended with status 0, and only after a room check: the
-  files' size on flash **plus 24 MiB** for the updater's own backup at every later update. Any failure removes them
+  files' size on flash (counted at the build as the file system stores them: LZO-compressed, a little above the real
+  use measured on the car) **plus 24 MiB** for the updater's own backup at every later update; an earlier install's
+  native-screen files that this install replaces count as free. Any failure removes them
   again; the radio is then plain 5614, and `wcp-install.txt` on the stick says why.
 - **At most 6 MiB on flash.** The build refuses more. Small start-up parts are plain on flash; the Wi-Fi driver is a
   compressed archive with its own manifest.
