@@ -12,6 +12,8 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 - Install: a "bad" mark written only because the screen never drew is set aside, so the native screen comes back.
 - Log page: the native screen's records (`hmi-history`, `hmi-state`, the marks) are in the download.
 - Wi-Fi: the iPhone's join line carries the wall clock, to line it up with `hostapd.log`.
+- Build: the image's base, apt packages (one Ubuntu snapshot), pip packages (with hashes) and Ubuntu's source
+  packages are pinned; the BusyBox 1.20.2 download is retried.
 
 ## [1.0.1] - unreleased
 

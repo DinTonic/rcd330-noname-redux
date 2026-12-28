@@ -62,16 +62,20 @@ Everything is pinned; nothing is fetched from the radio's maker.
 
 | What | From | Pin |
 |---|---|---|
-| Build image packages | Ubuntu 24.04 (`ubuntu:24.04`, apt), pip: `pyelftools==0.33`, `capstone==5.0.9`, `cryptography` | Dockerfile |
+| Build image | `ubuntu:24.04` from Docker Hub | its digest in `docker/*.Dockerfile` |
+| Build image packages (apt) | https://snapshot.ubuntu.com (the Ubuntu 24.04 archive at one point in time) | `UBUNTU_SNAPSHOT` in `docker/*.Dockerfile`; the cross compilers and Rust also by version |
+| Build image packages (pip): `pyelftools`, `capstone`, `cryptography` and its dependencies | https://pypi.org | versions and SHA-256 in `docker/requirements.txt` |
 | lvalen91/carplayd (~280 MB clone, into `./carplayd`) | https://github.com/lvalen91/carplayd | `CARPLAYD_COMMIT` |
 | Linux 3.0.35 i.MX6 tree (depth 1) | https://github.com/boundarydevices/linux-imx6, branch `imx_3.0.35_4.1.0` | `LINUX_COMMIT` |
 | RTL8821CU driver | https://github.com/axiomware/RTL8821CU_driver_v5.8.1 | `RTL8821CU_COMMIT` |
 | FFmpeg 9.0.3, libopus 1.6.1 | https://ffmpeg.org/releases/, https://downloads.xiph.org/releases/opus/ | SHA-256 in `scripts/fetch-deps.sh` |
 | BusyBox 1.20.2 (rehearsal only) | https://busybox.net/downloads/ | `BUSYBOX120_SHA256` |
-| musl, libnl3, wpa (hostapd), busybox sources; `linux-firmware-realtek` | Ubuntu 24.04 (`apt-get source`, `apt-get download`) | the archive's current version |
+| musl, libnl3, wpa (hostapd), busybox sources; `linux-firmware-realtek` | The same snapshot (`apt-get source`, `apt-get download`) | `UBUNTU_SRC_*`, `UBUNTU_DEB_*` in `config/pins.env` |
 | Rust crates | crates.io | `src/wcpd/Cargo.lock` |
 
-apt prints `W: Download is performed unsandboxed as root ...` for the source packages: harmless.
+To move to newer Ubuntu packages, change the base image digest and `UBUNTU_SNAPSHOT` together (the snapshot must not
+be older than the base image), then the versions in both Dockerfiles and `config/pins.env`, and check with a full
+build that the package is still the same (or raise the version).
 
 ### Checking the result
 
@@ -147,6 +151,8 @@ it by itself, and refuses to put a package with new contents under an old versio
 |---|---|
 | `Put exactly one 5614 update .tar in firmware/, or set FW=...` | No `.tar` or more than one in `firmware/`. Keep one, or use `FW=`. |
 | `refused: … is not the pinned 5614 update` | Another file (other variant or version, or a damaged copy). Only the update with `FIRMWARE_SHA256` is supported. |
+| `docker build` stops at `apt-get` (`Version '…' for '…' was not found`, `Failed to fetch https://snapshot.ubuntu.com/…`) or at `pip3` (`THESE PACKAGES DO NOT MATCH THE HASHES`) | A download failed (run again), or a pin in `docker/*.Dockerfile` / `docker/requirements.txt` was changed by hand and does not exist: put it back. |
+| `E: Can not find version '…' of package '…'` or `E: Version '…' for 'linux-firmware-realtek' was not found` (stage `sources`) | `config/pins.env`'s `UBUNTU_SRC_*` / `UBUNTU_DEB_*` do not match the image's snapshot: keep them equal. |
 | `Cannot connect to the Docker daemon` | Start Docker Desktop (or the Docker service) and run again. |
 | `build/linux is not at LINUX_COMMIT` | The kernel branch moved upstream. Remove the clone: `docker run --rm -v rcd330-native-build:/b rcd330-build-native rm -rf /b/linux`, run again; if it repeats, report it. |
 | `checksum mismatch: ffmpeg-…` / `opus-…` (often after a `curl: (35) … SSL_connect` or other `curl:` error) | A failed or broken download (each is tried 4 times); the file was removed, run again. |
