@@ -144,8 +144,8 @@ say() { echo "quick-build: $*"; }
 comp_src() {
     case "$1" in
     wcpd) echo src/wcpd ;; codec) echo src/wcpd/codec ;; vmf) echo src/wcp-vmf tests/emulator/glibc213_compat.c ;;
-    plugin) echo src/plugin ;; userland) echo config/busybox.config config/busybox-full-emulator.config src/wcp-eject src/rtk-btfw ;;
-    hostapd) echo config/hostapd.config config/hostapd-country-wait.patch ;;
+    plugin) echo src/plugin ;; userland) echo config/busybox.config config/busybox-full-emulator.config config/pins.env src/wcp-eject src/rtk-btfw ;;
+    hostapd) echo config/hostapd.config config/hostapd-country-wait.patch config/pins.env ;;
     kernel) echo kernel/config-modules kernel/patches tools/symvers kernel/linux-commit.txt kernel/rtl8821cu-commit.txt ;;
     racecalm) echo src/wcp-racecalm ;;
     hmiprep) echo src/hmiprep /re-native/hmi.patch src/native/locator src/native/link src/wcpui ;;

@@ -5,6 +5,8 @@
 The car appears as **RCD 330 Air XXXX** in Bluetooth, CarPlay and Wi-Fi. XXXX is your radio's own four-character
 code, the same at every start. You can give the car your own name on the settings page (below): it is the Bluetooth,
 CarPlay and Wi-Fi name. The radio's own Bluetooth name (Setup > Bluetooth) is a different thing and is never changed.
+Up to 1.0.1 a timing race could save the text typed for the car name as the radio's own Bluetooth name; if that
+happened, set it back in Setup > Bluetooth > Name.
 
 The Wi-Fi name keeps only the letters A-Z and a-z, the digits, spaces and `-` of the car name; other characters
 (accents, dots, apostrophes, emoji) are left out, and it is cut at 32 characters. "Dad's Golf" gives the Wi-Fi name
