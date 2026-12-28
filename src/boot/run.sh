@@ -143,6 +143,39 @@ hmigfx() {
 }
 # (no sync call: /pss2 is mounted "sync" on the radio, so the record is on flash when mv returns)
 hmiset() { mkdir -p $P2 2>/dev/null; echo "${SAFE:+safe-}$1 $ID8 up=$(upt) $2" > $HMIF.new 2>/dev/null && mv $HMIF.new $HMIF 2>/dev/null; }
+# (read only) a slow start: what every program is doing, into $NML/hmi-slow.txt (log page: radio/hmi-slow.txt; the
+# newest ~16 KiB kept). The core's split (idle and iowait apart), then per process: pid name state CPU-ticks wait
+# point; hmi's threads one by one.
+HMISN=0
+hmisnap() {
+    mkdir -p $NML 2>/dev/null || return 0
+    HMISN=$((HMISN + 1))
+    {
+        _cl=; { read -r _cl < ${R}/proc/stat; } 2>/dev/null; _la=; { read -r _la < ${R}/proc/loadavg; } 2>/dev/null
+        echo "== $ID8 up=$(upt) slow start, look $HMISN: $_cl | load $_la"
+        _hp=
+        for _d in ${R}/proc/[0-9]*; do
+            _s=; { read -r _s < $_d/stat; } 2>/dev/null; [ -n "$_s" ] || continue
+            set -- $_s; [ $# -ge 15 ] || continue
+            _w=; { read -r _w < $_d/wchan || :; } 2>/dev/null
+            [ "$2" = "(hmi)" ] && _hp=$_d
+            echo "$1 $2 $3 $((${14} + ${15})) ${_w:--}"
+        done
+        if [ -n "$_hp" ]; then
+            echo "-- hmi's threads: tid state CPU-ticks wait point"
+            for _d in $_hp/task/[0-9]*; do
+                _s=; { read -r _s < $_d/stat; } 2>/dev/null; set -- $_s; [ $# -ge 15 ] || continue
+                _w=; { read -r _w < $_d/wchan || :; } 2>/dev/null
+                echo "$1 $3 $((${14} + ${15})) ${_w:--}"
+            done
+        fi
+    } >> $NML/hmi-slow.txt 2>/dev/null
+    set -- $($B ls -ln $NML/hmi-slow.txt 2>/dev/null)
+    case "$5" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$5" -gt 24576 ] || return 0
+    $B tail -c 16384 $NML/hmi-slow.txt 2>/dev/null | $B tail -n +2 > $NML/hmi-slow.new 2>/dev/null && [ -s $NML/hmi-slow.new ] && mv $NML/hmi-slow.new $NML/hmi-slow.txt
+    rm -f $NML/hmi-slow.new
+}
 # one look (the watcher's background loop: every second until HMIT s, then every 3 s until they are seen, however late)
 hmiw() {
     [ -z "$HMID" ] || return 0
@@ -150,10 +183,14 @@ hmiw() {
     case "$_hu" in ''|*[!0-9]*) return 0 ;; esac
     if hmigfx; then
         HMID=up; hmiset up "$HMIWHY"
+        [ -z "$HMIST" ] || hmisnap
         cpusnap
         plog "hmi's graphics started (seen at up=$(upt): $HMIWHY)$([ -n "$HMIST" ] && echo "; after the stuck mark: a slow start, taken back"); the core idle since the watcher's start: $([ $((CPT - CPT0)) -gt 0 ] 2>/dev/null && echo "$(( (CPI - CPI0) * 100 / (CPT - CPT0) )) %" || echo "?")"
+    elif [ -n "$HMIST" ] && [ $HMISN = 1 ] && [ "$_hu" -ge $((HMIT + 15)) ]; then
+        hmisnap   # (a second look while it still waits)
     elif [ -z "$HMIST" ] && [ "$_hu" -ge $HMIT ]; then
         HMIST=1; hmiset stuck${HMIPREV:+2} "no GPU line, display interrupts under 20"
+        hmisnap
         plog "no sign of hmi's graphics by $HMIT s (no GPU line, display interrupts under 20): marked stuck$(if [ -n "$SAFE" ]; then echo " (in a safe start: the next start is normal all the same)"; elif [ -n "$HMIPREV" ]; then echo "; the second stuck start in a row (stuck2): the next start runs stock (safe start) unless they still come in this start (with the screen off, only once it is switched on)"; else echo "; one stuck start alone changes nothing: only a second one in a row makes the start after it stock (safe start)"; fi)"
     fi
 }
@@ -3141,13 +3178,19 @@ esac
 # access point is always the fastest one (beacon 25 TU, DTIM 1, U-APSD), with its fallbacks (a refused hostapd tries
 # once more without them, an iPhone that never joins drops them), the driver's receive batching (driver patch 13) and
 # wlan0 up early, apart from the Bluetooth firmware load.
-APSEC=wpa2; APNARROW=; RXAGG=; APUAPSD=1; APBEACON=25; APDTIM=1; CH5=44
-# (OFF by default) "keepawake" = in a wireless session wcpd sends the iPhone one
+# The first try is the CarPlay profile (APCP, as the commercial dongles: 20 MHz, no U-APSD, Apple's element with the
+# name, maker and model, Interworking in the association answer); "wide" = 80 MHz first instead. An iPhone that never
+# joins it turns it off until the next WCPFULL flash ($P2/ap-nocp).
+APSEC=wpa2; APNARROW=; RXAGG=; APUAPSD=1; APBEACON=25; APDTIM=1; CH5=44; APCP=1
+# (ON by default) keep-awake: in a wireless session wcpd sends the iPhone one
 # small IPv6 packet (ICMPv6 echo) every 20 ms while its screen is quiet (none while video flows, none after 60 s of
-# quiet), to test whether the late first frame after a quiet spell is its Wi-Fi power save; "keepawake<ms>" (5-1000)
+# quiet), against a late first frame after a quiet spell; "nokeepawake" = off; "keepawake<ms>" (5-1000)
 # another interval; "keepawakesilent" packets it does not answer (IPv6 next header 59); "keepawakevo" in the voice
 # queue instead of the video one. Three values, so the word order does not matter; WCP_KEEPAWAKE in ap.env for wcpd.
-KAMS=; KASIL=; KAVO=
+KAMS=20; KASIL=; KAVO=; KAOFF=
+# (ON by default) the WMM rules the iPhone follows for normal data, where its video goes: shorter backoff (CWmin 7,
+# CWmax 63) and a 3 ms send window, so a frame goes out in one turn on the air; "nowmmvideo" = hostapd's defaults.
+APWMM=1
 APEARLY=1; APPAR=
 if [ -f "$C/wcp-ap.txt" ]; then
     while IFS= read -r _a || [ -n "$_a" ]; do
@@ -3156,6 +3199,9 @@ if [ -f "$C/wcp-ap.txt" ]; then
             '') ;;   # (the settings page appends its word after a newline)
             open) APSEC=open; say "== access point OPEN, no password (wcp-ap.txt): a diagnostic, Wi-Fi details for CarPlay will not match" ;;
             narrow) APNARROW="wcp-ap.txt"; say "== access point: no 80 MHz try (wcp-ap.txt narrow): 20 MHz only" ;;
+            wide) APCP=; say "== access point: 80 MHz first, no CarPlay profile (wcp-ap.txt wide)" ;;
+            nokeepawake) KAOFF=1; say "== keep-awake off (wcp-ap.txt nokeepawake)" ;;
+            nowmmvideo) APWMM=; say "== access point: the standard WMM rules for normal data (wcp-ap.txt nowmmvideo)" ;;
             nobatch|uapsd|beacon50|fastwake|nodongle|nouapsd|beacon100|nofastwake|dtim1|dongle|noearlyup|apparallel) say "== wcp-ap.txt: \"$_a\" is no longer used: ignored" ;;
             ch44) CH5=44; say "== access point: 5 GHz channel 44 (wcp-ap.txt ch44: the default, nothing changed)" ;;
             ch36) CH5=36; say "== access point: 5 GHz channel 36 instead of 44, the same 80 MHz block (wcp-ap.txt ch36)" ;;
@@ -3170,10 +3216,14 @@ if [ -f "$C/wcp-ap.txt" ]; then
                        else say "== wcp-ap.txt: \"$_a\": keep-awake takes 5 to 1000 ms: ignored"; fi ;;
                 esac ;;
             '') ;;
-            *) say "== wcp-ap.txt: \"$_a\" is not known (only \"open\", \"narrow\", \"ch36\", \"ch40\", \"ch44\", \"ch48\", \"keepawake\", \"keepawake<ms>\", \"keepawakesilent\" or \"keepawakevo\"): ignored" ;;
+            *) say "== wcp-ap.txt: \"$_a\" is not known (only \"open\", \"narrow\", \"wide\", \"ch36\", \"ch40\", \"ch44\", \"ch48\", \"keepawake\", \"keepawake<ms>\", \"keepawakesilent\", \"keepawakevo\", \"nokeepawake\" or \"nowmmvideo\"): ignored" ;;
         esac
     done < "$C/wcp-ap.txt"
 fi
+[ -z "$KAOFF" ] || KAMS=
+[ -z "$KAMS" ] || say "== keep-awake on: every $KAMS ms while the iPhone's screen is quiet (wcp-ap.txt nokeepawake turns it off)"
+[ -z "$APWMM" ] || say "== access point: WMM for normal data: backoff 7-63 slots, 3 ms send window (wcp-ap.txt nowmmvideo turns it off)"
+[ -z "$APCP" ] || [ ! -f $P2/ap-nocp ] || { APCP=; say "== access point: no CarPlay profile (an earlier start: the iPhone did not join it; a WCPFULL flash tries it again)"; }
 # (wcp-noboost, wcp-nodeeplog, wcp-nobtnice, wcp-noquickack, wcp-nohitchlog, wcp-nobtspy, wcp-nonetwatch and
 # wcp-noneigh are not read: carplayd's boost, the per-second CPU monitor, bt at nice 19, TCP quick ACK, the per-hitch log, the bt
 # spy, the safety net and the neighbour entries always on, as they run on the car)
@@ -3452,8 +3502,15 @@ APEXT=
 # hostapd waits up to 5 s for the radio's regulatory answer to the country (there is none: no CRDA), then goes on.
 # $3 = wide: ext plus 802.11ac 80 MHz on 5 GHz only (channels 36-48, centre 42; [HT40+]; hostapd may scan its neighbours first: the "seen up" stamp shows how long; our hostapd has no noscan); tried
 # first unless wcp-ap.txt says narrow; ap_tick falls back to ext when the iPhone got the details but never joins.
-start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
-    _x=$3; [ "$_x" = wide ] && _x=ext
+# $3 = cp: ext at 20 MHz, the CarPlay profile (APCP): no U-APSD; Apple's element also carries TLVs 1-3 (name, maker,
+# model); the association answer also carries Extended Capabilities with Interworking (bit 31), as Apple asks.
+apie_tlv() { # $1 = type, $2 = ASCII text (the SSID keeps only A-Z a-z 0-9 space -): the TLV in hex
+    _ts=$2; _th=; _tn=0
+    while [ -n "$_ts" ] && [ $_tn -lt 32 ]; do _tc=${_ts%"${_ts#?}"}; _ts=${_ts#?}; _th=$_th$(printf %02x "'$_tc"); _tn=$((_tn + 1)); done
+    printf '%02x%02x%s' $1 $_tn $_th
+}
+start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, cp, ext or plain
+    _x=$3; case "$_x" in wide|cp) _x=ext ;; esac
     # the Wi-Fi name sent out, once per change (every try and replug writes it)
     [ "$SSIDLOG" = "$SSID" ] || { SSIDLOG=$SSID; say "== $(upt) name out: Wi-Fi SSID '$SSID' to hostapd ($SSIDSRC)"; }
     {
@@ -3479,7 +3536,8 @@ start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
             echo vht_oper_centr_freq_seg0_idx=42
         fi
         echo wmm_enabled=1
-        [ -n "$APUAPSD" ] && echo uapsd_advertisement_enabled=1
+        [ -z "$APWMM" ] || printf 'wmm_ac_be_cwmin=3\nwmm_ac_be_cwmax=6\nwmm_ac_be_txop_limit=94\n'
+        [ -n "$APUAPSD" ] && [ "$3" != cp ] && echo uapsd_advertisement_enabled=1
         [ -n "$APBEACON" ] && echo beacon_int=$APBEACON
         [ -n "$APDTIM" ] && echo dtim_period=$APDTIM
         if [ $APSEC = wpa2 ]; then
@@ -3489,9 +3547,14 @@ start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
             echo "wpa_passphrase=$PASS"
         fi
         if [ "$_x" = ext ]; then
-            case $1 in a) _ie=dd0800a0400000020021 ;; *) _ie=dd0800a0400000020022 ;; esac
+            case $1 in a) _ie=0000020021 ;; *) _ie=0000020022 ;; esac
+            _ea=
+            if [ "$3" = cp ]; then
+                _ie=$_ie$(apie_tlv 1 "$SSID")$(apie_tlv 2 rcd330-wireless-carplay)$(apie_tlv 3 RCD330); _ea=7f0400000080
+            fi
+            _ie=dd$(printf %02x $((${#_ie} / 2 + 3)))00a040$_ie
             echo vendor_elements=$_ie
-            echo assocresp_elements=$_ie
+            echo assocresp_elements=$_ie$_ea
         fi
     } > $T/hostapd.conf
     _ap0=$(upt); _apc=$(date +%s 2>/dev/null)
@@ -3501,7 +3564,7 @@ start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
     WCP_COUNTRY_WAIT_MS=$CWAIT $X/hostapd $HAPD $T/hostapd.conf >> $T/hostapd.log 2>&1 &
     AP=$!
     n=0
-    _what="mode $1 channel $2, $([ "$_x" = ext ] && echo "country $CC + Apple element" || echo "the first settings: no country, no Apple element")$([ "$3" = wide ] && echo ", 80 MHz (802.11ac)")$([ $APSEC = open ] && echo ", OPEN (no password)")$([ -n "$APUAPSD" ] && echo ", WMM power save delivery")$([ -n "$APBEACON" ] && echo ", beacon $APBEACON TU")$([ -n "$APDTIM" ] && echo ", DTIM $APDTIM")"
+    _what="mode $1 channel $2, $([ "$_x" = ext ] && echo "country $CC + Apple element" || echo "the first settings: no country, no Apple element")$([ "$3" = wide ] && echo ", 80 MHz (802.11ac)")$([ "$3" = cp ] && echo ", CarPlay profile (20 MHz, full Apple element, Interworking)")$([ $APSEC = open ] && echo ", OPEN (no password)")$([ -n "$APUAPSD" ] && [ "$3" != cp ] && echo ", WMM power save delivery")$([ -n "$APBEACON" ] && echo ", beacon $APBEACON TU")$([ -n "$APDTIM" ] && echo ", DTIM $APDTIM")"
     # looked at every 0.2 s (1 s would lose up to 1 s of the start), at most 15 s
     while [ $n -lt 75 ] && kill -0 $AP 2>/dev/null; do
         case "$($B tail -c +$((_hs + 1)) $T/hostapd.log)" in
@@ -3522,6 +3585,8 @@ start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
     # the power save settings: hostapd ended by itself (e.g. refused its settings) = the same try once
     # more without them (later tries go without them too); a hung hostapd is not tried twice
     # (also without dtim1/dongle's DTIM line)
+    # (the CarPlay profile refused: the tries after it, unchanged)
+    if [ "$3" = cp ]; then APCP=; return 1; fi
     if [ -n "$_died" ] && [ -n "$APUAPSD$APBEACON$APDTIM" ]; then
         _dl=; [ -n "$APDTIM" ] && _dl=" and the DTIM line"
         APUAPSD=; APBEACON=; APDTIM=; say "  trying the same again without WMM power save delivery and the short beacon$_dl"
@@ -3562,11 +3627,11 @@ ap_addr() { # the access point's address and the phone's address server
     echo "${CHANNEL:-$CH5}" > $T/ap-ready
     say "  $(upt) access point ready for wcpd (channel ${CHANNEL:-$CH5})"
 }
-# the tries in order (80 MHz first unless narrow; then the four 20 MHz tries). Channel 44 (the default):
+# the tries in order (the CarPlay profile, then 80 MHz unless narrow; then the four 20 MHz tries). Channel 44 (the default):
 # 80 MHz and 20 MHz on 44 first, each followed by the same on 36 (a hostapd that ended by itself has also dropped the
 # fastwake lines, so a refused 44 ends on 36 without them); wcp-ap.txt ch36 = 36 first.
 ap_tries() {
-    { [ -z "$APNARROW" ] && start_ap a $CH5 wide; } || { [ -z "$APNARROW" ] && [ $CH5 != 36 ] && start_ap a 36 wide; } ||
+    { [ -n "$APCP" ] && start_ap a $CH5 cp; } || { [ -z "$APNARROW" ] && start_ap a $CH5 wide; } || { [ -z "$APNARROW" ] && [ $CH5 != 36 ] && start_ap a 36 wide; } ||
         start_ap a $CH5 ext || { [ $CH5 != 36 ] && start_ap a 36 ext; } || start_ap g 6 ext || start_ap a 36 plain || start_ap g 6 plain
 }
 # every tick while an access point runs: once a phone joins, the link as the driver sees it (channel, width) goes
@@ -3591,7 +3656,7 @@ ap_tick() { # $1 = seconds since the last call
             say "== $(upt) a phone joined the access point ($APEXT): $($B timeout -s KILL 3 cat $_pd/ap_info 2>/dev/null | $B grep -E "cur_channel=|bwmode=" | $B tr '\n' ';')"
             return 0 ;;
     esac
-    [ "$APEXT" = wide ] || return 0
+    case "$APEXT" in wide|cp) ;; *) return 0 ;; esac
     if [ -z "$APDT" ]; then
         lchg $T/wcpd.log $T/.apdlook || return 0
         _n=$($B grep -c "tx 0x5703" $T/wcpd.log 2>/dev/null); [ "${_n:-0}" -gt "${APD0:-0}" ] && APDT=0
@@ -3599,6 +3664,14 @@ ap_tick() { # $1 = seconds since the last call
     fi
     APDT=$((APDT + ${1:-1}))
     [ $APDT -ge ${WAPWIDE:-45} ] || return 0
+    if [ "$APEXT" = cp ]; then
+        say "== $(upt) Wi-Fi: the iPhone got the Wi-Fi details about $APDT s ago but never joined the CarPlay profile: back to the earlier access point (until the next WCPFULL flash)"
+        plog "Wi-Fi CarPlay profile: the iPhone did not join; back to the earlier access point"
+        APCP=; { echo "$(upt)" > $P2/ap-nocp 2>/dev/null; sync; }
+        ap_down; APMODE=
+        ap_up
+        return 0
+    fi
     say "== $(upt) Wi-Fi: the iPhone got the Wi-Fi details about $APDT s ago but never joined the 80 MHz access point: back to 20 MHz"
     plog "Wi-Fi 80 MHz: the iPhone did not join; back to 20 MHz"
     APNARROW="the iPhone did not join"; { echo "$(upt)" > $P2/ap-narrow 2>/dev/null; sync; }

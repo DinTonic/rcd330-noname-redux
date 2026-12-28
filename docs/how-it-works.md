@@ -17,8 +17,8 @@ script and, for the native screen, a reversible change to the radio's screen pro
    > CarPlay) and opens iAP2 over Bluetooth.
 2. **Authentication.** `wcpd` answers Apple's accessory authentication with the radio's own Apple chip, then
    identifies the car as a wireless CarPlay accessory.
-3. **Wi-Fi hand-over.** `wcpd` sends the access point's name and password (`hostapd`, WPA2, 5 GHz, 80 MHz with a
-   20 MHz fallback). The iPhone joins and gets an address from `udhcpd`.
+3. **Wi-Fi hand-over.** `wcpd` sends the access point's name and password (`hostapd`, WPA2, 5 GHz, 20 MHz
+   like the commercial dongles, with 80 MHz and other fallbacks). The iPhone joins and gets an address from `udhcpd`.
 4. **AirPlay pairing and encryption.** The iPhone connects to the AirPlay server that `wcpd` announces on the Wi-Fi
    and expects wireless-era pairing and an encrypted channel. `wcpd` does both itself, since the radio cannot.
 5. **Translation.** `wcpd` opens a session into the radio's own `carplayd` that looks like a cable connection. Video

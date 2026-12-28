@@ -28,6 +28,8 @@ logs (or, where marked, reported by the tester), not proven over months of drivi
 | Cable CarPlay right after a wireless session (dongle pulled, cable in) | In the car |
 | Steering-wheel next/previous during wireless CarPlay | In the car (reported by the tester) |
 | 5 GHz access point at 80 MHz | In the car |
+| 5 GHz CarPlay profile (20 MHz, full Apple element, Interworking) and keep-awake | In the car since beta.3, being judged |
+| WMM rules for the iPhone's video, per-probe keep-awake log | Built, not yet in the car |
 | Siri from the steering-wheel button (microphone stream up, Siri listens and answers) | In the car |
 | "Hey Siri" over wireless | In the car (reported by the tester) |
 | Day/night switching of the CarPlay screen | Reported in the car |
