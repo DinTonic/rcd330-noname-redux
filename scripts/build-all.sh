@@ -235,11 +235,18 @@ REMAP="--remap-path-prefix=/usr/lib/rust-1.91/lib/rustlib/src/rust=/rust --remap
 # possibly newer version of crate `cfg_if` which `std` depends on", "can't find crate for `crypto_common`", seen on
 # a fresh clone's second ./build.sh): then the target's ARM part is removed and built once more from scratch.
 cargo_arm() {
-    local T=$CARGO_TARGET_DIR/armv7-unknown-linux-musleabi
-    /usr/lib/rust-1.91/bin/cargo build -q --release --target armv7-unknown-linux-musleabi -Zbuild-std=std,panic_abort $STDFEAT "$@" && return 0
-    echo "cargo failed; building the ARM target once more from scratch (rm -rf $T)" >&2
-    rm -rf "$T"
-    /usr/lib/rust-1.91/bin/cargo build -q --release --target armv7-unknown-linux-musleabi -Zbuild-std=std,panic_abort $STDFEAT "$@"
+    local T=$CARGO_TARGET_DIR/armv7-unknown-linux-musleabi S=$CARGO_TARGET_DIR/wcpd-src.sha256 h
+    # cargo trusts file times: sources older than the last build (another checkout or worktree on the same volume)
+    # would ship the old wcpd. On a content change, wcpd's own fingerprints go (std and the crates stay).
+    h=$(find . -path ./target -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+    [ "$(cat "$S" 2>/dev/null)" = "$h" ] || rm -rf "$T"/release/.fingerprint/wcpd-* "$CARGO_TARGET_DIR"/release/.fingerprint/wcpd-*
+    rm -f "$S"
+    if ! /usr/lib/rust-1.91/bin/cargo build -q --release --target armv7-unknown-linux-musleabi -Zbuild-std=std,panic_abort $STDFEAT "$@"; then
+        echo "cargo failed; building the ARM target once more from scratch (rm -rf $T)" >&2
+        rm -rf "$T"
+        /usr/lib/rust-1.91/bin/cargo build -q --release --target armv7-unknown-linux-musleabi -Zbuild-std=std,panic_abort $STDFEAT "$@"
+    fi
+    echo "$h" > "$S"
 }
 stage_wcpd() {
     log "wcpd"
