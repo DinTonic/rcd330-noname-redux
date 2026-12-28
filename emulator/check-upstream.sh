@@ -4,10 +4,38 @@
 # Changes nothing (no clone, no Docker): git ls-remote for the branch heads, GitHub's public compare API for the list.
 #
 #   emulator/check-upstream.sh          # exit 0 = both up to date, 1 = something newer, 2 = could not check
+#   emulator/check-upstream.sh --warn   # for the gate and run.sh: a short warning when newer, else nothing; never
+#                                       # waits (the last result, build/upstream-check.txt; renewed in the background
+#                                       # once a day or when the pins change); always exit 0; RCD330_NO_UPSTREAM_CHECK=1 = off
 #
 # Updating: docs/testing.md "Version ... and updating to a new upstream".
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+C=$ROOT/build/upstream-check.txt
+KEY="$(cksum < "$0") $(grep -E '^(FW|QEMU)_REV=' "$ROOT/emulator/docker-build.sh" | cksum)"
+if [ "${1:-}" = --refresh ]; then   # (started by --warn in the background)
+    mkdir "$C.lock" 2>/dev/null || exit 0
+    T=$(mktemp "${TMPDIR:-/tmp}/upstream.XXXXXX")
+    bash "$0" > "$T" 2>/dev/null; st=$?
+    if [ $st = 0 ] || [ $st = 1 ]; then
+        { echo "$KEY"
+          [ $st = 0 ] || { echo "!! The emulator's upstream (dmaniaa) is newer than the versions tested here:"
+            grep -E '^(dmaniaa/| +[0-9a-f]{10} |  [0-9]+ file)' "$T" | grep -v 'up to date' | sed 's/; outside them.*//; s/^/!! /'
+            echo "!! Nothing changes until it is updated: emulator/check-upstream.sh for the details, docs/testing.md \"Updating the emulator\"."; }
+        } > "$C.new" && mv "$C.new" "$C"
+    fi
+    rm -f "$T"; rmdir "$C.lock"
+    exit 0
+fi
+if [ "${1:-}" = --warn ]; then
+    [ -z "${RCD330_NO_UPSTREAM_CHECK:-}" ] || exit 0
+    mkdir -p "$ROOT/build"
+    # the last result at once; a new one in the background when it is a day old or the pins changed
+    { [ -f "$C" ] && [ -z "$(find "$C" -mmin +1440 2>/dev/null)" ] && [ "$(sed -n 1p "$C")" = "$KEY" ]; } ||
+        (bash "$0" --refresh </dev/null >/dev/null 2>&1 &)
+    [ -f "$C" ] && [ "$(sed -n 1p "$C")" = "$KEY" ] && sed 1d "$C"
+    exit 0
+fi
 BE=$ROOT/emulator/docker-build.sh
 pin() { sed -n "s/^$1=\${[A-Z_]*:-\([0-9a-f]\{40\}\)}.*/\1/p; s/^$1=\([0-9a-f]\{40\}\)$/\1/p" "$BE" | head -1; }
 FW_PIN=$(pin FW_REV)
@@ -46,7 +74,7 @@ for c in d.get('commits', []):
     print(f"  {c['sha'][:10]} {m['author']['date'][:10]} {m['message'].splitlines()[0][:110]}")
 files = [f['filename'] for f in d.get('files', [])]
 ours = [f for f in files if not f.startswith(('docs/', 'src/hmi/')) and not f.endswith('.md')]
-print(f'  {len(files)} file(s) changed; outside docs/ and src/hmi/ (what can matter for us):')
+print(f'  {len(files)} file(s) changed, {len(files) - len(ours)} in docs/ and src/hmi/ (the HMI rebuild); outside them (what can matter for us):')
 for f in ours[:80]:
     print(f'    {f}')
 if len(ours) > 80:

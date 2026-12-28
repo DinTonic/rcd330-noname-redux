@@ -9,8 +9,9 @@
 # EMU_ROOTFS_ONLY=1: only the sources and the whole-radio file system (no Linux QEMU build), e.g. to
 # prepare a new upstream version for the native Mac emulator (docs/testing.md "Updating to a new upstream").
 #
-# Pinned upstream versions: rcd330-fw 06d3cc3, qemu-rcd330 a2ffdb7b6d (our two QEMU fixes are upstream since
-# 95c4ccd8a3). Earlier pins, for a rollback: rcd330-fw ae7adf593c81013994bfac5cad3b50d5718beafd, qemu
+# Pinned upstream versions: rcd330-fw b9f86a6, qemu-rcd330 f4a2c20c0b (our two QEMU fixes are upstream since
+# 95c4ccd8a3). Earlier pins, for a rollback: rcd330-fw 06d3cc3c2b0495786785b3671711dd03a7d850c7, qemu
+# a2ffdb7b6d73d17c4780d9619b33e4506978851d; rcd330-fw ae7adf593c81013994bfac5cad3b50d5718beafd, qemu
 # 95c4ccd8a37ce5dfb52eda0252ae3ef7bb4c1490; and rcd330-fw 5bfcd05444204f4ee209e99c21c552b289f786fc, qemu
 # 5f2040801e9b43bfe1e1aa4d4fa7bd042cbc300b.
 set -euo pipefail
@@ -26,8 +27,8 @@ echo "=== sources"
 [ -d "$E/rcd330-fw" ] || git clone https://github.com/dmaniaa/rcd330-fw "$E/rcd330-fw"
 # EMU_FW_REV / EMU_QEMU_REV: other upstream versions (only to stage a new upstream beside the current one, see
 # docs/testing.md "Updating to a new upstream"; emulator/check-upstream.sh lists newer commits).
-FW_REV=${EMU_FW_REV:-06d3cc3c2b0495786785b3671711dd03a7d850c7}
-QEMU_REV=${EMU_QEMU_REV:-a2ffdb7b6d73d17c4780d9619b33e4506978851d}
+FW_REV=${EMU_FW_REV:-b9f86a6651409a6b3a34aeaa5f08cf507ed4a043}
+QEMU_REV=${EMU_QEMU_REV:-f4a2c20c0b7bb38157362218302c1663bdfb6ee9}
 [ "$(git -C "$E/rcd330-fw" rev-parse HEAD)" = "$FW_REV" ] || git -C "$E/rcd330-fw" checkout -q "$FW_REV"
 [ -d "$E/qemu" ] || git clone -b rcd330 https://github.com/dmaniaa/qemu-rcd330 "$E/qemu"
 [ "$(git -C "$E/qemu" rev-parse HEAD)" = "$QEMU_REV" ] || git -C "$E/qemu" checkout -q "$QEMU_REV"
@@ -54,7 +55,8 @@ echo "=== whole-radio file system"
 cd "$E/rcd330-fw"
 # The update's links point outside the unpack folder; unpack so they stay inside it.
 cp tools/build_rootfs.sh tools/build_rootfs.sh.orig 2>/dev/null || true
-sed -i 's|^tar -xf "\$FW_SRC" -C "\$STAGE_DIR"$|python3 -I '"$ROOT"'/tests/emulator/safe_extract.py "$FW_SRC" "$STAGE_DIR"|; s#^(cd "\$FACTORY_BASE_STAGE" \&\& tar "\${FACTORY_TAR_ARGS\[@\]}" .) | (cd "\$STAGE_DIR" \&\& tar -Uxf -)$#(cd "$FACTORY_BASE_STAGE" \&\& tar "${FACTORY_TAR_ARGS[@]}" .) | python3 -I '"$ROOT"'/tests/emulator/safe_extract.py - "$STAGE_DIR"#' tools/build_rootfs.sh
+sed -i 's|^tar -xf "\$FW_SRC" -C "\$STAGE_DIR"$|python3 -I '"$ROOT"'/tests/emulator/safe_extract.py "$FW_SRC" "$STAGE_DIR"|; s#^(cd "\$FACTORY_BASE_STAGE" \&\& tar "\${FACTORY_TAR_ARGS\[@\]}" .) | (cd "\$STAGE_DIR" \&\& tar \(-Uxf -\|"\${TAR_EXTRACT_ARGS\[@\]}"\))$#(cd "$FACTORY_BASE_STAGE" \&\& tar "${FACTORY_TAR_ARGS[@]}" .) | python3 -I '"$ROOT"'/tests/emulator/safe_extract.py - "$STAGE_DIR"#' tools/build_rootfs.sh
+[ "$(grep -c safe_extract.py tools/build_rootfs.sh)" = 2 ] || { echo "upstream build_rootfs.sh changed (unpack lines); update this script" >&2; exit 1; }
 # Screen on VNC without the Qt window, reachable from outside the container (emulator/docker-run.sh).
 sed -i 's|^if \[\[ "\$HEADLESS" -eq 0 \]\]; then$|if [[ "$HEADLESS" -eq 0 \|\| -n "${RCD330_VNC:-}" ]]; then|; s|-vnc "127.0.0.1:\${VNC_DISPLAY}"|-vnc "${RCD330_BIND:-127.0.0.1}:${VNC_DISPLAY}"|; s|socket,id=vipctl,host=127.0.0.1,|socket,id=vipctl,host=${RCD330_BIND:-127.0.0.1},|' tools/run_rcd330.sh
 # Opt-in guest memory (RCD330_MEM=1536 → -m 1536; default stays the machine's 512 MiB). The update test
