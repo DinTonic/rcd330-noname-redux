@@ -406,8 +406,9 @@ fn bluetooth(s: Arc<Shared>, hci: String, hci_index: u16, name: String, discover
         let ready = move || {
             // The car's name now (it may have changed since the start)
             let advertised = carname::wanted_or(&name_at_start);
-            if let Err(e) = hci::advertise(hci_index, &advertised, &bt_bringup::eir_bytes(&advertised)) {
-                log(&format!("cannot set the name: {e}"));
+            match hci::advertise(hci_index, &advertised, &bt_bringup::eir_bytes(&advertised)) {
+                Ok(()) => carname::sent(carname::Out::Bluetooth, &advertised),
+                Err(e) => log(&format!("cannot set the name: {e}")),
             }
             // From here a new name in our store (/pss2/wcp/carname) renames the dongle's Bluetooth live
             carname::on_bluetooth(Box::new(move |n| match hci::set_name(hci_index, n, &bt_bringup::eir_bytes(n)) {

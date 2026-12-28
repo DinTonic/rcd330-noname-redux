@@ -567,7 +567,9 @@ fn mdns(iface: &str, name: &str, ipv4: &str, txt: &[String]) -> io::Result<()> {
     // Quiet: a failure not logged (the quick retries after the start, below)
     let send = |why: &str, quiet: bool| -> bool {
         let v6 = link_local(iface);
-        let p = announcement(&crate::carname::session_or(name), PORT, txt, &v6, v4);
+        let cn = crate::carname::session_or(name);
+        crate::carname::sent(crate::carname::Out::Mdns, &cn);
+        let p = announcement(&cn, PORT, txt, &v6, v4);
         match sock.send_to(&p, dest) {
             Ok(_) => { log(&format!("mDNS: announced ({why}), {} IPv6 address(es)", v6.len())); true }
             Err(e) => { if !quiet { log(&format!("mDNS: announce failed: {e}")); } false }
@@ -879,7 +881,9 @@ fn join_watch(iface: &str, sock: UdpSocket, dest: SocketAddrV6, name: &str, txt:
         for at in [0u64, 1000, 3000] {
             std::thread::sleep(Duration::from_millis(at).saturating_sub(t0.elapsed()));
             let v6 = link_local(iface);
-            let p = announcement(&crate::carname::session_or(name), PORT, txt, &v6, v4);
+            let cn = crate::carname::session_or(name);
+            crate::carname::sent(crate::carname::Out::Mdns, &cn);
+            let p = announcement(&cn, PORT, txt, &v6, v4);
             sent.push(match sock.send_to(&p, dest) { Ok(_) => "ok".to_string(), Err(e) => format!("failed ({e})") });
             if at == 0 {
                 let m = mac.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(":");
@@ -958,7 +962,9 @@ fn sniff(iface: &str, name: &str, ipv4: &str, txt: &[String]) -> io::Result<()> 
                     }
                     if q.iter().any(|x| x.contains("_airplay._tcp") || x.contains("rcd330air") || x.contains("_services._dns-sd")) {
                         if let Some(s) = &m4 {
-                            let reply = announcement(&crate::carname::session_or(name), PORT, txt, &link_local(iface), v4);
+                            let cn = crate::carname::session_or(name);
+                            crate::carname::sent(crate::carname::Out::Mdns, &cn);
+                            let reply = announcement(&cn, PORT, txt, &link_local(iface), v4);
                             let to = std::net::SocketAddrV4::new(*src.ip(), 5353);
                             let r1 = s.send_to(&reply, to);
                             let r2 = s.send_to(&reply, "224.0.0.251:5353");

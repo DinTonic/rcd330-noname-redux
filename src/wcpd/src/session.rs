@@ -218,6 +218,7 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
                 Ok(info) => {
                     let ap = self.ap.clone().unwrap_or_else(|| self.cfg.ap.clone());
                     let b = proto::start_session(&ap, &info);
+                    crate::carname::sent(crate::carname::Out::Ssid, &ap.ssid);
                     self.send_msg(proto::CP_START, &b)?;
                     self.carplay_started = true;
                     // The safety net's clock starts when the Wi-Fi details and the CarPlay start went out
@@ -267,6 +268,7 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
         *count += 1;
         let ap = self.ap.clone().unwrap_or_else(|| self.cfg.ap.clone());
         let body = proto::wifi_config(&ap);
+        crate::carname::sent(crate::carname::Out::Ssid, &ap.ssid);
         self.send_msg(proto::WIFI_CONFIG, &body)
     }
 
@@ -303,7 +305,9 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
             proto::START_ID => {
                 // A new connection: it takes a changed car name now, unless an AirPlay session still runs
                 if crate::translate::active_session().is_none() { crate::carname::latch("an iPhone starts iAP2"); }
-                let b = proto::identification(&crate::carname::session_or(&self.cfg.name), self.cfg.bt_mac, &[]);
+                let n = crate::carname::session_or(&self.cfg.name);
+                crate::carname::sent(crate::carname::Out::Iap2, &n);
+                let b = proto::identification(&n, self.cfg.bt_mac, &[]);
                 self.send_msg(proto::ID_INFO, &b)?;
             }
             proto::ID_ACCEPTED => {
@@ -332,7 +336,9 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
                 self.retried_id = true;
                 let ex = parse_rejected_param_ids(body);
                 self.note(&format!("identification rejected, removing {ex:?}"));
-                let b = proto::identification(&crate::carname::session_or(&self.cfg.name), self.cfg.bt_mac, &ex);
+                let n = crate::carname::session_or(&self.cfg.name);
+                crate::carname::sent(crate::carname::Out::Iap2, &n);
+                let b = proto::identification(&n, self.cfg.bt_mac, &ex);
                 self.send_msg(proto::ID_INFO, &b)?;
             }
             proto::CP_AVAILABLE if self.tunnel => {}
