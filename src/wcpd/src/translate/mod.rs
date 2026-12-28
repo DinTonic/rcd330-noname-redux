@@ -947,6 +947,7 @@ impl Conn {
         };
         // the car name of connections (carname.rs: changes only while none runs)
         let ident = info::Identity { name: crate::carname::session_or(&self.sh.ident.name), ..self.sh.ident.clone() };
+        crate::carname::sent(crate::carname::Out::Info, &ident.name);
         let mut v = info::build(&radio, &self.sh.profile, &ident, &self.sh.cfg.display);
         audio::apply_info(&mut v, &self.sh.cfg.audio);
         v

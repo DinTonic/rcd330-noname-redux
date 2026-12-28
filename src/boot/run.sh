@@ -693,7 +693,7 @@ upt() { _u=; read _u _r < ${R}/proc/uptime; echo "${_u:-?}"; }
 # (card wcp-oldname, once from any card; wcp-oldname-off removes it; a flash keeps it): the earlier fixed names (RCD330 AIR,
 # RCD330-TEST).
 CARF=$P2/car-code
-CARCODE=; CARSRC=; CARNAME=; SSID=; OLDNAME=
+CARCODE=; CARSRC=; CARNAME=; CARNAMESRC=; SSID=; SSIDSRC=; SSIDLOG=; OLDNAME=
 carcode() {
     _cc=; _cs=; { read -r _cc _cs < $CARF; } 2>/dev/null
     case "$_cs" in serial|random) _cs="$_cs, stored" ;; *) _cs=stored ;; esac
@@ -712,10 +712,12 @@ carcode() {
     return 0
 }
 OLDF=$P2/oldname
-carnames() {
+carnames() { # CARNAMESRC: where these default names come from
     OLDNAME=; [ -f $OLDF ] && OLDNAME=1
     if [ -n "$OLDNAME" ] || [ -z "$CARCODE" ]; then CARNAME="RCD330 AIR"; SSID=RCD330-TEST
-    else CARNAME="RCD 330 Air $CARCODE"; SSID=$CARNAME; fi
+        CARNAMESRC="old names: $([ -n "$OLDNAME" ] && echo wcp-oldname || echo 'no car code')"
+    else CARNAME="RCD 330 Air $CARCODE"; SSID=$CARNAME; CARNAMESRC="car code $CARCODE: $CARSRC"; fi
+    SSIDSRC=$CARNAMESRC
 }
 carcode; carnames
 # ---- the car's own name for Bluetooth + CarPlay, set in our Settings page and kept in
@@ -725,18 +727,18 @@ carcode; carnames
 # wcp-oldname or card wcp-carname-off: not used; card wcp-namelive-off: a Bluetooth rename waits until no iPhone is
 # connected. carname_env: its ap.env lines (in wenv).
 # carnow: CARNOW = the stored name (the screen shows a new name at once, also while wcpd does not run), else the
-# name wcpd uses now (its /tmp/run/wcp/carname), else CARNAME (wcpd not started since the start).
+# name wcpd uses now (its /tmp/run/wcp/carname), else CARNAME (wcpd not started since the start); CARNOWSRC says which.
 carname_env() {
     [ -n "$OLDNAME" ] || [ -f "$C/wcp-carname-off" ] || echo "WCP_NAME_FILE=$P2/carname"
     [ -f "$C/wcp-namelive-off" ] && echo WCP_NAME_LIVE=0
     return 0
 }
-CARNOW=
+CARNOW=; CARNOWSRC=
 carnow() {
-    CARNOW=
+    CARNOW=; CARNOWSRC="stored car name"
     [ -n "$OLDNAME" ] || [ -f "$C/wcp-carname-off" ] || { read -r CARNOW < $P2/carname; } 2>/dev/null
-    [ -n "$CARNOW" ] || { read -r CARNOW < ${R}/tmp/run/wcp/carname; } 2>/dev/null
-    [ -n "$CARNOW" ] || CARNOW=$CARNAME
+    [ -n "$CARNOW" ] || { CARNOWSRC="wcpd's name now"; read -r CARNOW < ${R}/tmp/run/wcp/carname; } 2>/dev/null
+    [ -n "$CARNOW" ] || { CARNOW=$CARNAME; CARNOWSRC="default ($CARNAMESRC)"; }
 }
 # the car name as a Wi-Fi name: A-Z a-z 0-9, space and - kept, every other character dropped, spaces joined, none at
 # the ends, at most 32 bytes; nothing left = $2
@@ -760,6 +762,7 @@ ssidset() {
     [ -f "$C/wcp-carname-off" ] || { IFS= read -r _ssw < $P2/carname; } 2>/dev/null
     [ ${#_ssw} -le 255 ] || _ssw=
     SSID=$(ssidof "$_ssw" "$_ssd")
+    SSIDSRC="stored car name"; [ "$SSID" != "$_ssd" ] || SSIDSRC="default ($CARNAMESRC)"
     [ "${1:-}" != log ] || [ "$SSID" = "$_ssx" ] || say "  Wi-Fi name now $SSID (from the car name)"
     return 0
 }
@@ -2328,7 +2331,7 @@ linkring() {
     case "$_rh" in ''|*[!0-9]*) return 0 ;; esac   # only a number reaches the arithmetic below
     if [ -z "$LRP" ]; then
         LRP=1; LRH=0
-        echo "link events legend: 1 state (16*state + why; running: 16*3 + 2*texts ok + list on), 2 screen (1 App-Connect, 2 with a phone), 3 view (1 list, 2 Add phone, 3 Forget?, 4 Wireless, 5 Add phone not possible now), 4 view shown as text (refused pop-up; same numbers), 5 hmi pop-up shown (kind + 1), 6 kinds given up (bits), 7 heartbeat add=, 8 cable phone (1 iPhone, 2 Android), 9 wcpd answers, 10 list state, 11 own pop-up item (link.h pn_item; 0 none), 12 action (0 select 1 forget 2 pair 3 pair-cancel 4 connect 5 wireless-on 6 -off 7 -restart 8 -pause), 13 bar button released (1 Phones, 2 Wireless), 14 frame request: its value stopped following (failures so far; 0 = following again), 15 page change seen by the draw hook (16*screen + its writes), 16 a bar label was not white before our write (1 A-Wireless/P-Phones, 2 P-Wireless), 17 that colour's bytes A R G B (four events after 16)" >> $T/native.log 2>/dev/null
+        echo "link events legend: 1 state (16*state + why; running: 16*3 + 2*texts ok + list on), 2 screen (1 App-Connect, 2 with a phone), 3 view (1 list, 2 Add phone, 3 Forget?, 4 Wireless, 5 Add phone not possible now), 4 view shown as text (refused pop-up; same numbers), 5 hmi pop-up shown (kind + 1), 6 kinds given up (bits), 7 heartbeat add=, 8 cable phone (1 iPhone, 2 Android), 9 wcpd answers, 10 list state, 11 own pop-up item (link.h pn_item; 0 none), 12 action (0 select 1 forget 2 pair 3 pair-cancel 4 connect 5 wireless-on 6 -off 7 -restart 8 -pause), 13 bar button released (1 Phones, 2 Wireless), 14 frame request: its value stopped following (failures so far; 0 = following again), 15 page change seen by the draw hook (16*screen + its writes), 16 a bar label was not white before our write (1 A-Wireless/P-Phones, 2 P-Wireless), 17 that colour's bytes A R G B (four events after 16), 18 car name keyboard (16*counter + its count; counter 4 our name filled in, 5 VW's own text)" >> $T/native.log 2>/dev/null
     fi
     [ "$_rh" -ge "$LRH" ] 2>/dev/null || LRH=0
     [ $((_rh - LRH)) -le 30 ] || { echo "up=$(upt) link events: $((_rh - LRH - 30)) lost (more than 30 in a round)" >> $T/native.log 2>/dev/null; LRH=$((_rh - 30)); }
@@ -2337,9 +2340,22 @@ linkring() {
         eval "_rw=\${$((LRH % 30 + 1))}"
         case "$_rw" in ''|*[!0-9]*) _rw=0 ;; esac
         _rl="$_rl +$((_rw >> 16))s:$((_rw >> 8 & 255)).$((_rw & 255))"
+        [ $((_rw >> 8 & 255)) != 18 ] || kbdfill $((_rw >> 4 & 15))
         LRH=$((LRH + 1))
     done
     [ -z "$_rl" ] || echo "up=$(upt) link events:$_rl" >> $T/native.log 2>/dev/null
+}
+# the car name keyboard's start text (link kbd.c: counter 4 = ours, from carname= in the status file, its first 20
+# characters; 5 = VW's own text), into native.log once per change of text or source
+KBDLOG=
+kbdfill() {
+    case "$1" in
+        4) carnow; _kf="our car name '$CARNOW' ($CARNOWSRC; at most its first 20 characters)" ;;
+        5) _kf="VW's own text (VW opened its keyboard: stock)" ;;
+        *) return 0 ;;
+    esac
+    [ "$KBDLOG" != "$_kf" ] || return 0
+    KBDLOG=$_kf; echo "up=$(upt) name out: keyboard prefill: $_kf" >> $T/native.log 2>/dev/null
 }
 # the link inert or hung in a start hmiprep judged good = our buttons drawn but
 # dead, our text slots empty, and nothing noticed it. Judged from the stats words linkstats reads anyway (nothing runs
@@ -3399,7 +3415,8 @@ replug() { # $1 = seconds since the last call
     fi
     RN=$((RN + 1)); DGONE=; DUP=1; DHAVE=$DNOW
     dongle_up "dongle there (wlan0 $_da, hci0 $_db): start $RN of $RMAX in this test"
-    status "$ID8 up=$(upt): dongle back (start $RN of $RMAX): Wi-Fi access point $([ -n "$DHCP" ] && echo "up (channel ${CHANNEL:-?})" || echo "NOT up"), Bluetooth $([ -n "$BT" ] && echo "starting ($CARNAME; a next line says when it is visible)" || echo "NOT on")$([ "$BTFW" = 0 ] || echo ", but its firmware FAILED (exit $BTFW)")"
+    carnow
+    status "$ID8 up=$(upt): dongle back (start $RN of $RMAX): Wi-Fi access point $([ -n "$DHCP" ] && echo "up (channel ${CHANNEL:-?})" || echo "NOT up"), Bluetooth $([ -n "$BT" ] && echo "starting ($CARNOW; a next line says when it is visible)" || echo "NOT on")$([ "$BTFW" = 0 ] || echo ", but its firmware FAILED (exit $BTFW)")"
 }
 
 CR=$(printf '\r')
@@ -3437,6 +3454,8 @@ APEXT=
 # first unless wcp-ap.txt says narrow; ap_tick falls back to ext when the iPhone got the details but never joins.
 start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
     _x=$3; [ "$_x" = wide ] && _x=ext
+    # the Wi-Fi name sent out, once per change (every try and replug writes it)
+    [ "$SSIDLOG" = "$SSID" ] || { SSIDLOG=$SSID; say "== $(upt) name out: Wi-Fi SSID '$SSID' to hostapd ($SSIDSRC)"; }
     {
         echo interface=wlan0
         echo driver=nl80211
@@ -3679,10 +3698,10 @@ btvis() {
     [ -n "$BT" ] && [ -z "$BTVIS" ] && [ -z "$BTGONE" ] || return 0
     _n=$($B grep -c "discoverable as" $T/wcpd.log 2>/dev/null); _n=${_n:-0}
     [ "$_n" -gt "${BTD0:-0}" ] || return 0
-    BTVIS=1
-    say "== $(upt) Bluetooth on: $CARNAME visible (wcpd's log)"
+    BTVIS=1; carnow
+    say "== $(upt) Bluetooth on: $CARNOW visible (wcpd's log)"
     plog "visible (Bluetooth on)"
-    status "$ID8 up=$(upt): Bluetooth on: $CARNAME is visible. Pair from the iPhone: Settings > General > CarPlay > Available Cars"
+    status "$ID8 up=$(upt): Bluetooth on: $CARNOW is visible. Pair from the iPhone: Settings > General > CarPlay > Available Cars"
 }
 # (log only) wcpd or hostapd ending by itself during the test: one line each, the log onto the card. Nothing is
 # restarted (only a replug of the dongle starts them again). (kill -0: the shell reaps its finished children while it runs the round's sleeps)
@@ -3692,8 +3711,8 @@ gone() {
         # its session is over: the flag goes and the priorities come back
         rm -f ${R}/tmp/wcp/wireless-session; sessoff "wcpd ended by itself"
         say "== $(cat ${R}/proc/uptime) wcpd ended by itself (exit status $BTGONE): Bluetooth pairing and the translator are off for the rest of the test; its last lines are in wcp-pairing.txt"
-        _last=$($B tail -n 1 $T/wcpd.log 2>/dev/null | $B cut -c1-160)
-        status "$ID8 up=$(upt): Bluetooth OFF: our program wcpd stopped (exit status $BTGONE), $CARNAME is not visible; its last line: ${_last:-none}; more in wcp-pairing.txt"
+        _last=$($B tail -n 1 $T/wcpd.log 2>/dev/null | $B cut -c1-160); carnow
+        status "$ID8 up=$(upt): Bluetooth OFF: our program wcpd stopped (exit status $BTGONE), $CARNOW is not visible; its last line: ${_last:-none}; more in wcp-pairing.txt"
         copylogs
         nmrestart "wcpd ended by itself (exit status $BTGONE)"
     fi
@@ -3815,7 +3834,8 @@ CONNWAIT=0   # page 115's Connect not waited for
 NAME42=1     # (stock routes) the phone's name through the radio's own message (42:2)
 BTQUIET=1    # the dongle's Bluetooth not scanning during a wireless session
 VSTEP=100    # the radio side's CarPlay start messages 100 ms apart (wcpd's own default 300 ms)
-say "== names: Bluetooth '$CARNAME', Wi-Fi $SSID (car code ${CARCODE:-none}: ${CARSRC:-?})$([ -n "$OLDNAME" ] && echo '; wcp-oldname: the old names (wcp-oldname-off ends it)')"
+carnow
+say "== names: Bluetooth '$CARNOW', Wi-Fi $SSID (car code ${CARCODE:-none}: ${CARSRC:-?})$([ -n "$OLDNAME" ] && echo '; wcp-oldname: the old names (wcp-oldname-off ends it)'); Bluetooth name: $CARNOWSRC, default '$CARNAME'"
 nativeline
 say "== native screen: Disconnect in a wireless session pauses wireless, phone mark and page 113 skip: on (used only with the changed hmi, link)"
 wenv() {
@@ -4259,9 +4279,9 @@ uitick() {
 }
 DONGLE=; [ -n "$BT$DHCP" ] && DONGLE=1
 if [ -n "$DONGLE" ]; then
-    pw_start
-    say "pair your iPhone with $CARNAME now (normal mode: no end)"
-    status "$ID8 up=$(upt): dongle: Wi-Fi access point $([ -n "$DHCP" ] && echo "up (channel ${CHANNEL:-?})" || echo "NOT up"), Bluetooth $([ -n "$BT" ] && echo "starting ($CARNAME; a next line says when it is visible)" || echo "NOT on"); normal mode (no end)"
+    pw_start; carnow
+    say "pair your iPhone with $CARNOW now (normal mode: no end)"
+    status "$ID8 up=$(upt): dongle: Wi-Fi access point $([ -n "$DHCP" ] && echo "up (channel ${CHANNEL:-?})" || echo "NOT up"), Bluetooth $([ -n "$BT" ] && echo "starting ($CARNOW; a next line says when it is visible)" || echo "NOT on"); normal mode (no end)"
     TICK=${TICK:-2}
 else
     status "$ID8 up=$(upt): no dongle seen (no wlan0, no hci0): nothing to pair; normal mode runs on (a dongle plugged in now is started by itself)"
