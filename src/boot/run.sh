@@ -686,7 +686,7 @@ bid() { case "$1" in '') echo "empty" ;; *[!0-9a-f-]*) echo "not-an-id(${#1}b)" 
 mk() { if [ "$1" = - ]; then echo none; else bid "$1"; fi; }
 ID8=$(bid "$ID")
 upt() { _u=; read _u _r < ${R}/proc/uptime; echo "${_u:-?}"; }
-# ---- per-radio names: Bluetooth/iAP2/AirPlay "RCD 330 Air XXXX", Wi-Fi "RCD330-Air-XXXX".
+# ---- per-radio names: Bluetooth/iAP2/AirPlay and Wi-Fi "RCD 330 Air XXXX" (Wi-Fi: ssidset).
 # XXXX = the first 4 hex characters (upper case) of SHA-256("rcd330-air " + the CPU's Serial line of /proc/cpuinfo),
 # stored once in /pss2/wcp/car-code (later starts only read that file); no usable serial (none, all zeros): 4 random hex
 # characters (the kernel's random uuid), stored the same way. The serial itself is never logged. /pss2/wcp/oldname
@@ -715,14 +715,15 @@ OLDF=$P2/oldname
 carnames() {
     OLDNAME=; [ -f $OLDF ] && OLDNAME=1
     if [ -n "$OLDNAME" ] || [ -z "$CARCODE" ]; then CARNAME="RCD330 AIR"; SSID=RCD330-TEST
-    else CARNAME="RCD 330 Air $CARCODE"; SSID="RCD330-Air-$CARCODE"; fi
+    else CARNAME="RCD 330 Air $CARCODE"; SSID=$CARNAME; fi
 }
 carcode; carnames
 # ---- the car's own name for Bluetooth + CarPlay, set in our Settings page and kept in
 # $P2/carname (UTF-8; separate from the radio's own Bluetooth name, which is never read). wcpd reads it (carname.rs):
 # the dongle's Bluetooth name follows it live, the CarPlay name at the next connection; missing, empty or not UTF-8 =
-# the names above. The Wi-Fi name (SSID) never changes. wcp-oldname or card wcp-carname-off: not used; card
-# wcp-namelive-off: a Bluetooth rename waits until no iPhone is connected. carname_env: its ap.env lines (in wenv).
+# the names above. The Wi-Fi name (SSID) follows it at the next start of the dongle's programs (ssidset).
+# wcp-oldname or card wcp-carname-off: not used; card wcp-namelive-off: a Bluetooth rename waits until no iPhone is
+# connected. carname_env: its ap.env lines (in wenv).
 # carnow: CARNOW = the stored name (the screen shows a new name at once, also while wcpd does not run), else the
 # name wcpd uses now (its /tmp/run/wcp/carname), else CARNAME (wcpd not started since the start).
 carname_env() {
@@ -736,6 +737,31 @@ carnow() {
     [ -n "$OLDNAME" ] || [ -f "$C/wcp-carname-off" ] || { read -r CARNOW < $P2/carname; } 2>/dev/null
     [ -n "$CARNOW" ] || { read -r CARNOW < ${R}/tmp/run/wcp/carname; } 2>/dev/null
     [ -n "$CARNOW" ] || CARNOW=$CARNAME
+}
+# the car name as a Wi-Fi name: A-Z a-z 0-9, space and - kept, every other character dropped, spaces joined, none at
+# the ends, at most 32 bytes; nothing left = $2
+ssidof() {
+    _si=$1; _so=; _sp=; _tb=$(printf '\t')
+    while [ -n "$_si" ]; do
+        _sr=${_si#?}; [ "$_sr" != "$_si" ] || break; _sc=${_si%"$_sr"}; _si=$_sr
+        case "$_sc" in
+            [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-])
+                _sn="$_so${_sp:+ }$_sc"; [ ${#_sn} -le 32 ] || break; _so=$_sn; _sp= ;;
+            ' '|"$_tb") [ -z "$_so" ] || _sp=1 ;;
+        esac
+    done
+    echo "${_so:-$2}"
+}
+# SSID from the stored car name (same gate as carname_env; longer than 255 bytes = the default). Called only where hostapd and wcpd both start next (the
+# start, dongle_up), so both get the same name and no running session is touched. $1 = log: say a change.
+ssidset() {
+    [ -z "$OLDNAME" ] || return 0
+    _ssx=$SSID; _ssw=; _ssd=$CARNAME; [ -n "$CARCODE" ] || _ssd=RCD330-TEST
+    [ -f "$C/wcp-carname-off" ] || { IFS= read -r _ssw < $P2/carname; } 2>/dev/null
+    [ ${#_ssw} -le 255 ] || _ssw=
+    SSID=$(ssidof "$_ssw" "$_ssd")
+    [ "${1:-}" != log ] || [ "$SSID" = "$_ssx" ] || say "  Wi-Fi name now $SSID (from the car name)"
+    return 0
 }
 # Free RAM: MemFree + Cached from /proc/meminfo, in KiB (this kernel has no MemAvailable). Unreadable counts as 0.
 memfree() {
@@ -2914,6 +2940,7 @@ btw_start
 h0s "btw started"
 # a bt priority an earlier handler of this start left lowered (killed): back first
 _bf=$(btfix) && say "== $(upt) the radio's Bluetooth was still lowered by an earlier run of this script: $_bf"
+ssidset
 if [ -n "$PASS" ]; then
     say "Wi-Fi $SSID password: $PASS ($PASSFROM)"
 else
@@ -4054,6 +4081,7 @@ pw_start() {
 # firmware loader 30 s, each access point try 15 s; never twice at once (DUP, set by the callers).
 dongle_up() { # $1 = why
     setapply   # a stored channel / Keep connected change (nothing unless one is pending)
+    ssidset log   # a new car name's Wi-Fi name (nothing runs now)
     RPEND=
     # any start but the safety net's own restart is a new attempt for it (wenv: WCP_NET_RENEWED)
     [ -n "$NRKEEP" ] || NRDONE=; NRKEEP=

@@ -18,6 +18,10 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
   name. If your radio's own Bluetooth name was changed this way, set it back in the radio's Setup > Bluetooth > Name.
 - Log page: the native screen's records (`hmi-history`, `hmi-state`, the marks) are in the download.
 - Wi-Fi: the iPhone's join line carries the wall clock, to line it up with `hostapd.log`.
+- Car name: one name for Bluetooth, CarPlay and Wi-Fi. The Wi-Fi name is the car name with only A-Z, a-z, 0-9, spaces
+  and `-` kept (at most 32 characters; nothing left = the default); the default is now `RCD 330 Air XXXX` for Wi-Fi
+  too (was `RCD330-Air-XXXX`). It applies at the next start of wireless, never in a running session; the iPhone gets
+  it with the Wi-Fi details. `wcp-oldname` keeps `RCD330-TEST`.
 - Build and tests: a warm full build takes about 1 min (independent stages in parallel; unchanged codecs skipped;
   `WCP_REUSE=1` for quick local builds). The rehearsal checks start-up safety only, and its conditional parts run
   when their code changed (`--all` runs everything). One emulator gate command, `tests/emulator/fast/gate.sh`, runs

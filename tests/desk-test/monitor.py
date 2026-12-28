@@ -32,7 +32,7 @@ STEPS = [
     ('wlan', 'wlan0 (Wi-Fi) present', '@net', None),
     ('hci', 'hci0 (Bluetooth) present', '@bt', None),
     ('btfw', 'Bluetooth firmware loaded into the dongle', 'wcp-result.txt', r'== Bluetooth firmware\s*\n(?:.*\n)*?\s*exit 0'),
-    ('ap', 'Wi-Fi access point up (RCD330-Air-XXXX), mode {1}', 'wcp-result.txt', r'access point up: (mode \S+ channel \d+)'),
+    ('ap', 'Wi-Fi access point up (RCD 330 Air XXXX), mode {1}', 'wcp-result.txt', r'access point up: (mode \S+ channel \d+)'),
     ('name', 'Bluetooth visible as "{1}"', 'wcpd.log', r'discoverable as (.+)'),
     ('pair', 'iPhone paired (Bluetooth)', 'wcpd.log', r'saved pairing|auto-confirming pairing request'),
     ('rfc', 'iPhone connected to the iAP2 channel (RFCOMM)', 'wcpd.log', r'phone connected over RFCOMM|opened iAP2 to known phone'),
@@ -60,14 +60,14 @@ BAD = [   # shown in the list when seen
     ('hostapd.log', r'STA 00:c0:ca:\S+ IEEE 802\.11: disassociated',
      'hostapd got a join/leave in the old (broken) way: this driver is an old one, without the join/leave fix'),
 ]
-HELP = """(names: Bluetooth "RCD 330 Air XXXX", Wi-Fi RCD330-Air-XXXX, XXXX = this radio's code (shown above);
+HELP = """(names: Bluetooth and Wi-Fi "RCD 330 Air XXXX" (or the car name), XXXX = this radio's code (shown above);
  RCD330 AIR / RCD330-TEST with the card file wcp-oldname.)
 iPhone: 1. Settings > General > CarPlay > Available Cars: tap "RCD 330 Air XXXX" (not Settings > Bluetooth; note if it is not listed).
  2. Expected end here: paired, then iAP2 stops at the Apple chip (the emulator has none; the car has one).
- 3. Optional: join Wi-Fi RCD330-Air-XXXX by hand (password above; "Forget This Network" first if the iPhone knows it:
+ 3. Optional: join Wi-Fi "RCD 330 Air XXXX" by hand (password above; "Forget This Network" first if the iPhone knows it:
     the password is new every run). With --airplay appletv, Screen Mirroring
     may list "RCD 330 Air XXXX"; tapping it logs real AirPlay requests (it will not mirror).
- 4. Afterwards forget "RCD 330 Air XXXX" and the RCD330-Air-XXXX Wi-Fi on the iPhone.
+ 4. Afterwards forget "RCD 330 Air XXXX" and its Wi-Fi network on the iPhone.
 Ctrl-C: stop and copy the logs to build/desk-test/ (the test ends by itself after 5 min, or wcp-minutes.txt)."""
 
 
@@ -198,14 +198,14 @@ class Monitor:
                     print(f'{now} [!] {self.bad[pat][1]}', flush=True)
 
     def names(self):
-        m = re.search(r"== names: Bluetooth '([^']*)', Wi-Fi (\S+)", self.text.get('wcp-result.txt', ''))
-        return (m.group(2), m.group(1)) if m else ('RCD330-Air-XXXX', 'RCD 330 Air XXXX')
+        m = re.search(r"== names: Bluetooth '([^']*)', Wi-Fi (.+?) \(car code", self.text.get('wcp-result.txt', ''))
+        return (m.group(2), m.group(1)) if m else ('RCD 330 Air XXXX', 'RCD 330 Air XXXX')
 
     def password(self):
         p = self.text.get('wcp-wifi-password.txt', '').strip()
         if p:
             return p
-        m = re.search(r'Wi-Fi \S+ password: (\S+)', self.text.get('wcp-result.txt', ''))
+        m = re.search(r'^Wi-Fi .+? password: (\S+)', self.text.get('wcp-result.txt', ''), re.M)
         return m.group(1) if m else '(not made yet)'
 
     def show(self):
