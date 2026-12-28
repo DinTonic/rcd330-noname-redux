@@ -45,6 +45,8 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
   both emulators at once and prints one PASS/FAIL table.
 - Build: the image's base, apt packages (one Ubuntu snapshot), pip packages (with hashes) and Ubuntu's source
   packages are pinned; the BusyBox 1.20.2 download is retried.
+- Build: `wcpd` is rebuilt whenever its sources change, also when their file times are older than the last build
+  (another checkout on the same build volume shipped the old `wcpd`).
 
 ## [1.0.1] - unreleased
 
