@@ -64,7 +64,9 @@ logs (or, where marked, reported by the tester), not proven over months of drivi
 - Short picture pauses, mostly in the first minute of a session.
 - In the latest sessions the picture pauses were about 50 ms each; most were frames the iPhone held back in its
   Wi-Fi power save before they reached the radio.
-- The car-name keyboard opens with the radio's own Bluetooth name filled in, not the car name set before.
+- The car-name keyboard sometimes opened with the radio's own Bluetooth name filled in, and its OK then changed the
+  radio's own Bluetooth name. Fixed after 1.0.1 (not yet checked in the car). If your radio's Bluetooth name was
+  changed this way, set it back in the radio's Setup > Bluetooth > Name.
 - After the car name is changed, an iPhone that paired before may keep showing the first name it saw.
 - In the latest test some sessions ended after about a minute; whether the tester ended them is not yet checked.
 - The radio restarts only with the two knobs (or a power cycle). This project never restarts the radio by itself:
