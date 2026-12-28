@@ -94,15 +94,34 @@ stage_sources() {
     log "sources"
     "$ROOT/scripts/fetch-deps.sh"
     cd "$SRC"
-    # Ubuntu 24.04's patched sources, as used for the files that were tested.
-    local p miss=
-    for p in musl libnl3 wpa busybox; do ls -d ${p}*/ >/dev/null 2>&1 || miss="$miss $p"; done
-    ls linux-firmware-realtek_*.deb >/dev/null 2>&1 || miss="$miss linux-firmware-realtek"
+    # Ubuntu 24.04's patched sources at the versions in config/pins.env, as used for the files that were tested.
+    . "$ROOT/config/pins.env"
+    # Kept only if it is the pinned version (its .dsc, one unpacked tree); otherwise the old one goes first.
+    local p n v old d miss=
+    for p in "musl=$UBUNTU_SRC_MUSL" "libnl3=$UBUNTU_SRC_LIBNL3" "wpa=$UBUNTU_SRC_WPA" "busybox=$UBUNTU_SRC_BUSYBOX"; do
+        n=${p%%=*}; v=${p#*=}
+        set -- "$n"-*/
+        [ -f "${n}_${v#*:}.dsc" ] && [ $# -eq 1 ] && [ -d "$1" ] || miss="$miss $p"
+    done
+    # apt-get download writes an epoch's colon as %3a
+    v=$UBUNTU_DEB_LINUX_FIRMWARE_REALTEK; d=linux-firmware-realtek_${v/:/%3a}_all.deb
+    [ -f "$d" ] || miss="$miss linux-firmware-realtek=$v"
     [ -n "$miss" ] || return 0
     # The image drops apt's package lists to stay small; fetched only when something is missing.
-    ls /var/lib/apt/lists/*Sources* >/dev/null 2>&1 || apt-get update -q >/dev/null
+    ls /var/lib/apt/lists/*Sources* >/dev/null 2>&1 || apt-get -o APT::Update::Error-Mode=any update -q >/dev/null
+    # Root downloads into the volume: no apt sandbox user (it cannot write there).
     for p in $miss; do
-        if [ "$p" = linux-firmware-realtek ]; then apt-get download "$p" >/dev/null; else apt-get source -q "$p" >/dev/null; fi
+        n=${p%%=*}; v=${p#*=}
+        if [ "$n" = linux-firmware-realtek ]; then
+            old=$(ls linux-firmware-realtek_*.deb 2>/dev/null | tr '\n' ' ' || true)
+            [ -z "$old" ] || { echo "sources: ${old% } replaced by $d"; rm -f linux-firmware-realtek_*.deb; }
+            apt-get -o APT::Sandbox::User=root download "$p" >/dev/null
+            continue
+        fi
+        old=$(ls "$n"_*.dsc 2>/dev/null | sed "s/^${n}_//; s/\.dsc\$//" | tr "\n" " " || true); old=${old% }
+        [ -z "$old$(ls -d "$n"-*/ 2>/dev/null)" ] || echo "sources: $n ${old:-unknown version} replaced by $v"
+        rm -rf "$n"-*/ "$n"_*
+        apt-get -o APT::Sandbox::User=root source -q "$p" >/dev/null
     done
 }
 

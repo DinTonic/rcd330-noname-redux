@@ -22,6 +22,8 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
   `WCP_REUSE=1` for quick local builds). The rehearsal checks start-up safety only, and its conditional parts run
   when their code changed (`--all` runs everything). One emulator gate command, `tests/emulator/fast/gate.sh`, runs
   both emulators at once and prints one PASS/FAIL table.
+- Build: the image's base, apt packages (one Ubuntu snapshot), pip packages (with hashes) and Ubuntu's source
+  packages are pinned; the BusyBox 1.20.2 download is retried.
 
 ## [1.0.1] - unreleased
 
