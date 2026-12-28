@@ -12,6 +12,8 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 - Install: a "bad" mark written only because the screen never drew is set aside, so the native screen comes back.
 - Log page: the native screen's records (`hmi-history`, `hmi-state`, the marks) are in the download.
 - Wi-Fi: the iPhone's join line carries the wall clock, to line it up with `hostapd.log`.
+- Pop-ups: "Restart now?" is two lines (it was cut off); other pop-up lines over about 38 characters are
+  shorter or wrapped at 38.
 
 ## [1.0.1] - unreleased
 
