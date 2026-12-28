@@ -54,6 +54,12 @@ B=$ROOT/build
 E=$B/emulator/rcd330-fw
 ID=std_plus_pss-6.5inch_5614_VW_PQ_ROW_T
 O=$B/update-test
+# UT_WORK (set by ../native.sh per instance): another work folder in the volume
+case "${UT_WORK:-}" in
+'') ;;
+/work/build/update-test|/work/build/update-test-i[0-9]) O=$UT_WORK ;;
+*) echo "UT_WORK: /work/build/update-test[-iN] only" >&2; exit 1 ;;
+esac
 
 ARGS=; STATEFLAG=0; STICK=0
 for a in "$@"; do
