@@ -83,7 +83,7 @@ program, made at the flash with the original kept twice.
 - **`wcpd`** (Rust), the translator: Bluetooth pairing and iAP2 with the radio's own Apple chip, the Wi-Fi hand-over,
   the wireless AirPlay pairing and encryption the radio cannot do, a cable-style session into the radio's `carplayd`,
   and AAC/Opus decoding to the plain PCM the radio plays.
-- **`hostapd`** and **`udhcpd`**: a WPA2 access point on 5 GHz (80 MHz, with fallbacks) for the CarPlay session.
+- **`hostapd`** and **`udhcpd`**: a WPA2 access point on 5 GHz (20 MHz like the commercial dongles, with fallbacks) for the CarPlay session.
 - **The plug-in** (`wcpdev.so`, `wcpbind`, `wcpcm.so`): sits in front of the radio's CarPlay device plug-in, passes
   every call through and only adds "network ready" while a wireless session runs with no cable iPhone; hides the
   dongle from the radio's phone manager.

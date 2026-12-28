@@ -11,6 +11,14 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
   and `-` kept (at most 32 characters; nothing left = the default); the default is now `RCD 330 Air XXXX` for Wi-Fi
   too (was `RCD330-Air-XXXX`). It applies at the next start of wireless, never in a running session; the iPhone gets
   it with the Wi-Fi details. `wcp-oldname` keeps `RCD330-TEST`.
+- Wi-Fi: the access point first tries the CarPlay profile of the commercial dongles: 20 MHz, no U-APSD, Apple's
+  element with the name, maker and model, and Interworking in the association answer (as Apple asks). An iPhone that
+  never joins it within 45 s drops it until the next install; `wcp-ap.txt` `wide` keeps the earlier 80 MHz first.
+- Keep-awake on by default: while the iPhone's screen is still, a small packet every 20 ms, against the late first
+  frame after a still spell. `wcp-ap.txt` `nokeepawake` turns it off.
+- Wi-Fi: the access point tells the iPhone to use a shorter backoff (7 to 63 slots) and a 3 ms send window for
+  normal data, where its video goes, so a frame goes out in one turn on the air. `wcp-ap.txt` `nowmmvideo` keeps the
+  standard rules.
 
 ### On the radio's screen
 
@@ -31,6 +39,15 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ### Logs and diagnostics
 
+- Keep-awake log: each probe answered after 50 ms or more (or not within 100 ms) gets a line with its send time in
+  ms; the round trip uses the kernel's arrival time, so a busy CPU does not add to it. The totals separate answered
+  late from lost (the earlier `unanswered` also counted answers that came after 100 ms). Hitch lines add their time
+  on the same clock and keep-awake's last answer before them.
+- Logs: a start whose screen has not drawn by 18 s writes what every program is doing (state, CPU, wait point; the
+  screen program's threads one by one) to `hmi-slow.txt`, again 15 s later and once it draws (log page:
+  `radio/hmi-slow.txt`).
+- Logs: no false "screen ask NOT answered" WARNING after the App key (carplayd's answer can go out just before the
+  radio's request comes in).
 - Logs: every name sent out (Bluetooth, iAP2, `/info`, Bonjour, Wi-Fi name, the car name keyboard's start text) gets
   one "name out" line per change, saying where it came from. `result.log`'s Bluetooth lines show the name in use, not
   the default.

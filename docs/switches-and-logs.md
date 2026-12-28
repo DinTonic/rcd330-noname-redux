@@ -43,7 +43,7 @@ flash clears the stored copies (the card in the slot is read again at the next s
 
 | File | Contents |
 |---|---|
-| `wcp-ap.txt` | One word per line: `ch36`, `ch40`, `ch44` or `ch48` (first 5 GHz channel; 44 is the default), `narrow` (no 80 MHz try, 20 MHz), `open` (no password: a diagnostic only, CarPlay will not connect), `keepawake` (experimental: a small packet to the iPhone every 20 ms while its screen is still; `keepawake<ms>`, `keepawakesilent`, `keepawakevo` vary it) |
+| `wcp-ap.txt` | One word per line: `ch36`, `ch40`, `ch44` or `ch48` (first 5 GHz channel; 44 is the default), `wide` (80 MHz first, without the CarPlay profile), `narrow` (no 80 MHz try, 20 MHz), `open` (no password: a diagnostic only, CarPlay will not connect), `nowmmvideo` (the standard WMM rules for normal data instead of the shorter backoff and 3 ms send window), `nokeepawake` (keep-awake off: by default a small packet goes to the iPhone every 20 ms while its screen is still; `keepawake<ms>`, `keepawakesilent`, `keepawakevo` vary it) |
 | `wcp-standby.txt` | Seconds the session, Wi-Fi and Bluetooth are kept after the car is switched off (0-3600; default 120) |
 | `wcp-country.txt` | Two-letter Wi-Fi country for the driver and the access point (default `GB`) |
 | `wcp-country-wait.txt` | Milliseconds the access point waits for the channel list after setting the country (0-5000; default 300) |

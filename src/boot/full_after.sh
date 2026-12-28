@@ -528,6 +528,7 @@ if [ -d ${R}/pss2/wcp/opts ] && [ -n "$(ls -A ${R}/pss2/wcp/opts 2>/dev/null)" ]
     rm -f ${R}/pss2/wcp/opts/* 2>/dev/null; sync
 fi
 [ ! -e ${R}/pss2/wcp/ap-narrow ] || { rm -f ${R}/pss2/wcp/ap-narrow; sync; say "the 20 MHz fallback mark (ap-narrow) cleared: the next start tries 80 MHz again"; }
+[ ! -e ${R}/pss2/wcp/ap-nocp ] || { rm -f ${R}/pss2/wcp/ap-nocp; sync; say "the CarPlay profile fallback mark (ap-nocp) cleared: the next start tries it again"; }
 # the settings page is ON by default: every install clears its off switch (card wcp-settingspage-off,
 # /pss2/wcpui/settingspage-off) and an earlier version's opt-in file. Its store /pss2/wcp/settings stays; printed so the report shows it.
 rm -f ${R}/pss2/wcpui/settingspage 2>/dev/null

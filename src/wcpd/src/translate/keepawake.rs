@@ -55,8 +55,10 @@ const MS: u64 = 1_000_000;
 pub const QUIET_CAP_NS: u64 = 60_000 * MS;
 /// An echo request with no answer after this long gets a "no answer" line (and counts as such in the totals).
 pub const ANSWER_WAIT_NS: u64 = 100 * MS;
-/// At most this many "no answer" lines per 10-s window (then only counted).
-const LINES_PER_WINDOW: u32 = 10;
+/// An answer this slow (or none) gets a line of its own, with the probe's send time.
+pub const SLOW_MS: u32 = 50;
+/// At most this many probe lines per 10-s window (then only counted).
+const LINES_PER_WINDOW: u32 = 60;
 /// Requests waited for at once (slot = seq % PENDING; at 5 ms, 20 fit in ANSWER_WAIT; an overwritten one is dropped).
 const PENDING: usize = 32;
 
@@ -87,7 +89,8 @@ pub fn reply_of(b: &[u8], id: u16) -> Option<(u16, u64)> {
         .then(|| (u16::from_be_bytes([b[6], b[7]]), u64::from_be_bytes(b[8..16].try_into().unwrap())))
 }
 
-/// Sent / answered / errors / no answer in ANSWER_WAIT so far in the session, and the round trips in buckets <=5, 10, 20, 50, 100, >100 ms.
+/// Sent / answered / errors / no answer in ANSWER_WAIT so far in the session (`late` of those answered later; the
+/// rest lost), and the round trips in buckets <=5, 10, 20, 50, 100, >100 ms.
 /// (u32: wcpd's flash budget; 4 billion probes would take 2.7 years at 20 ms)
 #[derive(Default, Debug)]
 pub struct Tally {
@@ -95,6 +98,7 @@ pub struct Tally {
     pub answered: u32,
     pub errors: u32,
     pub unanswered: u32,
+    pub late: u32,
     pub rtt: [u32; 6],
     pub max_ms: u32,
 }
@@ -107,8 +111,8 @@ impl Tally {
     pub fn line(&self, what: &str) -> String {
         let r = &self.rtt;
         format!(
-            "keepawake {what}: sent {} answered {} errors {} unanswered {} rtt<=5/10/20/50/100/>100ms {r:?} max {} ms",
-            self.sent, self.answered, self.errors, self.unanswered, self.max_ms
+            "keepawake {what}: sent {} answered {} errors {} over 100ms {} (lost {}) rtt<=5/10/20/50/100/>100ms {r:?} max {} ms",
+            self.sent, self.answered, self.errors, self.unanswered, self.unanswered.saturating_sub(self.late), self.max_ms
         )
     }
     fn say(&self, what: &str) {
@@ -127,12 +131,14 @@ impl Pending {
     pub fn sent(&mut self, seq: u16, t_ns: u64) {
         self.0[seq as usize % PENDING] = (seq, t_ns + 1);
     }
-    /// An answer came: no longer waited for (an answer after ANSWER_WAIT finds nothing here: already counted).
-    pub fn answered(&mut self, seq: u16) {
+    /// An answer came: no longer waited for. False if it was not waited for (came after ANSWER_WAIT, or a duplicate).
+    pub fn answered(&mut self, seq: u16) -> bool {
         let e = &mut self.0[seq as usize % PENDING];
-        if e.0 == seq {
+        let w = e.0 == seq && e.1 != 0;
+        if w {
             e.1 = 0;
         }
+        w
     }
     pub fn waiting(&self) -> bool {
         self.0.iter().any(|e| e.1 != 0)
@@ -200,6 +206,27 @@ fn open(s: &Settings) -> Option<(i32, bool, bool)> {
         let filter = false;
         Some((fd, class, filter))
     }
+}
+
+/// How long ago the kernel received the last packet read from `fd` (SIOCGSTAMP), so a busy CPU does not add to the
+/// round trip; 0 when unknown.
+#[cfg(target_os = "linux")]
+fn rx_age_ns(fd: i32) -> u64 {
+    // SAFETY: SIOCGSTAMP (old timeval: two longs) and clock_gettime into locals
+    unsafe {
+        let mut tv = [0 as libc::c_long; 2];
+        let mut ts: libc::timespec = std::mem::zeroed();
+        if libc::ioctl(fd, 0x8906, tv.as_mut_ptr()) != 0 || libc::clock_gettime(libc::CLOCK_REALTIME, &mut ts) != 0 {
+            return 0;
+        }
+        let now = ts.tv_sec as i64 * 1_000_000_000 + ts.tv_nsec as i64;
+        let age = now - (tv[0] as i64 * 1_000_000_000 + tv[1] as i64 * 1000);
+        if (0..1_000_000_000).contains(&age) { age as u64 } else { 0 }
+    }
+}
+#[cfg(not(target_os = "linux"))]
+fn rx_age_ns(_: i32) -> u64 {
+    0
 }
 
 fn send(fd: i32, p: &[u8], to: &libc::sockaddr_in6) -> isize {
@@ -300,16 +327,28 @@ fn run(s: Settings, ip: Ipv6Addr, scope: u32, session_scope: u32, stats: Arc<Sta
                     break;
                 }
                 let Some((rseq, ts)) = reply_of(&buf[..n as usize], id).filter(|_| !s.silent && src.sin6_addr.s6_addr == ip.octets()) else { continue };
-                pending.answered(rseq);
-                // (slow ones: the rtt buckets and the max of the 10-s lines)
-                all.answer((now().saturating_sub(ts) / MS) as u32);
+                let age = rx_age_ns(fd);
+                let at = now().saturating_sub(age);
+                let ms = (at.saturating_sub(ts) / MS) as u32;
+                let waited = pending.answered(rseq);
+                if !waited {
+                    all.late += 1;
+                }
+                all.answer(ms);
+                stats.ka_ans_ns.store(at + 1, Ordering::Relaxed);
+                stats.ka_ans_rtt.store(ms as u64, Ordering::Relaxed);
+                if ms >= SLOW_MS && lines < LINES_PER_WINDOW {
+                    lines += 1;
+                    say(format_args!("keepawake: probe {rseq} at {} ms: answer after {ms} ms (read {} ms later)", ts / MS, age / MS));
+                }
             }
         }
-        pending.expired(now(), |pseq, ago| {
+        let t = now();
+        pending.expired(t, |pseq, ago| {
             all.unanswered += 1;
             if lines < LINES_PER_WINDOW {
                 lines += 1;
-                say(format_args!("keepawake: no answer to probe {pseq} sent {} ms ago", ago / MS));
+                say(format_args!("keepawake: probe {pseq} at {} ms: no answer in {} ms", (t - ago) / MS, ago / MS));
             }
         });
         if now() >= next_log {
@@ -330,13 +369,17 @@ fn now_ns(st: &Stats) -> u64 {
     super::media::ns(st.start.elapsed())
 }
 
-/// (for the `hitch` lines) adds `; keepawake N ms before` (its last send before this frame) once keep-awake has sent in
-/// this session; else nothing (off: the lines unchanged). `frame_ns` = the hitch frame's arrival, ns after `stats.start`.
+/// (for the `hitch` lines) once keep-awake has sent in this session: `; at T ms; keepawake N ms before` (its last send
+/// before this frame, T on the probe lines' clock) and, once one came, `; answer M ms before (rtt R ms)`; else nothing
+/// (off: the lines unchanged). `frame_ns` = the hitch frame's arrival, ns after `stats.start`.
 #[inline(never)]
 pub fn hitch_field(stats: &Stats, frame_ns: u64, line: &mut String) {
     use std::fmt::Write;
     if let k @ 1.. = stats.ka_last_ns.load(Ordering::Relaxed) {
-        let _ = write!(line, "; keepawake {} ms before", frame_ns.saturating_sub(k - 1) / MS);
+        let _ = write!(line, "; at {} ms; keepawake {} ms before", frame_ns / MS, frame_ns.saturating_sub(k - 1) / MS);
+        if let a @ 1.. = stats.ka_ans_ns.load(Ordering::Relaxed) {
+            let _ = write!(line, "; answer {} ms before (rtt {} ms)", frame_ns.saturating_sub(a - 1) / MS, stats.ka_ans_rtt.load(Ordering::Relaxed));
+        }
     }
 }
 
@@ -418,9 +461,10 @@ mod tests {
             t.answer(ms);
         }
         t.sent = 8;
-        t.unanswered = 1;
+        t.unanswered = 2;
+        t.late = 1;
         assert_eq!(t.rtt, [2, 1, 1, 0, 2, 1]);
-        assert_eq!(t.line("x"), "keepawake x: sent 8 answered 7 errors 0 unanswered 1 rtt<=5/10/20/50/100/>100ms [2, 1, 1, 0, 2, 1] max 250 ms");
+        assert_eq!(t.line("x"), "keepawake x: sent 8 answered 7 errors 0 over 100ms 2 (lost 1) rtt<=5/10/20/50/100/>100ms [2, 1, 1, 0, 2, 1] max 250 ms");
         assert!(link_local(&"fe80::abcd:ef01:2345:6711".parse().unwrap()) && !link_local(&"2001:db8::1".parse().unwrap()));
     }
 
@@ -431,8 +475,8 @@ mod tests {
         p.sent(1, 0);
         p.sent(2, 20 * MS);
         p.sent(3, 40 * MS);
-        p.answered(2);
-        p.answered(99); // not waited for: nothing happens
+        assert!(p.answered(2));
+        assert!(!p.answered(99), "not waited for: nothing happens");
         p.expired(99 * MS, |s, a| got.push((s, a)));
         assert!(got.is_empty());
         p.expired(141 * MS, |s, a| got.push((s, a)));
@@ -440,10 +484,11 @@ mod tests {
         got.clear();
         p.expired(500 * MS, |s, a| got.push((s, a)));
         assert!(got.is_empty() && !p.waiting(), "each reported once");
+        assert!(!p.answered(1), "an answer after its expiry is late, not waited for");
         // a slot reused by a later seq: the older one is dropped, the answer to the old seq does not clear the new one
         p.sent(5, 600 * MS);
         p.sent(5 + PENDING as u16, 610 * MS);
-        p.answered(5);
+        assert!(!p.answered(5));
         p.expired(800 * MS, |s, a| got.push((s, a)));
         assert_eq!(got, vec![(5 + PENDING as u16, 190 * MS)]);
     }
@@ -477,9 +522,12 @@ mod tests {
         };
         assert_eq!(f(5_000 * MS), "hitch", "off (or nothing sent yet): the hitch line as before");
         st.ka_last_ns.store(4_970 * MS + 1, Ordering::Relaxed);
-        assert_eq!(f(5_000 * MS), "hitch; keepawake 30 ms before");
+        assert_eq!(f(5_000 * MS), "hitch; at 5000 ms; keepawake 30 ms before");
         st.ka_last_ns.store(5_001 * MS + 1, Ordering::Relaxed);
-        assert_eq!(f(5_000 * MS), "hitch; keepawake 0 ms before", "a send just after the frame");
+        assert_eq!(f(5_000 * MS), "hitch; at 5000 ms; keepawake 0 ms before", "a send just after the frame");
+        st.ka_ans_ns.store(4_940 * MS + 1, Ordering::Relaxed);
+        st.ka_ans_rtt.store(7, Ordering::Relaxed);
+        assert_eq!(f(5_000 * MS), "hitch; at 5000 ms; keepawake 0 ms before; answer 60 ms before (rtt 7 ms)");
     }
 
     /// (needs root and IPv6 on the build machine; run in the Docker build container, e.g.

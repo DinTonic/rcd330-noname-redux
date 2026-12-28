@@ -585,6 +585,9 @@ pub struct Stats {
     /// keep-awake (keepawake.rs, off by default): its latest send in this session (ns after `start` + 1; 0 =
     /// none). Only after one do the `hitch` lines carry its field.
     pub ka_last_ns: AtomicU64,
+    /// keep-awake's latest answer: its arrival (ns after `start` + 1; 0 = none) and round trip in ms.
+    pub ka_ans_ns: AtomicU64,
+    pub ka_ans_rtt: AtomicU64,
 }
 
 /// (why does the iPhone send fewer frames on heavy content: ~49 fps against 60 on light content, seen on a real radio)
@@ -1033,6 +1036,8 @@ impl Default for Stats {
             motion: Motion::default(),
             ring: FrameRing::default(),
             ka_last_ns: z(),
+            ka_ans_ns: z(),
+            ka_ans_rtt: z(),
         }
     }
 }
