@@ -40,6 +40,9 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+# a newer emulator upstream: one warning here, none from each boot's run.sh
+bash "$REPO/emulator/check-upstream.sh" --warn >&2 || :
+export RCD330_NO_UPSTREAM_CHECK=1
 die() { echo "gate.sh: $*" >&2; exit 2; }
 abs() { case "$1" in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
 [ -n "$SEED" ] || die "no main seed: --seed <state.tar> (VW files: kept outside the repository)"

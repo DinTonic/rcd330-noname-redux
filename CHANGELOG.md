@@ -64,6 +64,10 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
   packages are pinned; the BusyBox 1.20.2 download is retried.
 - Build: `wcpd` is rebuilt whenever its sources change, also when their file times are older than the last build
   (another checkout on the same build volume shipped the old `wcpd`).
+- Emulator: dmaniaa's latest rcd330-fw and QEMU (the car-interface chip starts on its first access; more
+  tolerant of a slow start). The boot gate and `emulator/run.sh` warn when a newer upstream exists (checked in the
+  background once a day; `RCD330_NO_UPSTREAM_CHECK=1` turns it off); `emulator/check-upstream.sh` also counts the
+  HMI rebuild's files.
 
 ## [1.0.1] - unreleased
 

@@ -138,7 +138,8 @@ only the device you are testing. Devices you never want passed through (your own
 ### Updating the emulator
 
 `emulator/check-upstream.sh` lists dmaniaa's commits newer than the versions pinned in `emulator/docker-build.sh`
-(read-only). To update: read the new commits, stage them beside the current ones (`EMU_FW_REV` / `EMU_QEMU_REV` with
+(read-only). The boot gate and `emulator/run.sh` print a short warning when a newer upstream exists (the
+last result at once, renewed in the background once a day; `RCD330_NO_UPSTREAM_CHECK=1` turns it off). To update: read the new commits, stage them beside the current ones (`EMU_FW_REV` / `EMU_QEMU_REV` with
 `EMU_ROOTFS_ONLY=1`, into another volume folder), build that natively with `RCD330_VOLUME_EMULATOR=<folder>` and
 `RCD330_NATIVE_DIR=<another dir>`, boot it and run the boot gate before you change the pins.
 
