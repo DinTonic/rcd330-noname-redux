@@ -3,7 +3,7 @@
 #
 #   ./build.sh                          # every stage; the update is the one .tar in firmware/
 #   FW=/path/to/update.tar ./build.sh   # the update somewhere else
-#   ./build.sh wcpd package             # only these stages (names: scripts/build-all.sh)
+#   ./build.sh wcpd_audio package             # only these stages (names: scripts/build-all.sh)
 #
 # Output: out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar and out/SHA256SUMS. out/ holds VW's firmware: never
 # publish it. Then scripts/quick-build.sh for fast rebuilds (docs/building.md).
@@ -38,7 +38,8 @@ mkdir -p "$ROOT/out"
 WCP_COMMIT=${WCP_COMMIT:-$(sh "$ROOT/scripts/commit-id.sh")}
 
 docker run --rm -v "$ROOT":/work -v "$VOL":/work/build -v "$(dirname "$FW")":/fw:ro -v "$ROOT/out":/work/out \
-    -e FW="/fw/$(basename "$FW")" -e WCP_COMMIT="$WCP_COMMIT" -e WCP_BUILD_DATE="${WCP_BUILD_DATE:-}" -w /work "$IMG" bash scripts/build-all.sh "$@"
+    -e FW="/fw/$(basename "$FW")" -e WCP_COMMIT="$WCP_COMMIT" -e WCP_BUILD_DATE="${WCP_BUILD_DATE:-}" \
+    -e WCP_REUSE="${WCP_REUSE:-}" -e WCP_CODECS_FORCE="${WCP_CODECS_FORCE:-}" -e WCP_CARGO_TEST="${WCP_CARGO_TEST:-}" -w /work "$IMG" bash scripts/build-all.sh "$@"
 
 ls -l "$ROOT"/out/*.tar 2>/dev/null || true
 [ $# -gt 0 ] || tar -xOf "$ROOT/out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar" wcp/build-info 2>/dev/null || true

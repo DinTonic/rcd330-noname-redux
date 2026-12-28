@@ -3,6 +3,8 @@
 
   emu-fast.py install [pkg.tar]          the radio's own updater installs the package once (seed state, real stick);
                                          the installed state is kept per package sha in build/emu-fast/states/<sha>/
+       --force           install again        --expect-native   also check native on, /opt/hmi = the patch's result
+       --console-only --out <dir>   only the install console and its checks, into <dir>; no state kept (s11)
   emu-fast.py verify-install [pkg.tar]   boot the kept state and compare every installed file in the radio (md5) with
                                          what the real install reported (TEST-CHG lines)
   emu-fast.py run <suite.steps> [...]    run a step file (tests/emulator/fast/*.steps); results, shots and a contact
@@ -27,13 +29,15 @@ reclone" makes it again after the emulator was rebuilt), sockets /tmp/rcd330-i2-
 guard copies in build/emu-fast/guard-i2/, runs in build/emu-fast/runs/<suite>-i2-<time>/. Installed states, layers and
 snapshots are shared (keyed by their inputs); instance 2 writes a new snapshot under a temporary name and renames it
 when complete. Docker on instance 2 only with the Docker lock taken FIRST: "install" takes /tmp/rcd330-docker.lock
-itself before its emulator lock (gives up at once if it is held); a run that needs a new layer stops and asks for
-RCD330_DOCKER_LOCK_HELD=1 (take the Docker lock, then run). "snap clean" only on instance 1.
+itself before its emulator lock (gives up at once if it is held; with RCD330_EMU_PKG_HOST=1 released once the update
+layer is built); a run that needs a new layer stops and asks for RCD330_DOCKER_LOCK_HELD=1 (take the Docker lock, then
+run). Each instance has its own work folder in the volume (build/update-test[-iN]). "snap clean" only on instance 1.
+The whole boot gate: tests/emulator/fast/gate.sh.
 
 RCD330_EMU_PKG_HOST=1 (any instance, opt-in): "install" takes the package from the given Mac file itself (cloned into
 the native cache for the one Docker job), not from the build volume's packages/ folder or build/packages/.
 """
-import hashlib, json, os, re, shlex, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zlib
+import hashlib, json, os, re, shlex, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -104,11 +108,6 @@ def qemu_pids(inst=None):
         if (m.group(1) if m else '1') == inst:
             pids.append(int(pid))
     return pids
-
-
-def other_instance_only():
-    """True when a qemu-system-* runs but none of this instance (another instance's, with its own native dir)."""
-    return not qemu_pids() and subprocess.run(['pgrep', 'qemu-system-'], capture_output=True).returncode == 0
 
 
 class DockerJob:
@@ -648,11 +647,9 @@ def docker_layer(script_args, env, key_parts):
         return p, 0.0
     p.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    e = dict(os.environ, **LAYER_ENV, **env)
-    if 'NATIVE_FORCE' not in e and other_instance_only():
-        # native.sh refuses while any qemu-system-* runs; this instance has none (its lock is held), the running
-        # one is another instance's with its own native dir: the layer goes into this instance's cache only.
-        e['NATIVE_FORCE'] = '1'
+    # native.sh refuses while any qemu-system-* runs; Session already checked this instance has none, so another
+    # instance's QEMU (its own native dir) may start at any time: never refuse here
+    e = dict(os.environ, **LAYER_ENV, **env, NATIVE_FORCE='1')
     with DockerJob('layer build (' + Path(script_args[0]).name + ', not cached yet)'):
         r = subprocess.run(script_args, env=e, cwd=REPO, capture_output=True, text=True)
     if r.returncode:
@@ -660,7 +657,9 @@ def docker_layer(script_args, env, key_parts):
     base = (CACHE / 'rootfs.base.cpio.gz').read_bytes()
     full = (CACHE / 'rootfs.cpio.gz').read_bytes()
     assert full.startswith(base), 'layer output does not start with the base'
-    p.write_bytes(full[len(base):])
+    tmp = p.with_name(f'{p.name}.{INSTANCE}-{os.getpid()}.tmp')   # atomic: the other instance may read it
+    tmp.write_bytes(full[len(base):])
+    tmp.replace(p)
     (OUT / 'layers' / f'{k}.json').write_text(json.dumps(key_parts, indent=1, sort_keys=True))
     return p, time.time() - t0
 
@@ -1163,13 +1162,38 @@ def check_install_log(d):
     say("install log: the radio's after-script ended with status 0, the free-space check ran, our files installed")
 
 
-def install(pkg, force=False):
+def check_native_install(d):
+    """(s11) native on at the install, VW's /opt/hmi changed on flash, its SHA-256 = the patch's result line
+    (TEST-HMI, printed by reboot-stub.sh)."""
+    txt = (d / 'install-console.log').read_bytes().replace(b'\r', b'').decode(errors='replace')
+    miss = []
+    if "WCPFULL: native screen ON: VW's /opt/hmi is CHANGED on flash" not in txt:
+        miss.append('no "native screen ON: VW\'s /opt/hmi is CHANGED on flash" line')
+    if not re.search(r'^TEST-CHG \+ [0-9a-f]{32} opt/hmi$', txt, re.M):
+        miss.append('no TEST-CHG + line for opt/hmi')
+    m = re.search(r'^TEST-HMI sha256 ([0-9a-f]{64}) patch (.*)$', txt, re.M)
+    if not m:
+        miss.append('no TEST-HMI line with a SHA-256 (no hmi.patch installed, or no sha256sum)')
+    elif m.group(1) not in re.findall(r'\b(?:opt)?result ([0-9a-f]{64})\b', m.group(2)):
+        miss.append(f'/opt/hmi sha256 {m.group(1)[:16]} is not the patch\'s result ({m.group(2).strip()[:160]})')
+    if miss:
+        sys.exit(f'install: native check ({d}/install-console.log): ' + '; '.join(miss))
+    say("native check: VW's /opt/hmi changed on flash, its SHA-256 is the patch's result line")
+
+
+def install(pkg, force=False, console_only=None, expect_native=False, release_docker=lambda: None):
+    """console_only=<folder>: the install console and its checks only, kept in that folder; nothing written under
+    states/ (s11 runs beside the main install). release_docker: called once no Docker call is left."""
     pkg = Path(pkg)
     ps = sha(pkg)
-    d = state_dir(ps)
+    d = Path(console_only) if console_only else state_dir(ps)
+    if console_only:
+        force = True
     if (d / 'installed-state.tar').exists() and not force:
         say(f'already installed once: {d}/installed-state.tar')
         check_install_log(d)
+        if expect_native:
+            check_native_install(d)
         return
     vol = LAYER_ENV['RCD330_LAYER_VOL']
     host = os.environ.get('RCD330_EMU_PKG_HOST') == '1'   # the package from this Mac file, not from the volume
@@ -1185,11 +1209,11 @@ def install(pkg, force=False):
     # plus /pss2/wcpui/nativeui-off with patch=<this package's hmi.patch sha256>, so the kept state has VW's hmi: a changed
     # /opt/hmi is rebuilt by make_state.py, but its hmi.rec then does not match it in the next boot)
     seed = Path(os.environ['RCD330_EMU_SEED']) if os.environ.get('RCD330_EMU_SEED') else CACHE / 'seed-state.tar'
+    if not seed.is_file():
+        sys.exit(f'install: no starting state {seed}: give one with RCD330_EMU_SEED=<state.tar>')
     if seed != CACHE / 'seed-state.tar':
         say(f'starting state {seed} ({sha(seed, 12)}), RCD330_EMU_SEED')
-    e = dict(os.environ, **LAYER_ENV, UT_OPTFS='33')
-    if 'NATIVE_FORCE' not in e and other_instance_only():
-        e['NATIVE_FORCE'] = '1'   # only another instance's QEMU runs (see docker_layer)
+    e = dict(os.environ, **LAYER_ENV, UT_OPTFS='33', NATIVE_FORCE='1')   # (see docker_layer)
     d.mkdir(parents=True, exist_ok=True)
     t_layer = t_inst = None
     if force or not re.search(rb'^TEST END', (d / 'install-console.log').read_bytes() if (d / 'install-console.log').exists()
@@ -1198,16 +1222,18 @@ def install(pkg, force=False):
         t0 = time.time()
         if host:   # emu.sh's own Docker step, with the package from the native cache (a clone of the Mac file)
             hp = CACHE / 'emu-fast-pkg'
+            # on the stick under the release name: wcp-rescue's update_info.ini (rescue.steps) names that file
+            sn = pkg.name if pkg.name.startswith('std_plus_pss-') else PKG_DEFAULT.name
             shutil.rmtree(hp, ignore_errors=True)
             hp.mkdir()
             try:
-                subprocess.run(['cp', '-c', '-p', str(pkg), str(hp / pkg.name)], check=True)
-                if sha(hp / pkg.name) != ps:
+                subprocess.run(['cp', '-c', '-p', str(pkg), str(hp / sn)], check=True)
+                if sha(hp / sn) != ps:
                     sys.exit(f'{pkg} changed while copying')
                 with DockerJob('install: update layer'):
                     r = subprocess.run(['bash', '-c', 'set -euo pipefail; ROOT=$1; shift; . "$ROOT/tests/emulator/native.sh"; '
                                         'native_in_docker "$@"', 'emu-fast', str(REPO), 'tests/emulator/update-test/emu.sh',
-                                        'layer', 'flash', f'/native-cache/emu-fast-pkg/{pkg.name}', '/native-cache/update-state.tar'],
+                                        'layer', 'flash', f'/native-cache/emu-fast-pkg/{sn}', '/native-cache/update-state.tar'],
                                        env=e, cwd=REPO, capture_output=True, text=True)
             finally:
                 shutil.rmtree(hp, ignore_errors=True)
@@ -1219,6 +1245,8 @@ def install(pkg, force=False):
             sys.exit(f'layer flash failed:\n{r.stdout[-2000:]}{r.stderr[-2000:]}')
         t_layer = time.time() - t0
         say(f'update layer + stick built in {t_layer:.0f} s')
+        if host:   # no Docker call after this one (the volume's package is not read again)
+            release_docker()
         emu = Emu(mem=1536, usb=CACHE / 'update-stick.img')
         log = Log()
         emu.start()
@@ -1229,10 +1257,21 @@ def install(pkg, force=False):
             sys.exit('no TEST END within 15 min (console: ' + str(CONSOLE) + ')')
         # the stick this install used, kept with the state for update-menu.steps (stick=update): the
         # guard puts the native cache's copy back at the end of the command
-        subprocess.run(['cp', '-c', '-p', str(CACHE / 'update-stick.img'), str(d / 'update-stick.img')], check=True)
+        if not console_only:
+            subprocess.run(['cp', '-c', '-p', str(CACHE / 'update-stick.img'), str(d / 'update-stick.img')], check=True)
         say(f"installed by the radio's updater in {t_inst:.0f} s (QEMU start to TEST END)")
         shutil.copyfile(CONSOLE, d / 'install-console.log')
+    if console_only:
+        (d / 'manifest.json').write_text(json.dumps({'package': pkg.name, 'sha256': ps, 'seed': str(seed),
+                                                     'seed_sha256': sha(seed), 'installed': time.ctime(),
+                                                     'console_only': True, 'layer_s': t_layer and round(t_layer),
+                                                     'install_s': t_inst and round(t_inst)}, indent=1))
     check_install_log(d)
+    if expect_native:
+        check_native_install(d)
+    if console_only:
+        say(f'console only: {d}/install-console.log (no installed state kept)')
+        return
     shutil.copyfile(seed, CACHE / 'update-state.tar')
     shutil.copyfile(seed, CACHE / 'update-state.before.tar')
     tl = Path(tempfile.mkdtemp(prefix='rcd330-emufast-')) / 'install-console.log'   # (emu.sh state: no spaces)
@@ -1331,6 +1370,8 @@ def compare(ra, rb, name, start_rx=None):
 
 
 def main(a):
+    # Ctrl-C stops the run cleanly, also when started in the background by a script (SIGINT ignored there)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     if not a or a[0] in ('-h', '--help'):
         sys.exit(__doc__)
     if a[0] == 'snap':
@@ -1367,16 +1408,26 @@ def main(a):
     release_docker = lambda: None   # noqa: E731
     if a[0] == 'install':   # lock order: Docker first, then the emulator lock (every instance)
         release_docker = docker_lock_first('install')
+    done = []
+
+    def release_once():
+        if not done:
+            done.append(1)
+            release_docker()
     try:
-        return session_cmd(a)
+        return session_cmd(a, release_once)
     finally:
-        release_docker()
+        release_once()
 
 
-def session_cmd(a):
+def session_cmd(a, release_docker=lambda: None):
     with Session(keep_lock='--keep' in a):
         if a[0] == 'install':
-            install(a[1] if len(a) > 1 and not a[1].startswith('-') else PKG_DEFAULT, '--force' in a)
+            if '--console-only' in a and '--out' not in a:
+                sys.exit('install --console-only needs --out <folder>')
+            install(a[1] if len(a) > 1 and not a[1].startswith('-') else PKG_DEFAULT, '--force' in a,
+                    console_only=a[a.index('--out') + 1] if '--console-only' in a else None,
+                    expect_native='--expect-native' in a, release_docker=release_docker)
             return 0
         if a[0] == 'verify-install':
             return 0 if verify_install(a[1] if len(a) > 1 else PKG_DEFAULT) else 1

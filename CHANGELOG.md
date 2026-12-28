@@ -10,12 +10,16 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
   verdict any more. Two never-drawn starts in a row give one start with the radio's own screen (the flash keeps the
   native one); three such rounds with no native start drawing in between turn it off. Seen in the car on 1.0.0.
 - Install: a "bad" mark written only because the screen never drew is set aside, so the native screen comes back.
-- Log page: the native screen's records (`hmi-history`, `hmi-state`, the marks) are in the download.
-- Wi-Fi: the iPhone's join line carries the wall clock, to line it up with `hostapd.log`.
 - Car name: the keyboard opened from the Car name row sometimes came up as the radio's own Bluetooth-name keyboard (a
   timing race), with the radio's name filled in, and its OK then saved the typed text as the radio's own Bluetooth
   name. The row's keyboard now stays ours until it closes: our name in the field, and its OK never saves the radio's
   name. If your radio's own Bluetooth name was changed this way, set it back in the radio's Setup > Bluetooth > Name.
+- Log page: the native screen's records (`hmi-history`, `hmi-state`, the marks) are in the download.
+- Wi-Fi: the iPhone's join line carries the wall clock, to line it up with `hostapd.log`.
+- Build and tests: a warm full build takes about 1 min (independent stages in parallel; unchanged codecs skipped;
+  `WCP_REUSE=1` for quick local builds). The rehearsal checks start-up safety only, and its conditional parts run
+  when their code changed (`--all` runs everything). One emulator gate command, `tests/emulator/fast/gate.sh`, runs
+  both emulators at once and prints one PASS/FAIL table.
 
 ## [1.0.1] - unreleased
 

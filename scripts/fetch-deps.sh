@@ -31,7 +31,8 @@ git -C carplayd checkout -q "$CARPLAYD_COMMIT"
 for f in kernel/linux-commit.txt:$LINUX_COMMIT kernel/rtl8821cu-commit.txt:$RTL8821CU_COMMIT; do
     grep -q "^${f#*:}" "${f%%:*}" || { echo "${f%%:*} does not name ${f#*:} (config/pins.env): keep them equal" >&2; exit 1; }
 done
-[ -d build/linux ] || git clone --depth 1 -b "$LINUX_BRANCH" "$LINUX_URL" build/linux
+# blobless: the checkout fetches the tip's files only; HEAD is checked below
+[ -d build/linux ] || git clone --depth 1 --filter=blob:none -b "$LINUX_BRANCH" "$LINUX_URL" build/linux
 [ "$(git -C build/linux rev-parse HEAD)" = "$LINUX_COMMIT" ] || {
     echo "build/linux is not at LINUX_COMMIT $LINUX_COMMIT (config/pins.env): the branch moved upstream?" >&2; exit 1; }
 [ -d build/rtl8821cu ] || git clone "$RTL8821CU_URL" build/rtl8821cu
