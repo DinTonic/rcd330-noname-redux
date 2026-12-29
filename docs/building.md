@@ -13,8 +13,8 @@ project's files added).
   cross-compiler on the host).
 - About 6 GB of free disk: image ~2.5 GB, volume ~2 GB, ~0.5 GB in the checkout (`carplayd/`, `out/`; from 1.0.1
   compiled programs stay in the volume, no `src/wcpd/target/`). A network connection for the pinned downloads (below).
-- Your 5614 update in `firmware/` (see [firmware/README.md](../firmware/README.md)), or `FW=/path/to/update.tar`.
-  VW's 5624 update is accepted too (same README); its package is named `..._5624_..._WCPFULL.tar`.
+- Your VW 5624 update in `firmware/` (see [firmware/README.md](../firmware/README.md)), or `FW=/path/to/update.tar`.
+  5614 is no longer a build base: a radio on 5614 installs the 5624 package directly.
 
 Environment variables of `./build.sh`: `FW` (the update file), `IMG` and `VOL` (image and volume names; defaults
 `rcd330-build-native` / `rcd330-native-build` on arm64, `rcd330-build` / `rcd330-build` elsewhere), `WCP_COMMIT`
@@ -28,7 +28,7 @@ The Linux kernel tree needs a case-sensitive file system, so the build folder is
 
 ```bash
 ./build.sh                                   # image, volume, every stage, the package into out/
-FW=/path/to/your-5614-update.tar ./build.sh  # with the update elsewhere
+FW=/path/to/your-5624-update.tar ./build.sh  # with the update elsewhere
 ./build.sh wcpd_audio package                # only these stages (the names of scripts/build-all.sh)
 ```
 
@@ -39,7 +39,7 @@ By hand, the same thing:
 docker build -f docker/build-native.Dockerfile -t rcd330-build-native .
 docker volume create rcd330-native-build
 docker run --rm -it -v "$PWD":/work -v rcd330-native-build:/work/build -v "$PWD/firmware":/fw:ro -w /work \
-    rcd330-build-native bash -c 'FW=/fw/<your 5614 update>.tar scripts/build-all.sh'
+    rcd330-build-native bash -c 'FW=/fw/<your 5624 update>.tar scripts/build-all.sh'
 ```
 
 The first run takes about 10 minutes with the native image on 10 cores, of which about 4 minutes are downloads; a
@@ -82,12 +82,12 @@ build that the package is still the same (or raise the version).
 
 ```bash
 cat out/SHA256SUMS
-tar -xOf out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar wcp/build-info
+tar -xOf out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar wcp/build-info
 ```
 
 `build-info` shows `version` (from `config/version`), `date`, `commit` (your checkout; `+` = tracked files changed,
 `unknown` = not a git checkout) and `github`. The package log also prints `flash footprint: … KiB compressed` (must stay at
-or under 6144 KiB; it needs liblzo2 in the build image), `native screen: in this package (ui/hmi.patch)` and the locator's
+or under 8192 KiB; it needs liblzo2 in the build image), `native screen: in this package (ui/hmi.patch)` and the locator's
 `lint: … 0 hits`. If it says `NO native screen in this build`, the package keeps VW's own screen (the locator's message
 above it says why).
 
@@ -106,8 +106,8 @@ scripts/quick-build.sh --no-flash ...    # build and check only, nothing to out/
 `quick-build.sh` starts the build container itself (it needs one full build first). It also takes `IMG` and `VOL`,
 but always defaults to the arm64 names: on amd64, or if you gave `./build.sh` other names, pass the same ones
 (`IMG=rcd330-build VOL=rcd330-build scripts/quick-build.sh ...`). It finds the update in this order:
-`FW=/path/to/update.tar`, else the first `.tar` in `firmware/`, else `~/rcd330/*5614*.tar` (`./build.sh` takes only
-`FW=` or exactly one `.tar` in `firmware/`). It takes the lock folder `/tmp/rcd330-docker.lock` and stops at once if
+`FW=/path/to/update.tar`, else `firmware/` or one subfolder of it, else `~/rcd330`, each by VW's file name
+(`FIRMWARE_FILE` in `config/pins.env`), as `./build.sh` does. It takes the lock folder `/tmp/rcd330-docker.lock` and stops at once if
 another build holds it ("Docker is busy"); remove a stale lock folder only when no build runs. It rebuilds a program only when its sources changed
 (`wcpd`, `wcp-vmf`, the plug-in, `hostapd`, `wcp-racecalm`, `hmiprep`, `wcp-multi`) and refuses where a full stage
 is needed (kernel modules, BusyBox, the audio decoders). Run `--full` before any build goes into a car. The package
@@ -146,7 +146,7 @@ it by itself, and refuses to put a package with new contents under an old versio
    repository: `lint: … 0 hits`).
 7. **Package** (`scripts/package.py`, `scripts/package_full.py`): your whole update, every original file byte for byte
    and in order, with this project's files as a separate folder and the after-install wrapper. It refuses anything but
-   a whole 5614 6.5" VW PQ update and checks that this project's part on flash stays at or under 6 MiB (8 MiB for 5624). The start
+   a whole 5624 6.5" VW PQ update and checks that this project's part on flash stays at or under 8 MiB. The start
    scripts are shipped without comments, after checking that the shell parses them exactly as the source.
 8. **Rehearsal** (with `--full`): see [testing.md](testing.md#the-boot-gate).
 
@@ -164,14 +164,14 @@ only: never use it for a build that goes into a car or for a release.
 
 | Message | Cause and fix |
 |---|---|
-| `Put exactly one 5614 update .tar in firmware/, or set FW=...` | No `.tar` or more than one in `firmware/`. Keep one, or use `FW=`. |
-| `refused: … is not the pinned 5614 update` | Another file (other variant or version, or a damaged copy). Only the update with `FIRMWARE_SHA256` is supported. |
+| `Put VW's 5624 update (…) in firmware/ (once), or set FW=...` | No file of that name in `firmware/` or one of its subfolders, or more than one. Keep one, or use `FW=`. |
+| `refused: … is not the pinned VW 5624 update` | Another file (5614, another variant or version, or a damaged copy). Only the update with `FIRMWARE_SHA256` is supported. |
 | `docker build` stops at `apt-get` (`Version '…' for '…' was not found`, `Failed to fetch https://snapshot.ubuntu.com/…`) or at `pip3` (`THESE PACKAGES DO NOT MATCH THE HASHES`) | A download failed (run again), or a pin in `docker/*.Dockerfile` / `docker/requirements.txt` was changed by hand and does not exist: put it back. |
 | `E: Can not find version '…' of package '…'` or `E: Version '…' for 'linux-firmware-realtek' was not found` (stage `sources`) | `config/pins.env`'s `UBUNTU_SRC_*` / `UBUNTU_DEB_*` do not match the image's snapshot: keep them equal. |
 | `Cannot connect to the Docker daemon` | Start Docker Desktop (or the Docker service) and run again. |
 | `build/linux is not at LINUX_COMMIT` | The kernel branch moved upstream. Remove the clone: `docker run --rm -v rcd330-native-build:/b rcd330-build-native rm -rf /b/linux`, run again; if it repeats, report it. |
 | `checksum mismatch: ffmpeg-…` / `opus-…` (often after a `curl: (35) … SSL_connect` or other `curl:` error) | A failed or broken download (each is tried 4 times); the file was removed, run again. |
-| `no /work/build/fwlib/lib/libc.so.6 (the radio's own /lib)` | Builds before 1.0.1 did not extract the radio's `/lib`. Update, or once: `docker run --rm -v rcd330-native-build:/work/build -v "$PWD/firmware":/fw:ro rcd330-build-native bash -c 'mkdir -p /work/build/fwlib && tar -xf /fw/*.tar -C /work/build/fwlib --wildcards "lib/*.so*"'`, then `./build.sh` again. |
+| `no /work/build/fwlib/lib/libc.so.6 (the radio's own /lib)` | Builds before 1.0.1 did not extract the radio's `/lib`. Update, or once: `docker run --rm -v rcd330-native-build:/work/build -v "$PWD/firmware":/fw:ro rcd330-build-native bash -c 'mkdir -p /work/build/fwlib && tar -xf /fw/*5624*.tar -C /work/build/fwlib --wildcards "lib/*.so*"'`, then `./build.sh` again. |
 | `error[E0460]: found possibly newer version of crate 'cfg_if' which 'std' depends on` (then `can't find crate for 'crypto_common'`, `could not compile 'digest'`) | A stale `-Zbuild-std` target from an earlier run. 1.0.1 and later rebuild it by themselves; before that run `./build.sh wcpd` (or remove `src/wcpd/target/armv7-unknown-linux-musleabi`) and `./build.sh` again. |
 | `WARNING: the payload differs from the one first built as 1.0.0` | Your files differ from the release's recorded payload. Expected after you changed code; raise the version with `scripts/bump-build.sh` before the build goes into a car. On an unchanged release checkout (1.0.1 and later) it should not appear: report it. |
 | `quick-build: NOT for out/: the payload differs …` | As above; quick-build keeps such a package out of `out/`. Use `--no-flash` to rehearse anyway. |
@@ -182,7 +182,7 @@ only: never use it for a build that goes into a car or for a release.
 
 | File | Contents |
 |---|---|
-| `out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar` | The install package |
+| `out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar` | The install package |
 | `out/SHA256SUMS` | Its checksum |
 
 **`out/` contains your VW firmware: never publish it**, and never attach a package to an issue, pull request,

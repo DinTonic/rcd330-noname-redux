@@ -83,10 +83,10 @@ program**, with its own buttons, fonts and frames. That needs small changes to t
 
 ## The install
 
-The package is your whole 5614 update, every original file byte for byte and in order, plus a folder of this
+The package is your whole 5624 update, every original file byte for byte and in order, plus a folder of this
 project's files that the radio's updater does not copy. VW's after-install script runs first, unchanged; only if it
-succeeds does this project's step check the free room (its files plus 24 MiB, on 5624 20 MiB, for later updates), copy and check its
-files, and add the start lines. This project's part on flash stays under 6 MiB (8 MiB allowed on 5624).
+succeeds does this project's step check the free room (its files plus 20 MiB for later updates), copy and check its
+files, and add the start lines. This project's part on flash stays at or under 8 MiB.
 
 ## Further reading
 

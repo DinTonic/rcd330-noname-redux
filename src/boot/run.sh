@@ -376,7 +376,7 @@ hmicardfiles() {
 # first). Also turns the native screen off (/pss2/wcpui/nativeui removed) and leaves /pss2/wcpui/rescued
 # ("patch=<SHA-256 of the installed hmi.patch> ..."): an install of the same build keeps VW's hmi; a WCPFULL with
 # another hmi.patch clears it. Never restarts the radio, writes nothing else.
-RESCUE_PACK=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
+RESCUE_PACK=std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar
 rescuecardfiles() {
     _rcd=${R}$1
     [ -f "$_rcd/wcp-rescue" ] || return 1
@@ -709,7 +709,7 @@ hmistat() {
     nmstat "$1" "$ID8 up=$(upt): $(hmistate)${_hl:+ | $_hl}"
     # VW's hmi could not be rebuilt in this start: said plainly, with the way out
     _hri=$($B grep "^$ID8 .*restore impossible" $UI/hmi-history 2>/dev/null | $B tail -n 1)
-    [ -z "$_hri" ] || nmstat "$1" "!! NATIVE SCREEN: RESTORE IMPOSSIBLE in this start: the changed hmi runs; VW's own hmi could not be rebuilt (${_hri#*start: restore impossible: }). Tried again at every start. Way out: flash VW's 5614 update or the WCPFULL stick (Setup held 5-6 s > Update software; if the screen stays black: a card with an empty file wcp-rescue, then the two knobs)"
+    [ -z "$_hri" ] || nmstat "$1" "!! NATIVE SCREEN: RESTORE IMPOSSIBLE in this start: the changed hmi runs; VW's own hmi could not be rebuilt (${_hri#*start: restore impossible: }). Tried again at every start. Way out: flash VW's 5624 update or the WCPFULL stick (Setup held 5-6 s > Update software; if the screen stays black: a card with an empty file wcp-rescue, then the two knobs)"
 }
 ID=$(cat ${R}/proc/sys/kernel/random/boot_id 2>/dev/null)
 # a boot id as the logs show it: its first 8 characters, or what else the text is
@@ -869,7 +869,7 @@ hist() {
 # The two lines after_install.sh adds to launch.sh, exactly (counted in the logs):
 L1='[ -f /pss2/wcp/bind-next-boot ] && [ -f /opt/wcp/boot.sh ] && /bin/sh /opt/wcp/boot.sh </dev/null >/dev/null 2>&1 &'
 L2='[ -f /opt/wcp/run.sh ] && /bin/sh /opt/wcp/run.sh </dev/null >/dev/null 2>&1 &'
-# the version mark System information shows (CUSTM_PQ of /pss1/stdplus.ini, e.g. 5614-Wnnn: WCPFULL's build number)
+# the version mark System information shows (CUSTM_PQ of /pss1/stdplus.ini, e.g. 5624; older builds wrote <software>-Wnnn)
 # /pss2/wcp (pairing keys, SSH keys; it has been seen deleted on a radio): present or not, files up to 2 levels, top names
 pss2w() {
     [ -d ${R}/pss2/wcp ] || { echo "missing"; return; }
@@ -2306,7 +2306,7 @@ nativeline() {
     _nl=$($B grep "^$ID8 .*start: " $UI/hmi-history 2>/dev/null | $B tail -n 1)
     case "$_nl" in
         '') return 0 ;;
-        *"restore impossible"*) NATIVE=link; _nw="changed hmi: RESTORE IMPOSSIBLE (VW's bytes cannot be rebuilt: flash VW's 5614 update; card wcp-rescue if the screen stays black)"
+        *"restore impossible"*) NATIVE=link; _nw="changed hmi: RESTORE IMPOSSIBLE (VW's bytes cannot be rebuilt: flash VW's 5624 update; card wcp-rescue if the screen stays black)"
             say "!! native screen: restore impossible: ${_nl#*start: }" ;;
         *"(patched) from flash although"*) NATIVE=link; _nw="changed hmi (VW's wanted, its RAM copy was late; the next start tries again)" ;;
         *"(patched)"*) NATIVE=link; _nw="changed hmi from flash (link$($B grep -q 'var=left-out' ${R}/opt/wcpui/hmi.rec 2>/dev/null && echo '; Phones list off: wcp-list-off'))" ;;

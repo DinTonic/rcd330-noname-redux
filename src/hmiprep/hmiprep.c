@@ -6,14 +6,14 @@
  * against its limit, so the native screen never started that way). Safety:
  *   - undo data: before /opt/hmi is replaced, the stock bytes of every patch range, the program header this tool
  *     changes and the stock size are kept twice (/opt/wcpui/hmi.undo, /pss2/wcpui/hmi.undo, each ending with its own
- *     SHA-256), and PROVEN: the changed file + the undo give the known 5614 file's SHA-256 again, before any rename.
+ *     SHA-256), and PROVEN: the changed file + the undo give the known file's SHA-256 again, before any rename.
  *     The undo and the changed file are made on the radio from its own hmi: never shipped, never in the repository.
  *   - atomic replace: /opt/hmi.wcp-part written, fsync, read back = the patch's result line, the record written, then
  *     rename over /opt/hmi, sync. Any error: the .part removed, /opt/hmi untouched.
  *   - restore: a bad native start (crash, frozen, the link not working, a wrong SHA-256), the switch off (card
  *     wcp-nativeui-off, wcp-stockhmi) or a record that does not fit -> VW's bytes go back onto the flash the same way.
  *     A start that finds the changed file on flash but must not run it rebuilds VW's hmi in RAM from /opt/hmi + undo,
- *     checks the 5614 SHA-256 and binds it over /opt/hmi (pwr_agent waits up to /pss2/wcpui/hmi-restore-ms, default
+ *     checks VW's SHA-256 and binds it over /opt/hmi (pwr_agent waits up to /pss2/wcpui/hmi-restore-ms, default
  *     20 s, only in these starts); then the flash is restored in the background. If VW's bytes cannot be rebuilt, the
  *     changed hmi runs, the restore stays pending and is tried
  *     again at every start ("restore impossible", with the undo copies' reasons).
@@ -49,7 +49,7 @@
  *                             ended before their verdict without drawing; dr: the pending start's hmi drew)
  *   /pss2/wcpui/hmi-history   the last 30 events
  *   /tmp/wcp-hmiprep.log      this start's log (RAM); /tmp/wcp-hmi/ our tmpfs for a RAM copy in a restore start
- * "The changed hmi is on flash" = /opt/hmi's size is the changed size (record or undo header), never the 5614 size;
+ * "The changed hmi is on flash" = /opt/hmi's size is the changed size (record or undo header), never VW's size;
  * inode and mtime say whether it is the very file the record describes (else it is treated as not wanted: restore).
  *
  * The verdict of a native start (decided outside hmi); a bad one restores the flash:
@@ -65,7 +65,7 @@
  *                 or the GPU interrupts grew by NV_GPU since hmi's start); logged only.
  *
  * Calls mount(2) directly. Static (musl). Build: src/hmiprep/build.sh or src/wcp-multi/build.sh (bake in the size and
- * SHA-256 of the 5614 hmi from VW's update file; nothing of VW's is in this source).
+ * SHA-256 of the hmi from VW's update file; nothing of VW's is in this source).
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -90,11 +90,11 @@
 #include "sha256.h"
 
 #if !defined(HMI_SIZE) || !defined(HMI_SHA256)
-#error "build with src/hmiprep/build.sh: HMI_SIZE, HMI_SHA256 (the 5614 hmi, from the owner's update file)"
+#error "build with src/hmiprep/build.sh: HMI_SIZE, HMI_SHA256 (VW's hmi, from the owner's update file)"
 #endif
-/* the update's software the hmi comes from (5614 or 5624), named in the messages */
+/* the update's software the hmi comes from, named in the messages */
 #ifndef HMI_FW
-#define HMI_FW "5614"
+#define HMI_FW "5624"
 #endif
 
 /* ---- paths (under g_root: the test build always, the radio build only for "apply" with HMIPREP_ROOT) ---- */
@@ -603,7 +603,7 @@ static long undo_changed_size(void)
     }
     return -1;
 }
-/* VW's 5614 bytes from the changed file in memory: copy 1, else copy 2; each proven by the 5614 SHA-256.
+/* VW's bytes from the changed file in memory: copy 1, else copy 2; each proven by VW's SHA-256.
  * why gets both copies' reasons on failure */
 static uint8_t *undo_rebuild(const uint8_t *img, long imgn, int *which, char *why, size_t wn)
 {
@@ -1017,7 +1017,7 @@ static int apply_run(const char *ctx, int install, char *res, size_t rn)
         rc = 0;
         goto out;
     }
-    /* VW's bytes in memory: from the flash (the 5614 file) or from the changed file + undo */
+    /* VW's bytes in memory: from the flash (VW's file) or from the changed file + undo */
     long long a = now_ms();
     cur = read_all(P(P_STOCK), &curn, (long)HMI_SIZE + (8L << 20), why, sizeof why);
     if (!cur) { snprintf(res, rn, "read /opt/hmi: %s", why); goto out; }
@@ -1581,7 +1581,7 @@ int main(int argc, char **argv)
         printf("apply: %s\n", res);
         return rc;
     }
-    if (!strcmp(c, "flash")) {   /* [sha]: also the whole file's SHA-256 (VW's 5614 one for stock, the record's for patched) */
+    if (!strcmp(c, "flash")) {   /* [sha]: also the whole file's SHA-256 (VW's one for stock, the record's for patched) */
         struct flash f;
         if (is_bound()) { printf("bound (VW's hmi from RAM over /opt/hmi; the flash file is hidden in this start)\n"); return 4; }
         flash_look(&f);

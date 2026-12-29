@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 B=$ROOT/build
 L=$B/fwlib/lib
-ID=${P3_ID:-std_plus_pss-6.5inch_5614_VW_PQ_ROW}
+ID=${P3_ID:-std_plus_pss-6.5inch_5624_VW_PQ_ROW}
 VMF_LIB=${VMF_LIB:-$B/emulator/rcd330-fw/build/cache/$ID/stage/opt/lib/libvmf_client.so}
 OUT=${OUT:-$B/out}
 [ -f "$VMF_LIB" ] || { echo "no $VMF_LIB (run emulator/docker-build.sh first, or set VMF_LIB)" >&2; exit 1; }

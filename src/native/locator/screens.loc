@@ -217,9 +217,9 @@ SETTINGS_LAYOUT = (
     (2, 0x421057f5, 0x18602f9), (2, 0x4010281c, 0x440000), (2, 0x4010266f, 0x440000),
 )
 
-# ======== VW 5624's hmi: its own scene data where it differs from the 5614 values above (same screens and tree
+# ======== VW 5624's hmi: its own scene data where it differs from the shared values above (same screens and tree
 # shapes; tags, layouts and branch indexes moved). Found statically by walking both files' screen tables side by side.
-# Not yet seen in the emulator or the car.
+# Tested in the emulator.
 hmi 44ccad4211fc8f2fb21f2db46a04271155b8d894735427802baee7467630a6f2
 OWN_TITLE = (0x9f2, 0x1a)
 OWN_SUB = (0x9f3, 0x19)

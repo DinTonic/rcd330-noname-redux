@@ -6,7 +6,7 @@
 #   tests/emulator/fast/gate.sh --seed <state.tar> --s11-seed <state.tar> [options]
 #     --seed <tar>      the main install's starting state (or RCD330_GATE_SEED); its nativeui-off names this patch
 #     --s11-seed <tar>  the previous build's native state, for s11 (or RCD330_GATE_S11_SEED)
-#     --pkg <tar>       default out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
+#     --pkg <tar>       default out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar
 #     --out <dir>       a new or empty folder; default build/emu-fast/gate/<time>
 #     --native          also s9, s10a-d and never-drew, split over both instances (forced; on by itself when that code
 #                       changed since origin/develop: hmiprep, multi, full_after.sh, src/native, src/wcpui, the native
@@ -21,7 +21,7 @@ set -u
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 F=$REPO/tests/emulator/fast
 E=(python3 "$REPO/emulator/emu-fast.py")
-PKG=$REPO/out/std_plus_pss-6.5inch_${RCD330_EMU_FW:-5614}_VW_PQ_ROW_WCPFULL.tar
+PKG=$REPO/out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar
 SEED=${RCD330_GATE_SEED:-}; S11=${RCD330_GATE_S11_SEED:-}; OUT=; NATIVE=; EARLY=; VERDICT=; DRY=; AUTO=1
 usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do

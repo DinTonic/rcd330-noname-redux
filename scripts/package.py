@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds WCPTEST8, the build intermediate that scripts/package_full.py turns into WCPFULL (the only install package).
 
-usage: build.py <your radio's 5614 update .tar> <folder with the built files> [output folder]
+usage: build.py <VW's 5624 update .tar> <folder with the built files> [output folder]
 
 The folder must hold: the five .ko modules, hostapd, busybox, wcpd-audio, rtl8821c_fw.bin and rtl8821c_config.bin
 (Realtek Bluetooth firmware from linux-firmware), wcp-vmf (src/wcp-vmf/build.sh), plugin/wcpdev.so + plugin/wcpbind
@@ -20,8 +20,8 @@ plain build (stage wcpd, not in the default build); the build refuses a wcpd-aud
 The radio's own stdplus.ini is copied from your update file with only AP_VER changed, so the
 updater accepts the package; it is never installed on the radio (only opt/wcp is listed).
 opt/wcp/ui/ holds the native screen's two files: hmiprep (the four-tool program) and hmi.patch.
-There is no separate remove package: the way back to stock is a flash of the plain VW 5614 update, which the updater
-accepts (WCPFULL leaves AP_VER 7.4.0.5 on the radio).
+There is no separate remove package: the way back to stock is a flash of the plain VW 5624 update, which the updater
+accepts (WCPFULL leaves AP_VER 8.8.9.3 on the radio).
 """
 import datetime, gzip, hashlib, io, lzma, os, re, sys, tarfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,7 +39,7 @@ FAST = [m + '.ko' for m in MODULES if m != '8821cu'] + ['wcpd', 'hostapd', 'wcp-
 # ui/ = the native screen's files, which WCPFULL's after-script links into /opt/wcpui.
 UI = ['hmiprep', 'hmi.patch']
 # hmi.patch: the native screen's patch (link + App-Connect tables; used only with /pss2/wcpui/nativeui), checked
-# against the 5614 hmi and copied next to hmiprep by src/hmiprep/build.sh (HMIPREP_PATCH; private, built from build/re, never
+# against VW's hmi and copied next to hmiprep by src/hmiprep/build.sh (HMIPREP_PATCH; private, built from build/re, never
 # committed; no VW bytes: old bytes only as SHA-256). HMIPREP_PATCH_OUT: another file (tests).
 # (flash space) ui/hmiprep is wcp-multi (src/wcp-multi/build.sh -> <folder>/wcp-multi): hmiprep, rtk-btfw,
 # wcp-racecalm and wcp-eject in one program, picked by the name it runs under (hmiprep for any other name), so the
@@ -129,21 +129,20 @@ def sh_parse(text):   # bash's normalised parse (comments and layout gone, strin
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert r.returncode == 0 and r.stdout, 'bash could not parse the script: %s' % r.stderr.decode()[:300]
     return r.stdout
-# The update file's software (CUSTM_PQ of its stdplus.ini: 5614 or 5624; scripts/package_full.py checks the file itself)
+# The update file's software (CUSTM_PQ of its stdplus.ini: 5624, the only build base; scripts/package_full.py checks
+# the file itself)
 _fwt = tarfile.open(fw)
 orig = _fwt.extractfile('opt/stdplus.ini').read()
 _v = re.findall(rb'(?m)^CUSTM_PQ=([0-9]{4})\r?$', orig)
-assert len(_v) == 1 and _v[0] in (b'5614', b'5624'), 'expected a 5614 or 5624 update file (CUSTM_PQ)'
+assert len(_v) == 1 and _v[0] == b'5624', 'expected a 5624 update file (CUSTM_PQ); 5614 is no longer a build base'
 V = _v[0].decode()
 # the rescue card's package name when no stick is in (run.sh): this update's WCPFULL
-RESCUE = ('RESCUE_PACK=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar\n',
-          'RESCUE_PACK=std_plus_pss-6.5inch_%s_VW_PQ_ROW_WCPFULL.tar\n' % V)
+RESCUE = 'RESCUE_PACK=std_plus_pss-6.5inch_%s_VW_PQ_ROW_WCPFULL.tar\n' % V
 SHIPPED = {}
 for _n in OURS:
     _t = open(os.path.join(here, _n)).read()
     if _n == 'run.sh':
-        assert _t.count(RESCUE[0]) == 1, 'run.sh: no single ' + RESCUE[0].strip()
-        _t = _t.replace(RESCUE[0], RESCUE[1])
+        assert _t.count(RESCUE) == 1, 'run.sh: no single ' + RESCUE.strip()
     _s = strip_sh(_t, _n)
     assert _s.startswith('#!/bin/sh\n') and _s.endswith('\n'), _n + ': shebang or last newline lost'
     assert sh_parse(_s) == sh_parse(_t), _n + ': the shipped (comment-free) text parses differently from the repo text'
@@ -165,9 +164,9 @@ _w = open(src('wcpd'), 'rb').read()
 # The marker is "FFmpeg libavcodec %u.%u.%u decoders" (FFmpeg is built without the
 # fixed-point decoder, flash space; the rehearsal runs the real wcpd's --codec-bench to see that only the float one is in)
 assert b'FFmpeg libavcodec %u.%u.%u decoders ' in _w and b'libopus ' in _w, src('wcpd') + ': no audio decoders in it'
-# The package's stdplus.ini is never installed, so the radio keeps 7.4.0.3 and 7.4.9.9
+# The package's stdplus.ini is never installed, so the radio keeps 8.8.9.1 and 8.8.9.9
 # still differs from it (the updater only needs a different version).
-_ap = {'5614': (b'AP_VER=7.4.0.3', 2, b'AP_VER=7.4.9.9'), '5624': (b'AP_VER=8.8.9.1', 1, b'AP_VER=8.8.9.9')}[V]
+_ap = (b'AP_VER=8.8.9.1', 1, b'AP_VER=8.8.9.9')
 assert orig.count(_ap[0]) == _ap[1], 'expected a %s update file (%s)' % (V, _ap[0].decode())
 INI = orig.replace(_ap[0], _ap[2], 1)
 # the native screen's files were built for this update's hmi (not a stale build for another update): hmiprep carries

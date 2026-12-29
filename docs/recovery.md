@@ -5,7 +5,7 @@ Most problems are solved without opening the radio. In order:
 1. **Unplug the dongle.** The radio then behaves as stock (cable CarPlay included).
 2. **Wireless off:** Wireless > Turn off, or a card with `wcp-off` ([switches-and-logs.md](switches-and-logs.md)).
 3. **The radio's own screen:** a card with `wcp-nativeui-off`, then restart with the two knobs.
-4. **Back to stock:** flash your plain VW 5614 update ([install.md](install.md#going-back-to-stock)).
+4. **Back to stock:** flash your plain VW 5624 update ([install.md](install.md#going-back-to-stock)).
 
 Restart the radio only with the two knobs (or by switching it fully off and on). A software restart bypasses the chip
 that runs the amplifier and leaves the radio's sound broken until a proper restart; this project never restarts the
@@ -41,7 +41,7 @@ This has run in the emulator (crash, restore, damaged undo copy, interrupted fla
 
 If the radio still shows no screen, the updater (which needs the screen program) cannot be reached the usual way.
 
-1. Put the update you want (this project's package, or your plain VW 5614 update) alone on a FAT32 USB stick, in the
+1. Put the update you want (this project's package, or your plain VW 5624 update) alone on a FAT32 USB stick, in the
    radio, **with its file name unchanged**.
 2. Dongle out. Put an SD card with an empty file `wcp-rescue` in the radio.
 3. Restart with the two knobs and wait a minute: this project's start script arms the updater while the screen is
@@ -63,4 +63,4 @@ fixable even that way, which is why the flash must have stable power.
 <!-- TODO(publish): add a Noname UART pinout and boot procedure only once it has been tried on this radio. -->
 
 This project changes none of the radio's kernel, bootloader, car-interface chip or Bluetooth firmware: on a radio that
-is already on 5614 the updater skips those parts.
+is already on 5624 the updater skips those parts.

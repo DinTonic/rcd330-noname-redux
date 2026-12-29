@@ -1,32 +1,30 @@
 #!/bin/bash
-# Builds the install package from your own VW 5614 update. It never touches a radio, a stick or a card.
+# Builds the install package from your own VW 5624 update. It never touches a radio, a stick or a card.
 #
-#   ./build.sh                          # every stage; the update is the one .tar in firmware/
+#   ./build.sh                          # every stage; the update is firmware/<FIRMWARE_FILE> (also in a subfolder)
 #   FW=/path/to/update.tar ./build.sh   # the update somewhere else
 #   ./build.sh wcpd_audio package             # only these stages (names: scripts/build-all.sh)
 #
-# Output: out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar and out/SHA256SUMS. out/ holds VW's firmware: never
+# Output: out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar and out/SHA256SUMS. out/ holds VW's firmware: never
 # publish it. Then scripts/quick-build.sh for fast rebuilds (docs/building.md).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")" && pwd)
 . "$ROOT/config/pins.env"                                   # FIRMWARE_SHA256 and the source pins
 
-# The update: FW=, else the single .tar in firmware/
+# The update: FW=, else firmware/$FIRMWARE_FILE or firmware/*/$FIRMWARE_FILE (VW's own name)
 if [ -z "${FW:-}" ]; then
-    shopt -s nullglob; set_fw=("$ROOT"/firmware/*.tar); shopt -u nullglob
-    [ ${#set_fw[@]} -eq 1 ] || { echo "Put exactly one 5614 update .tar in firmware/, or set FW=/path/to/update.tar" >&2; exit 2; }
+    set_fw=()
+    for f in "$ROOT"/firmware/"$FIRMWARE_FILE" "$ROOT"/firmware/*/"$FIRMWARE_FILE"; do [ -f "$f" ] && set_fw+=("$f"); done
+    [ ${#set_fw[@]} -eq 1 ] || { echo "Put VW's 5624 update ($FIRMWARE_FILE) in firmware/ (once), or set FW=/path/to/update.tar" >&2; exit 2; }
     FW=${set_fw[0]}
 fi
 [ -f "$FW" ] || { echo "no such file: $FW" >&2; exit 2; }
 FW=$(cd "$(dirname "$FW")" && pwd)/$(basename "$FW")
 
-# Refuse anything but a pinned update, before anything reads it (5614 or 5624)
+# Refuse anything but the pinned update, before anything reads it (5614 is no longer a build base)
 if command -v sha256sum >/dev/null 2>&1; then SUM=$(sha256sum "$FW" | cut -d' ' -f1); else SUM=$(shasum -a 256 "$FW" | cut -d' ' -f1); fi
-case "$SUM" in
-    "$FIRMWARE_SHA256") V=5614 ;;
-    "$FIRMWARE_SHA256_5624") V=5624; echo "VW 5624 update: tested in the emulator only, never on a radio" ;;
-    *) echo "refused: $FW is not a pinned update (SHA-256 $SUM, expected FIRMWARE_SHA256 or FIRMWARE_SHA256_5624 in config/pins.env)" >&2; exit 3 ;;
-esac
+[ "$SUM" = "$FIRMWARE_SHA256" ] || { echo "refused: $FW is not the pinned VW 5624 update (SHA-256 $SUM, expected FIRMWARE_SHA256 in config/pins.env; 5614 is no longer a build base)" >&2; exit 3; }
+V=5624
 
 # The image and volume for this machine (native arm64 on Apple Silicon, amd64 elsewhere)
 case "$(uname -m)" in

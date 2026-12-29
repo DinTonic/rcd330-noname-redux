@@ -1,5 +1,5 @@
 # Boot gate (e): a start while VW's hmi must go back (a restore pending: marker /pss2/wcpui/hmi-restore) and the
-# changed file is still on flash. hmiprep go rebuilds VW's bytes in RAM from the flash + the undo (5614 SHA-256 checked),
+# changed file is still on flash. hmiprep go rebuilds VW's bytes in RAM from the flash + the undo (VW's SHA-256 checked),
 # binds them, pwr_agent starts (VW's own screen; no add-on), and VW's file goes back onto the flash in the background. Seeds:
 #   n38-restore   marker only
 #   n38-cut       marker + a cut restore's .part (power gone during the last restore): removed, restore done now

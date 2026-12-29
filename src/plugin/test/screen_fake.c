@@ -1,6 +1,6 @@
 /* BUILD-MACHINE TEST ONLY. Two stand-ins, built from this one file (run_host_test.sh):
  *   -DPLAT: libCarPlayPlatform.so, defines CarPlayScreenProcessData and records its arguments;
- *   -DAPS:  libAirPlaySupport.so, calls it through its PLT (lazy binding, no RELRO, like the radio's 5614 file;
+ *   -DAPS:  libAirPlaySupport.so, calls it through its PLT (lazy binding, no RELRO, like the radio's file;
  *           a second build with RELRO + BIND_NOW must make the wrapper refuse). */
 #include <stddef.h>
 #include <stdint.h>

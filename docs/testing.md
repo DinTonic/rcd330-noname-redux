@@ -95,28 +95,22 @@ well under a minute.
 
 ```bash
 brew install meson ninja pkgconf glib pixman libusb dtc   # once
-FW=/fw/<your 5614 update>.tar emulator/docker-build.sh     # inside the build container (see below), once
+FW=/fw/<your 5624 update>.tar emulator/docker-build.sh     # inside the build container (see below), once
 emulator/build.sh                                          # on the Mac: copy out of the build volume, configure, build
 ```
 
 `emulator/docker-build.sh` runs inside the build container, in the same Docker volume as the main build
 (`rcd330-native-build`; for example `docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build
--v ~/rcd330:/fw:ro -w /work rcd330-build-native ...`). It clones rcd330-fw and qemu-rcd330 at the commits written in the
+-v "$PWD/firmware":/fw:ro -w /work rcd330-build-native ...`). It clones rcd330-fw and qemu-rcd330 at the commits written in the
 script and stages the radio's kernel, root file system and car-interface chip image from your update into the volume.
 `emulator/build.sh` then copies the sources and that staged cache out of the volume (`RCD330_EMU_VOL` /
 `RCD330_EMU_IMG` choose another volume or image; `--recopy` copies again) and builds QEMU natively in
-`~/rcd330-native-emu` (`RCD330_NATIVE_DIR` chooses another place). Your update file is expected in `~/rcd330`.
+`~/rcd330-native-emu` (`RCD330_NATIVE_DIR` chooses another place). Your update file is expected in `firmware/` (or one
+subfolder of it; `RCD330_FW_DIR` chooses another folder).
 
-VW's 5624 update ([firmware/README.md](../firmware/README.md)) gets a cache folder of its own beside
-5614's, in the same native dirs:
-
-```bash
-EMU_ROOTFS_ONLY=1 FW=/fw/<your 5624 update>.tar emulator/docker-build.sh   # inside the build container, once
-RCD330_EMU_FW=5624 RCD330_FW_DIR=<folder of the 5624 update> emulator/build.sh   # on the Mac: copies that cache only
-```
-
-`RCD330_EMU_FW=5624` (default 5614) then selects it for `emulator/run.sh`, `emulator/emu-fast.py`, the layer kits and
-`tests/emulator/fast/gate.sh` (whose package default becomes the 5624 WCPFULL). The gate's seeds must be 5624 ones, their `opt/stdplus.ini` naming the boot loader and kernel a real radio runs
+The emulator runs VW's 5624 update (cache folder `std_plus_pss-6.5inch_5624_VW_PQ_ROW`); `emulator/run.sh`,
+`emulator/emu-fast.py`, the layer kits and `tests/emulator/fast/gate.sh` (package default: the 5624 WCPFULL in `out/`)
+all use it. The gate's seeds must be 5624 ones, their `opt/stdplus.ini` naming the boot loader and kernel a real radio runs
 (`uboot_1.4.1`, `uImage_5.1.10`, what VW's updater writes there when its screen opens; the gate starts straight in the
 update, so a seed with VW's 5624 names makes the emulator rewrite the kernel, which a radio would not).
 

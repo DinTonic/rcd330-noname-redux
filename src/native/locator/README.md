@@ -1,8 +1,7 @@
 # hmi-locator: the native screen's patch, made from your own hmi
 
 The native screen (App-Connect tiles, Phones list, Settings page, pop-ups) is a patch to a RAM copy of the radio's `hmi`
-program. This folder makes that patch at build time from **your own copy** of VW's update (the hmi of 5614; 5624's is also known,
-see below). It holds no VW bytes,
+program. This folder makes that patch at build time from **your own copy** of VW's 5624 update (see below). It holds no VW bytes,
 no code words and no address table: every position is found by rules.
 
 `src/hmiprep/build.sh` runs it by itself (`make-patch <VW's hmi> <hmi.patch>`). You do not call it by hand.
@@ -32,6 +31,6 @@ keeps VW's screen.
 A new hmi version needs its scene data (an `hmi <sha256>` part in `screens.loc`, where it differs), a new pin line and
 its shape digests (`SHAPES_RECORD=<file>` once, review, add the lines that differ).
 
-**Known hmis.** 5614 (built and car-tested). 5624: every rule finds its place and the patch checks out statically;
-its scene data was found by walking both files' screen tables side by side. Not yet run in the emulator or the car,
-and no 5624 package is built yet.
+**Known hmi.** 5624, the only build base: every rule finds its place; its scene data (the `hmi <sha256>` part of
+`screens.loc`) differs from the shared values above it where tags, layouts and branch indexes moved. Tested in the
+emulator.
