@@ -70,7 +70,7 @@ if [ "$ROOT" != /work ]; then   # on the Mac: the same command inside the build 
     RE=${WCP_RE:-$ROOT/build/re}
     REPH=()
     # the native screen's patch (private: link + App-Connect tables, made in build/re/native-hmi), mounted at
-    # /re-native; src/hmiprep/build.sh checks it against the 5614 hmi and ships it as hmi.patch (build.py refuses without it)
+    # /re-native; src/hmiprep/build.sh checks it against VW's hmi and ships it as hmi.patch (build.py refuses without it)
     # Without it the package keeps VW's own screen (scripts/package.py prints why); with it a build that lost the patch
     # stops (WCP_NATIVE_REQUIRED=1), so a maintainer build never drops the native screen unnoticed.
     # The locator (src/native/locator/make-patch) makes the patch from your own hmi when the native link's sources are
@@ -93,14 +93,16 @@ if [ "$ROOT" != /work ]; then   # on the Mac: the same command inside the build 
     else
         echo "quick-build: Docker is busy ($(cat "$DLK/owner" 2>/dev/null)); not waiting, run it again later" >&2; exit 3
     fi
-    # the update file, found as ./build.sh finds it: FW=/path/on/this/machine, else the one .tar in firmware/, else
-    # ~/rcd330/*5614*.tar; its folder is mounted at /fw and FW passed as its path in the container
+    # the update file, found as ./build.sh finds it: FW=/path/on/this/machine, else firmware/$FIRMWARE_FILE or
+    # firmware/*/$FIRMWARE_FILE, else ~/rcd330/$FIRMWARE_FILE; its folder is mounted at /fw and FW passed as its path
+    # in the container
     if [ -n "${FW:-}" ]; then FWH=$FW
     else
-        shopt -s nullglob; set_fw=("$ROOT"/firmware/*.tar "$HOME"/rcd330/*5614*.tar); shopt -u nullglob
-        FWH=${set_fw[0]:-}
+        FWF=$(sed -n 's/^FIRMWARE_FILE=//p' "$ROOT/config/pins.env")
+        FWH=
+        for f in "$ROOT"/firmware/"$FWF" "$ROOT"/firmware/*/"$FWF" "$HOME"/rcd330/"$FWF"; do [ -f "$f" ] && { FWH=$f; break; }; done
     fi
-    [ -n "$FWH" ] && [ -f "$FWH" ] || { echo "quick-build: no 5614 update: put it in firmware/ or set FW=/path/to/update.tar" >&2; exit 1; }
+    [ -n "$FWH" ] && [ -f "$FWH" ] || { echo "quick-build: no 5624 update: put it in firmware/ or set FW=/path/to/update.tar" >&2; exit 1; }
     FWD=$(cd "$(dirname "$FWH")" && pwd); FW=/fw/$(basename "$FWH")
     docker run --rm --tmpfs /small:size=80m,exec -v "$ROOT":/work -v "$VOL":/work/build -v "$FWD":/fw:ro ${REPH[@]+"${REPH[@]}"} \
         -v "$ROOT/build/packages":/mac-packages -e FW="$FW" -e RDEBUG="${RDEBUG:-}" -e RSERIAL="${RSERIAL:-}" \
@@ -130,12 +132,12 @@ done
 [ -z "$CHECK" ] || [ -z "$FULL" ] || { echo "--check or --full, not both" >&2; exit 2; }
 STG=$(realpath -m "$STG")   # the staging folder's *.tar are deleted first: never one of these places
 case "$STG/" in /work/out/*|/work/build/packages/*|/mac-packages/*|/fw/*|/work/|/work/build/|/) echo "--out: not $STG" >&2; exit 2 ;; esac
-FW=${FW:-$(ls /fw/*5614*.tar 2>/dev/null | head -n1)}
-[ -f "$FW" ] || { echo "no 5614 update file (firmware/, FW=... or ~/rcd330/*5614*.tar)" >&2; exit 1; }
+FW=${FW:-$(ls /fw/*5624*.tar /fw/*/*5624*.tar 2>/dev/null | head -n1 || true)}
+[ -f "$FW" ] || { echo "no 5624 update file (firmware/, FW=... or ~/rcd330)" >&2; exit 1; }
 export FW
-# the update's software (CUSTM_PQ: 5614, or 5624) names the packages; package_full.py checks the file's pin
+# the update's software (CUSTM_PQ: 5624) names the packages; package_full.py checks the file's pin
 V=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
-case "$V" in 5614|5624) ;; *) echo "quick-build: $FW: not a 5614 or 5624 update (CUSTM_PQ '$V')" >&2; exit 1 ;; esac
+[ "$V" = 5624 ] || { echo "quick-build: $FW: not a 5624 update (CUSTM_PQ '$V'; 5614 is no longer a build base)" >&2; exit 1; }
 NAME=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPFULL.tar
 N8=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPTEST8.tar
 O=build/out
@@ -246,7 +248,7 @@ for c in $COMPS; do
 done
 [ -z "$STATUS" ] || exit 0
 [ -z "$REFUSE" ] || { echo "quick-build: REFUSED: these need a full stage first (expensive, not done here):$REFUSE" >&2
-                      echo "  run it in the container (FW=/fw/<5614 update>.tar scripts/build-all.sh <stage>), then --adopt <name>" >&2; exit 1; }
+                      echo "  run it in the container (FW=/fw/<5624 update>.tar scripts/build-all.sh <stage>), then --adopt <name>" >&2; exit 1; }
 for r in $REBUILD; do
     stage=${r%%:*}
     say "rebuilding: build-all.sh $stage ($(el))"

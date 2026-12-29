@@ -3,9 +3,7 @@
 # file system from your update.
 # Run after scripts/build-all.sh, inside the build container:
 #
-#   FW=/fw/<your 5614 update>.tar emulator/docker-build.sh
-#   EMU_ROOTFS_ONLY=1 FW=/fw/<5624 update>.tar emulator/docker-build.sh   5624's own cache folder (emulator/build.sh
-#                                                                        copies it with RCD330_EMU_FW=5624)
+#   FW=/fw/<your 5624 update>.tar emulator/docker-build.sh
 #
 # Written from the commands used during development; the QEMU part takes ~30 minutes the first time.
 # EMU_ROOTFS_ONLY=1: only the sources and the whole-radio file system (no Linux QEMU build), e.g. to
@@ -20,10 +18,10 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 B=$ROOT/build
 E=$B/emulator
-: "${FW:?set FW to your 5614 update .tar}"
+: "${FW:?set FW to your 5624 update .tar}"
 # the update's software (CUSTM_PQ) names its cache folder
 V=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
-case "$V" in 5614|5624) ;; *) echo "$FW: not a 5614 or 5624 update" >&2; exit 1 ;; esac
+[ "$V" = 5624 ] || { echo "$FW: not a 5624 update (5614 is no longer a build base)" >&2; exit 1; }
 CACHE_NAME=std_plus_pss-6.5inch_${V}_VW_PQ_ROW
 export REALGCC=arm-linux-gnueabi-gcc-9
 MUSL=$B/sysroot/bin/musl-gcc

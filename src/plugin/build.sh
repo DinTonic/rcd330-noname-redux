@@ -2,10 +2,10 @@
 # Builds the dual-mode device plug-in for the radio (ARM EABI softfp, glibc 2.13): build/plugin/wcpdev.so,
 # build/plugin/wcpbind, and copies src/plugin/wcp-radio-hook.sh next to them. Run inside the build container:
 #
-#   docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v ~/rcd330:/fw:ro -w /work rcd330-build-native src/plugin/build.sh
+#   docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v "$PWD/firmware":/fw:ro -w /work rcd330-build-native src/plugin/build.sh
 #
-# The radio's libraries are only linked against, from your update (FW=/fw/<5614 update>.tar, default the first
-# /fw/*5614*.tar) or, without it, from the emulator's unpacked file system. They are unpacked to a temporary
+# The radio's libraries are only linked against, from your update (FW=/fw/<5624 update>.tar, default the first
+# /fw/*5624*.tar) or, without it, from the emulator's unpacked file system. They are unpacked to a temporary
 # folder; nothing from the radio is written into the repo or into build/plugin. Does not touch the emulator.
 # See docs/dual-mode-plugin.md. Nothing built here has run on the real radio.
 set -euo pipefail
@@ -16,8 +16,8 @@ FWR=$(mktemp -d /tmp/wcpdev-fw.XXXXXX)
 trap 'rm -rf "$FWR"' EXIT
 mkdir -p "$OUT"
 
-FW=${FW:-$(ls /fw/*5614*.tar 2>/dev/null | head -n1 || true)}
-STAGE=$ROOT/build/emulator/rcd330-fw/build/cache/std_plus_pss-6.5inch_5614_VW_PQ_ROW/stage
+FW=${FW:-$(ls /fw/*5624*.tar /fw/*/*5624*.tar 2>/dev/null | head -n1 || true)}
+STAGE=$ROOT/build/emulator/rcd330-fw/build/cache/std_plus_pss-6.5inch_5624_VW_PQ_ROW/stage
 if [ -n "$FW" ] && [ -f "$FW" ]; then
     echo "radio libraries from $FW"
     tar -xf "$FW" -C "$FWR" --wildcards 'lib/*.so*' 'usr/lib/*.so*' 'opt/lib/*.so*' 2>/dev/null || true
@@ -29,7 +29,7 @@ elif [ -d "$STAGE/opt/lib" ]; then
     cp -a "$STAGE"/opt/lib/*.so* "$FWR/opt/lib/"
     cp -a "$STAGE"/opt/connect_mgr "$FWR/opt/"
 else
-    echo "no update file (/fw/*5614*.tar or FW=...) and no emulator file system" >&2; exit 1
+    echo "no update file (/fw/*5624*.tar or FW=...) and no emulator file system" >&2; exit 1
 fi
 L=$FWR/lib; UL=$FWR/usr/lib; OL=$FWR/opt/lib
 # the stage's /usr/lib holds absolute symlinks into /opt/lib; resolve by name instead

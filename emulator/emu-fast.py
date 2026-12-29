@@ -52,10 +52,8 @@ else:
     if NATIVE.exists() and NATIVE1.exists() and NATIVE.resolve() == NATIVE1.resolve():
         sys.exit(f'instance {INSTANCE} must not use instance 1\'s native dir {NATIVE1}')
 FW = NATIVE / 'src/rcd330-fw'
-# RCD330_EMU_FW: the update the emulator runs, 5614 (the default) or 5624; each has its own cache folder and states
-EMU_FW = os.environ.setdefault('RCD330_EMU_FW', '5614')
-if EMU_FW not in ('5614', '5624'):
-    sys.exit(f'RCD330_EMU_FW must be 5614 or 5624 (got: {EMU_FW})')
+# the update the emulator runs (its cache folder and states)
+EMU_FW = '5624'
 CACHE_NAME = f'std_plus_pss-6.5inch_{EMU_FW}_VW_PQ_ROW'
 CACHE = FW / 'build/cache' / CACHE_NAME
 QEMU_ARM, QEMU_VIP = FW / 'qemu/build/qemu-system-arm', FW / 'qemu/build/qemu-system-rh850'

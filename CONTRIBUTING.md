@@ -53,7 +53,7 @@ The locator lint proves that no number from VW's program (a located position, an
 any file of the repository. It needs your own hmi and must end with `0 hits`; every native build also runs it:
 
 ```bash
-tar -xf firmware/*5614*.tar -O opt/hmi > /tmp/hmi && python3 src/native/locator/lint.py /tmp/hmi .; rm -f /tmp/hmi
+tar -xf firmware/*5624*.tar -O opt/hmi > /tmp/hmi && python3 src/native/locator/lint.py /tmp/hmi .; rm -f /tmp/hmi
 ```
 
 ## Reports from a real radio

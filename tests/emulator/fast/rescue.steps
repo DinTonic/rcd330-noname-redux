@@ -8,8 +8,7 @@ profile installed ui=real ramdisk=1 mode=normal
 mem 1536
 wait log "Freeing init memory" 60
 wait log "IsPackageValid\(\) ret=1 error_result=0" 150
-?fw=5614 expect log "IsPackageValid,m_latestPackageName = /[^ ]*/std_plus_pss-6\.5inch_5614_VW_PQ_ROW_WCPFULL\.tar"
-?fw=5624 expect log "IsPackageValid,m_latestPackageName = /[^ ]*/std_plus_pss-6\.5inch_5624_VW_PQ_ROW_WCPFULL\.tar"
+expect log "IsPackageValid,m_latestPackageName = /[^ ]*/std_plus_pss-6\.5inch_5624_VW_PQ_ROW_WCPFULL\.tar"
 expect nolog "IsPackageValid\(\) ret=0"
 expect sh "pidof hmi >/dev/null && echo hmi-running || echo no-hmi" "^no-hmi"
 expect sh "pidof sysupdate >/dev/null && echo sysupdate-running" "sysupdate-running"

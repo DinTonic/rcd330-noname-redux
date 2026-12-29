@@ -3,23 +3,23 @@
 
 # rcd330-noname-redux
 
-**Wireless CarPlay for the Volkswagen RCD 330 "Noname" (6RD035187B, software 5614), from one USB Wi-Fi and Bluetooth dongle, through the radio's own CarPlay software.**
+**Wireless CarPlay for the Volkswagen RCD 330 "Noname" (6RD035187B, software 5624), from one USB Wi-Fi and Bluetooth dongle, through the radio's own CarPlay software.**
 
 [![Radio](https://img.shields.io/badge/radio-6RD035187B%20Noname-lightgrey.svg)](#supported-radios)
-[![Software](https://img.shields.io/badge/software-5614-red.svg)](#supported-radios)
+[![Software](https://img.shields.io/badge/software-5624-red.svg)](#supported-radios)
 [![Dongle](https://img.shields.io/badge/dongle-RTL8821CU-orange.svg)](#the-dongle)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
 </div>
 
-The Volkswagen RCD 330 "Noname" (`6RD035187B`, software 5614) only does CarPlay over a cable, and unlike the Desay
+The Volkswagen RCD 330 "Noname" (`6RD035187B`) only does CarPlay over a cable, and unlike the Desay
 version of the same radio its CarPlay software has no wireless parts at all: no wireless pairing, no Wi-Fi
 encryption. This project adds a **translator**: the iPhone sees a wireless CarPlay car, and the radio sees an
 ordinary cable iPhone. Plug an RTL8821CU Wi-Fi and Bluetooth dongle into the radio's USB port, pair the iPhone once,
 and CarPlay runs over 5 GHz Wi-Fi on the radio's own screen, sound and CarPlay programs. With the dongle out, cable
 CarPlay is exactly as stock.
 
-You build the update from **your own** 5614 update file. Nothing from Volkswagen, Visteon or Apple is in this
+You build the update from **your own** VW 5624 update file. Nothing from Volkswagen, Visteon or Apple is in this
 repository.
 
 <table>
@@ -44,11 +44,11 @@ repository.
 <sub>All four pictures are from the emulator (the radio's own software, no car).</sub>
 
 > [!CAUTION]
-> **This reinstalls your radio's software.** The package is the complete VW 5614 update plus this project's files;
+> **This reinstalls your radio's software.** The package is the complete VW 5624 update plus this project's files;
 > a power loss during the update, or a radio that no longer reaches its menu afterwards, may need the serial (UART)
 > console inside the unit, and that has not been tried on this radio. The update **wipes paired phones** and the
 > phonebook, like any full reinstall. It has run in one car, with one iPhone and one dongle; it is not a finished
-> product. Read [docs/install.md](docs/install.md) before flashing, keep your plain 5614 update on a separate stick,
+> product. Read [docs/install.md](docs/install.md) before flashing, keep your plain VW update on a separate stick,
 > and use it entirely at your own risk.
 
 ## What it adds
@@ -102,12 +102,13 @@ program, made at the flash with the original kept twice.
 
 | Radio | Part number | Software | State |
 |---|---|---|---|
-| Volkswagen RCD 330 "Noname" (6.5", VW PQ) | `6RD035187B` | 5614 | Runs in the car |
+| Volkswagen RCD 330 "Noname" (6.5", VW PQ) | `6RD035187B` | 5614 or 5624 before the flash, 5624 after it | Earlier 5614-based builds ran in the car; the 5624 package is tested in the emulator |
 | The Desay version (same part number) | `6RD035187B` | | Not this project: see [mofman's Desay mod](https://github.com/mofman/vw-rcd330-desay-b-version-air) and [DinTonic/rcd330-desay-redux](https://github.com/DinTonic/rcd330-desay-redux) |
 | Other update files | | | Not supported: the build refuses any update whose SHA-256 differs from `config/pins.env` |
 
-Older software than 5614 should end up on 5614 (the package is VW's whole 5614 update); newer software would be
-downgraded to 5614. Neither has been tried.
+The package is VW's whole 5624 update, so a radio on 5614 installs it directly and ends up on 5624. Older software
+should end up on 5624 too; newer software would be downgraded to 5624. Neither has been tried. 5614 is no longer a
+build base.
 
 ### The dongle
 
@@ -125,8 +126,8 @@ An RTL8821CU USB Wi-Fi and Bluetooth dongle. The one used in the car is an **ALF
   and in your checkout `carplayd/` (~280 MB) and `out/` (~230 MB, the package). Compiled programs stay in the
   volume (from 1.0.1 there is no `src/wcpd/target/` in the checkout).
 - **Network** for the pinned downloads (about 1 GB; list in [docs/building.md](docs/building.md#what-the-build-downloads)).
-- **Your own 5614 update file**, the one pinned in `config/pins.env` (`FIRMWARE_SHA256`): VW's
-  `std_plus_pss-6_5inch_5614_VW_PQ_ROW_CarPlayCallSoundFixed.tar` (about 212 MiB). No other file is accepted.
+- **Your own VW 5624 update file**, the one pinned in `config/pins.env` (`FIRMWARE_SHA256`): VW's
+  `std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar` (about 213 MiB). No other file is accepted.
 - An RTL8821CU dongle, a FAT32 USB stick for the update, and an SD card for logs.
 - For the emulator only: a Mac with Homebrew (the emulator is not part of the build).
 
@@ -135,7 +136,7 @@ An RTL8821CU USB Wi-Fi and Bluetooth dongle. The one used in the car is an **ALF
 ```bash
 git clone https://github.com/DinTonic/rcd330-noname-redux
 cd rcd330-noname-redux
-cp /path/to/your-5614-update.tar firmware/   # on a Mac, cp -c makes an APFS clone (no extra space)
+cp /path/to/your-5624-update.tar firmware/   # on a Mac, cp -c makes an APFS clone (no extra space)
 shasum -a 256 firmware/*.tar                 # must print FIRMWARE_SHA256 from config/pins.env
 ./build.sh
 ```
@@ -155,7 +156,7 @@ After a full build, `scripts/quick-build.sh` rebuilds only what changed and repa
 
 | Output | Contents |
 |---|---|
-| `out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar` | The install package: your 5614 update plus this project's files (about 218 MiB) |
+| `out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar` | The install package: your 5624 update plus this project's files (about 218 MiB) |
 | `out/SHA256SUMS` | Its checksum, to check the copy on the stick |
 
 The build never touches a radio, a stick or a card. **`out/` contains your VW firmware: never publish it**, and never
@@ -168,7 +169,7 @@ What the build does, step by step, and the tests: [docs/building.md](docs/buildi
 
 Work through [docs/install.md](docs/install.md) first. In short:
 
-1. Check Settings > System information: part number `6RD035187B`, software `5614`.
+1. Check Settings > System information: part number `6RD035187B`, software `5614` or `5624`.
 2. Copy only the `WCPFULL` `.tar` from `out/` to a FAT32 USB stick, and check its SHA-256 against `out/SHA256SUMS`.
 3. Engine running (or a charger on), no SD card in the radio. Stick in, hold **Setup** for 5-6 seconds, then
    **Update software**, pick the file and confirm. Touch nothing until the radio has restarted by itself.
@@ -209,7 +210,7 @@ The full list, the settings files (`wcp-ap.txt`, `wcp-standby.txt`, ...) and the
   in which the native screen never appeared, the next start shows the radio's own screen. **Black screen after the
   flash:** restart with the two knobs twice; see
   [docs/recovery.md](docs/recovery.md#the-screen-stays-black-after-the-flash).
-- **Remove it:** flash your plain VW 5614 update the same way. The radio's own start script and screen program come
+- **Remove it:** flash your plain VW 5624 update the same way. The radio's own start script and screen program come
   back; this project's folders stay on the radio, unused. (Tried in the emulator only.)
 
 None of this helps if the radio no longer reaches its menu; see [docs/recovery.md](docs/recovery.md).
@@ -247,7 +248,7 @@ file. All of it is described in [docs/testing.md](docs/testing.md).
 | `src/wcp-vmf` | The translator's helper on the radio's message bus |
 | `src/hmiprep` | Applies and undoes the native screen change on the radio |
 | `src/wcpui` | Shared screen headers (texts, layout) |
-| `src/native/locator` | Finds the native screen's hook sites in the screen program of your own 5614 update at build time (rules and our scene data; no VW bytes, no address table) |
+| `src/native/locator` | Finds the native screen's hook sites in the screen program of your own 5624 update at build time (rules and our scene data; no VW bytes, no address table) |
 | `src/native/link` | The native screen's own code (Phones list, settings page, pop-ups), built into the screen patch |
 | `src/rtk-btfw` | Realtek Bluetooth firmware loader |
 | `src/wcp-eject` | Switches driver-CD dongles to Wi-Fi |
@@ -261,7 +262,7 @@ file. All of it is described in [docs/testing.md](docs/testing.md).
 | `tools/` | Symbol-CRC recovery and checks |
 | `tests/` | The boot-gate rehearsal, emulator boot gate, desk test, audio test clips |
 | `emulator/` | The native macOS emulator build and its tools |
-| `firmware/` | Where your 5614 update goes (its contents are never committed) |
+| `firmware/` | Where your 5624 update goes (its contents are never committed) |
 | `assets/` | Pictures |
 | `docs/` | The guides below |
 | `.github/` | CI (what needs no VW file), the pull request template, the test report form |

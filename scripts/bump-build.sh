@@ -3,7 +3,7 @@
 #   scripts/bump-build.sh             next test build: 1.0.0 -> 1.1.0-beta.1, 1.1.0-beta.1 -> 1.1.0-beta.2
 #   scripts/bump-build.sh --release   the car-tested release: 1.1.0-beta.7 -> 1.1.0
 # The version shows on the Software update page and in the install report (the version mark in System information
-# stays plain 5614). build_full.py never raises it by itself (a plain rebuild of the same sources keeps its version),
+# stays the plain software number). build_full.py never raises it by itself (a plain rebuild of the same sources keeps its version),
 # but it warns when the payload differs from the one first built under the current version.
 set -eu
 F=$(cd "$(dirname "$0")/.." && pwd)/config/version

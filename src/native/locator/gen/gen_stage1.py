@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # (locator form: table bases and positions come from locate.json via hmimodel.setup(); usage gains <locate.json> after <stock hmi>.)
-# gen_stage1.py: the native App-Connect screens as a static patch of a COPY of the 5614 hmi, in
+# gen_stage1.py: the native App-Connect screens as a static patch of a COPY of VW's hmi, in
 # hmiprep's patch format ("<hex file offset> <sha256 of the stock bytes> <new bytes hex>", '#' comments).
 # What it builds = what wcpui's mk_scr/mk_btn/own_init/own_frame do at run time today (proven in the emulator
 # and on the car), but present from hmi's first frame and switched by hmi's own branch mechanism instead of record

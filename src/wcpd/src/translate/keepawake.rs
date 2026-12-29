@@ -6,7 +6,7 @@
 //! header 59, taken as unicast data and dropped without an answer (RFC 8200 4.7). Nothing while video flows; nothing
 //! after 60 s of quiet; the thread ends with the session (`alive`). Off unless WCP_KEEPAWAKE (ap.env, written by run.sh
 //! for the card words `keepawake`, `keepawake<ms>`, `keepawakesilent`, `keepawakevo` in wcp-ap.txt).
-//! Written small (wcpd sits uncompressed on the radio's flash, close to its 6144 KiB budget): one clock (ns since the
+//! Written small (wcpd sits uncompressed on the radio's flash, close to its flash budget): one clock (ns since the
 //! session's `Stats::start`, the same as `last_video_ns`), fixed tables, few log formats.
 use super::media::Stats;
 use std::net::{IpAddr, Ipv6Addr};

@@ -2,7 +2,7 @@
 # Builds wcp-multi (src/wcp-multi/multi.c; flash space): ONE static ARM program (musl) for the four small tools
 # rtk-btfw, wcp-racecalm, wcp-eject and hmiprep, picked by the name it runs under -> $OUT/wcp-multi, which the package
 # ships as /opt/wcp/ui/hmiprep. Run inside the build container: scripts/build-all.sh multi (or with
-# FW=/fw/<5614 update>.tar MUSL=... OUT=... directly).
+# FW=/fw/<5624 update>.tar MUSL=... OUT=... directly).
 # Each tool's source is compiled unchanged, with its main() renamed (-Dmain=<tool>_main) and every other symbol of it
 # made local (ld -r, objcopy -G), so the four cannot clash; the C library is linked once.
 # Like the tools' own builds, the hmi's size and SHA-256 (hmiprep) and the SD card watcher's words (wcp-racecalm,
@@ -22,9 +22,9 @@ OUT=${OUT:-$ROOT/build/out}
 MUSL=${MUSL:-$ROOT/build/sysroot/bin/musl-gcc}
 HPOUT=${HMIPREP_OUT:-$ROOT/build/hmiprep}
 export REALGCC=${REALGCC:-arm-linux-gnueabi-gcc-9}
-FW=${FW:-$(ls /fw/*5614*.tar 2>/dev/null | head -n1 || true)}
+FW=${FW:-$(ls /fw/*5624*.tar /fw/*/*5624*.tar 2>/dev/null | head -n1 || true)}
 fail() { echo "src/wcp-multi/build.sh: $*" >&2; exit 1; }
-[ -n "$FW" ] && [ -f "$FW" ] || fail "no update file (FW=/fw/<5614 update>.tar)"
+[ -n "$FW" ] && [ -f "$FW" ] || fail "no update file (FW=/fw/<5624 update>.tar)"
 [ -x "$MUSL" ] || fail "no musl-gcc at $MUSL (scripts/build-all.sh makes build/sysroot)"
 TMP=$(mktemp -d /tmp/wcp-multi.XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
@@ -35,7 +35,7 @@ HP=$ROOT/src/hmiprep RC=$ROOT/src/wcp-racecalm BT=$ROOT/src/rtk-btfw EJ=$ROOT/sr
 tar -xf "$FW" -C "$TMP" opt/hmi opt/stdplus.ini usr/bin/race_daemon || fail "no opt/hmi or usr/bin/race_daemon in $FW"
 SIZE=$(stat -c %s "$TMP/opt/hmi"); HSHA=$(sha256sum "$TMP/opt/hmi" | cut -d' ' -f1)
 HFW=$(sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' "$TMP/opt/stdplus.ini" | head -n 1)   # named in hmiprep's messages
-case "$HFW" in 5614|5624) ;; *) fail "$FW: not a 5614 or 5624 update" ;; esac
+[ "$HFW" = 5624 ] || fail "$FW: not a 5624 update (5614 is no longer a build base)"
 WSHA=$(sha256sum "$TMP/usr/bin/race_daemon" | cut -d' ' -f1)
 python3 -I "$RC/sites.py" "$TMP/usr/bin/race_daemon" /usr/bin/race_daemon "$TMP/racecalm_sites.h"
 rm -rf "$TMP/opt" "$TMP/usr"

@@ -2,11 +2,11 @@
 # Rebuilds everything from source: sysroot, kernel modules, Wi-Fi driver, userland, wcpd and the
 # update packages. Run inside the build container (see docs/building.md) or on Ubuntu 24.04.
 #
-#   FW=/path/to/std_plus_pss-6_5inch_5614_VW_PQ_ROW_CarPlayCallSoundFixed.tar scripts/build-all.sh
+#   FW=/path/to/std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar scripts/build-all.sh
 #
 # Output: build/out/ (built files) and build/packages/ (WCPFULL, the only install package, built from FW and the
 # intermediate WCPTEST8); out/ gets WCPFULL only (the Phones button is inside
-# WCPFULL; there is no separate remove package): back to stock = flash the plain VW 5614 update.
+# WCPFULL; there is no separate remove package): back to stock = flash the plain VW 5624 update.
 # Stages can be run on their own: scripts/build-all.sh sysroot|radio|kernel|driver|userland|hostapd|wcpd|codecs|
 # wcpd_audio|radioparts|racecalm|hmiprep|multi|bb120|package. The packages ship wcpd-audio (wcpd with the translator's audio decoders, stages
 # codecs + wcpd_audio) as /opt/wcp/fast/wcpd; the plain wcpd (stage wcpd) is not in the default run.
@@ -19,7 +19,7 @@ B=$ROOT/build
 SYS=$B/sysroot
 OUT=$B/out
 SRC=$B/src
-: "${FW:?set FW to your 5614 update .tar}"
+: "${FW:?set FW to your 5624 update .tar}"
 export REALGCC=arm-linux-gnueabi-gcc-9
 MUSL=$SYS/bin/musl-gcc
 KM="ARCH=arm CROSS_COMPILE=arm-linux-gnueabi- CC=arm-linux-gnueabi-gcc-9 HOSTCFLAGS=-fcommon"
@@ -348,17 +348,13 @@ stage_wcpd_audio() {
 
 stage_radioparts() {
     log "wcp-vmf and the dual-mode plug-in (linked against the radio's own libraries from FW, never shipped from it)"
-    # wcp-vmf links against the radio's libvmf_client.so: from the emulator's unpacked firmware if there is one,
-    # otherwise straight from the update file (temporary folder in the build volume, never in the repo)
+    # wcp-vmf links against the radio's libvmf_client.so, straight from the update file (temporary folder in the
+    # build volume, never in the repo)
     # the radio's own /lib (glibc 2.13: libc, librt, libpthread and the files their links point to), which
     # src/wcp-vmf/build.sh links against in both cases below; only in the build volume, never shipped
     mkdir -p "$B/fwlib" && tar -xf "$FW" -C "$B/fwlib" --wildcards 'lib/*.so*'
-    if ls "$B"/emulator/rcd330-fw/build/cache/*/stage/opt/lib/libvmf_client.so >/dev/null 2>&1; then
-        OUT="$OUT" "$ROOT/src/wcp-vmf/build.sh"
-    else
-        tar -xf "$FW" -C "$B/fwlib" opt/lib/libvmf_client.so
-        OUT="$OUT" VMF_LIB="$B/fwlib/opt/lib/libvmf_client.so" "$ROOT/src/wcp-vmf/build.sh"
-    fi
+    tar -xf "$FW" -C "$B/fwlib" opt/lib/libvmf_client.so
+    OUT="$OUT" VMF_LIB="$B/fwlib/opt/lib/libvmf_client.so" "$ROOT/src/wcp-vmf/build.sh"
     FW="$FW" "$ROOT/src/plugin/build.sh"
     mkdir -p "$OUT/plugin"
     cp "$B/plugin/wcpdev.so" "$B/plugin/wcpbind" "$B/plugin/wcpcm.so" "$OUT/plugin/"
@@ -382,7 +378,7 @@ stage_multi() {
 }
 
 # (native screen, stage 0a) hmiprep: the start/verdict/fallback tool for the RAM copy of hmi (src/hmiprep/build.sh: a static
-# musl program; the 5614 hmi's size and SHA-256 come from FW; its host tests run in stage multi)
+# musl program; VW's hmi's size and SHA-256 come from FW; its host tests run in stage multi)
 stage_hmiprep() {
     log "hmiprep (native screen start tool)"
     # with the native screen's patch when it is mounted (quick-build: /re-native, from build/re/native-hmi/ship);
@@ -399,17 +395,17 @@ stage_bb120() {
     sh "$ROOT/scripts/build-bb120.sh"
 }
 
-# WCPFULL is the only install package (docs/install.md): the whole stock 5614
-# update plus our files, only for radios already on 5614. build.py still makes WCPTEST8, but only as the build
+# WCPFULL is the only install package (docs/install.md): the whole stock 5624
+# update plus our files (a radio on 5614 installs it directly). build.py still makes WCPTEST8, but only as the build
 # intermediate build_full.py takes opt/wcp and the install steps from; it never goes to out/.
 stage_package() {
     log "update packages"
     mkdir -p "$B/packages"
     # the commit for opt/wcp/build-info: WCP_COMMIT from outside (the Mac), else read here (unknown without git)
     WCP_COMMIT=${WCP_COMMIT:-$(sh "$ROOT/scripts/commit-id.sh")} python3 -I "$ROOT/scripts/package.py" "$FW" "$OUT" "$B/packages"
-    # the update's software (CUSTM_PQ: 5614, or 5624) names the packages
+    # the update's software (CUSTM_PQ) names the packages
     local v; v=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
-    # refuses anything but an update pinned in config/pins.env (FIRMWARE_SHA256, FIRMWARE_SHA256_5624), checked as a whole 6.5" VW PQ ROW update
+    # refuses anything but an update pinned in config/pins.env (FIRMWARE_SHA256), checked as a whole 6.5" VW PQ ROW update
     python3 -I "$ROOT/scripts/package_full.py" "$FW" "$B/packages/std_plus_pss-6.5inch_${v}_VW_PQ_ROW_WCPTEST8.tar" "$B/packages"
     ls -l "$B/packages"
     # Ready-to-flash copies in the repo's git-ignored out/ folder (README.md, Build): WCPFULL only. Nothing else
@@ -427,7 +423,7 @@ stage_package() {
         [ -f "$B/packages/$f" ] || continue
         cp "$B/packages/$f" "$ROOT/out/"
     done
-    # one line per WCPFULL in out/ (a 5614 and a 5624 one may both be there)
+    # one line per WCPFULL in out/
     rm -f "$ROOT/out/SHA256SUMS"
     for f in "$ROOT"/out/std_plus_pss-6.5inch_*_VW_PQ_ROW_WCPFULL.tar; do
         if [ -f "$f" ]; then (cd "$ROOT/out" && sha256sum "$(basename "$f")" >> SHA256SUMS); fi

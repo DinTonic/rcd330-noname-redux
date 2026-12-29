@@ -55,10 +55,10 @@ What the gate covers:
      One section-times line per group.
 
    Host checks inside the normal build (no extra command): scripts/package.py and scripts/package_full.py (stock members
-   byte for byte, AP_VER, manifest, <= 6144 KiB), src/plugin/build.sh's link checks, hmiprep's host test (through
+   byte for byte, AP_VER, manifest, <= 8192 KiB), src/plugin/build.sh's link checks, hmiprep's host test (through
    src/wcp-multi/build.sh), wcp-racecalm's tests, the wcp-vmf glibc check.
    Run by hand when src/plugin/ changed (no build script runs them yet; a first run may show old failures):
-     sh src/plugin/test/run_host_test.sh; FW=<5614 update> sh src/plugin/test/run_cps_test.sh; sh src/plugin/test/run_cm_test.sh
+     sh src/plugin/test/run_host_test.sh; FW=<5624 update> sh src/plugin/test/run_cps_test.sh; sh src/plugin/test/run_cm_test.sh
 
 2. Emulator (native Mac emulator; lock order: Docker lock first, then the emulator locks). Every run is a cold boot:
    --no-snapshot on every run.

@@ -5,6 +5,12 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ## [Unreleased]
 
+### Firmware
+
+- 5614 is no longer a build base: the build takes VW's 5624 update only (`config/pins.env`, `./build.sh` with no
+  `FW=` finds it in `firmware/`) and refuses 5614. A radio on 5614 installs the 5624 package directly: it carries
+  VW's whole 5624 update. The emulator and the boot gate run 5624 only.
+
 ### VW 5624
 
 - The build also accepts VW's stock 5624 update (`FW=…5624….tar ./build.sh`; see `firmware/README.md`), native screen

@@ -6,7 +6,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d /tmp/cps-test.XXXXXX); trap 'rm -rf "$T"' EXIT
 S=${1:-}
 if [ -z "$S" ]; then
-    FW=${FW:-$(ls /fw/*5614*.tar 2>/dev/null | head -n1 || true)}
+    FW=${FW:-$(ls /fw/*5624*.tar /fw/*/*5624*.tar 2>/dev/null | head -n1 || true)}
     if [ -n "$FW" ] && tar -xf "$FW" -C "$T" opt/start_carplay.sh 2>/dev/null; then S=$T/opt/start_carplay.sh; else S=-; fi
 fi
 gcc -O2 -Wall -Wextra -Wno-unused-function -o "$T/cps_test" "$HERE/cps_test.c" -DWCP_STOCK_SIZE=1 -DWCP_STOCK_REV='"t"' \

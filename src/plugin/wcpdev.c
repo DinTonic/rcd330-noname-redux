@@ -1,5 +1,5 @@
 /*
- * Dual-mode CarPlay device plug-in for the RCD 330 "Noname" 187B, software 5614 (CarPlay 210.81).
+ * Dual-mode CarPlay device plug-in for the RCD 330 "Noname" 187B (analysed on its CarPlay 210.81).
  * See docs/dual-mode-plugin.md. NOT RUN ON THE REAL RADIO YET.
  *
  * It is installed in place of /opt/lib/libCarPlayPlatformDevice.so with a bind mount (src/plugin/wcpbind.c);
@@ -1899,8 +1899,8 @@ static void tf_window(uint64_t d_us)
  * The slot goes back AT ONCE at every other exit of CarPlayDeviceActivateNetwork (off, the early stock exit, the stock
  * decision), at a WIRELESS decision whose flag does not ask for it, and at DeInit: a cable session registers through
  * the real function with libAirPlay's own arguments (carplayd registers only at its server start, which comes after that
- * session's own decision; it deregisters at the stop, before the off). That order is 5614's carplayd: CarPlayStop stops
- * the AirPlay server (and its record) before it deactivates the device; WCPFULL always installs 5614's carplayd and
+ * session's own decision; it deregisters at the stop, before the off). That order is VW's carplayd: CarPlayStop stops
+ * the AirPlay server (and its record) before it deactivates the device; WCPFULL always installs the update's carplayd and
  * libAirPlay, so it holds wherever this file runs. bj_live ("a LocalOnly record may stand") is cleared at every off on
  * that basis; if the order ever differed, the worst is a false WARNING. The one known way to a stock decision with no
  * off in between: a network-error (0x1005) or role-switch (0x1001) event while the hook is on (both relayed with their

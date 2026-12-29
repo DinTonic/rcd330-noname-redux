@@ -126,7 +126,7 @@ impl Config {
         Ok(c)
     }
 
-    /// The part after the last `-` of the mark (`5614-T20` -> `T20`; a plain `5614` stays whole), letters and digits only.
+    /// The part after the last `-` of the mark (`5624-T20` -> `T20`; a plain `5624` stays whole), letters and digits only.
     pub fn short_mark(&self) -> String {
         let s = self.mark.rsplit('-').next().unwrap_or("");
         let s: String = s.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect();
@@ -1010,7 +1010,7 @@ mod tests {
         let d = tmp("tar");
         fs::write(d.join("a.log"), b"hello\n").unwrap();
         fs::write(d.join("b.log"), vec![b'x'; 1500]).unwrap();
-        let c = Config { mark: "5614-T20".into(), run: Some(d.clone()), cap: CAP, rate: RATE, ..Default::default() };
+        let c = Config { mark: "5624-T20".into(), run: Some(d.clone()), cap: CAP, rate: RATE, ..Default::default() };
         let p = plan(&c, 77);
         assert_eq!(p.top, "wcp-logs-T20-77");
         let mut out = Vec::new();
@@ -1195,7 +1195,7 @@ mod tests {
         fs::write(secret.join("lastdrive/info.txt"), "i").unwrap();
         fs::write(secret.join("lastdrive/ap-password.gz"), "SECRET").unwrap();
         let c = Config {
-            mark: "5614-T20".into(),
+            mark: "5624-T20".into(),
             run: Some(run.clone()),
             radio: Some(secret.join("log")),
             old: Some(run.join("old")),
@@ -1263,7 +1263,7 @@ mod tests {
     fn mounts_and_config() {
         assert_eq!(card_mount("/dev/mmcblk0p1 /tmp/race/mount/base/0_0_x\\040y vfat rw 0 0\n").as_deref(), Some("/tmp/race/mount/base/0_0_x y"));
         assert_eq!(card_mount("/dev/sda1 /a vfat rw 0 0\nrootfs / rootfs rw 0 0\n"), None);
-        let c = Config::parse(&["5614-T20".into(), "run=/tmp/wcp".into(), "cards=/proc/mounts".into(), "cardroot=".into()]).unwrap();
+        let c = Config::parse(&["5624-T20".into(), "run=/tmp/wcp".into(), "cards=/proc/mounts".into(), "cardroot=".into()]).unwrap();
         assert_eq!(c.short_mark(), "T20");
         assert_eq!(c.cardroot, "");
         assert!(Config::parse(&["m".into(), "etc=/etc".into()]).is_err());
@@ -1283,7 +1283,7 @@ mod tests {
         fs::write(d.join("hmi.undo"), "UNDO").unwrap();
         fs::write(d.join("hmi-wait-ms"), "1500").unwrap();
         std::os::unix::fs::symlink(d.join("hmi.undo"), d.join("hmi-bad")).unwrap();
-        let c = Config { mark: "5614-T20".into(), native: Some(d.clone()), cap: CAP, rate: RATE, ..Default::default() };
+        let c = Config { mark: "5624-T20".into(), native: Some(d.clone()), cap: CAP, rate: RATE, ..Default::default() };
         let p = plan(&c, 5);
         let names: Vec<&str> = p.entries.iter().map(|e| e.name.split_once('/').unwrap().1).collect();
         assert_eq!(names, ["radio/native-hmi-history.txt", "radio/native-hmi-state.txt"]);
@@ -1291,10 +1291,10 @@ mod tests {
 
     #[test]
     fn page_has_the_button_and_sizes() {
-        let c = Config { mark: "5614-T20".into(), cap: CAP, rate: RATE, ..Default::default() };
+        let c = Config { mark: "5624-T20".into(), cap: CAP, rate: RATE, ..Default::default() };
         let p = plan(&c, 42);
         let h = page(&c, &p, 42);
-        assert!(h.contains("href=\"/logs.tar\"") && h.contains("Download logs") && h.contains("5614-T20") && h.contains("wcp-logs-T20-42.tar"));
+        assert!(h.contains("href=\"/logs.tar\"") && h.contains("Download logs") && h.contains("5624-T20") && h.contains("wcp-logs-T20-42.tar"));
         assert!(!h.contains("<script"));
     }
 

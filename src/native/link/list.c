@@ -37,7 +37,7 @@ enum {
     LS_GUARD_MS = 1500,         /* after our own close: the hide reaches the layer list a frame later (S: 32 ms) */
     LS_GUARD_SEEN_MS = 250,     /* seen twice this far apart before the guard acts */
     LS_UNDO_MS = 150,           /* our hide landed (screen off layer 3) and this long since it: nothing draws it */
-    LAY_MAX = 96,               /* the layout table's room (85 in 5614) */
+    LAY_MAX = 96,               /* the layout table's room (85 measured) */
     ROW_H = LINK_ROW_H, TAP_PX = LINK_TAP_PX,
     TXT_W = 256,                /* hmi's layouts here are 100 and 200 long (gen_addrs checks < 255) */
     POOL = 1024,                /* the kept stock literals, UTF-16 (texts shown by id need none; one that does not fit is never written) */

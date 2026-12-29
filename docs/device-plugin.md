@@ -1,7 +1,7 @@
 # Background: the radio's CarPlay device plug-in
 
-What the radio's CarPlay software expects from its device plug-in, `libCarPlayPlatformDevice.so` (software 5614,
-CarPlay 210.81), and why "network ready" is the one event a wireless session needs. Behaviour and interfaces only,
+What the radio's CarPlay software expects from its device plug-in, `libCarPlayPlatformDevice.so` (CarPlay
+210.81, analysed on software 5614), and why "network ready" is the one event a wireless session needs. Behaviour and interfaces only,
 worked out by reading the radio's programs and by running them in the emulator; no part of them and no position in
 them is in this repository. This project's wrapper is described in [dual-mode-plugin.md](dual-mode-plugin.md).
 

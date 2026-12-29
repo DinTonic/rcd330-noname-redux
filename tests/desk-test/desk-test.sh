@@ -35,7 +35,7 @@ HERE=$ROOT/tests/desk-test
 [ "${RCD330_EMU_INSTANCE:-1}" = 1 ] || { echo "desk-test.sh runs on emulator instance 1 only (USB passthrough)" >&2; exit 1; }
 . "$ROOT/emulator/instance.sh"   # rcd330_qemu_running 1: instance 1's QEMUs only (a second instance may run beside)
 NATIVE_DIR=${RCD330_NATIVE_DIR:-$HOME/rcd330-native-emu}
-C=$NATIVE_DIR/src/rcd330-fw/build/cache/std_plus_pss-6.5inch_5614_VW_PQ_ROW
+C=$NATIVE_DIR/src/rcd330-fw/build/cache/std_plus_pss-6.5inch_5624_VW_PQ_ROW
 LOCK=/tmp/rcd330-emu.lock
 MON=/tmp/mon.sock
 CMDSOCK=/tmp/rcd330-cmd.sock
@@ -64,8 +64,8 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$FIXTURE" ] || [ "$DRY" = 1 ] || { echo "--fixture only with --dry-run" >&2; exit 1; }
 
-PKG=$ROOT/out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
-[ -f "$PKG" ] || PKG=$ROOT/build/packages/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
+PKG=$ROOT/out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar
+[ -f "$PKG" ] || PKG=$ROOT/build/packages/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar
 if [ -n "$PKGARG" ]; then
     PKG=$(cd "$(dirname "$PKGARG")" && pwd)/$(basename "$PKGARG")
     case "$(basename "$PKG")" in std_plus_pss-6.5inch_*_WCPFULL.tar) ;; *) echo "--package: a WCPFULL tar (std_plus_pss-6.5inch_..._WCPFULL.tar)" >&2; exit 1 ;; esac

@@ -1,5 +1,5 @@
 #!/bin/sh
-# WCPFULL (the radio's whole 5614 update plus the wireless files): script/after_app_update.sh of the package.
+# WCPFULL (VW's whole 5624 update plus the wireless files): script/after_app_update.sh of the package.
 # 1. The radio's own after_app_update.sh from the update file runs first, unchanged (build_full.py keeps it, byte for
 #    byte, as after_app_update.stock.sh next to this file), as its own process, the way the updater would run it.
 # 2. Only if it ended with status 0: our files. They are NOT in any folder the updater unpacks (its [file] items opt,
@@ -16,10 +16,10 @@
 #       again on any failure,
 #    e. only then: WCPTEST8's install steps, word for word (every file checked against the manifest once more, then
 #       the two launch.sh lines; build_full.py puts them in below). VERIFIED is set only by those steps.
-#    Then the version mark: plain 5614 (the build shows on System information's build row). An earlier version's
-#    mark of ours (5614-W<build number>) goes back to 5614.
+#    Then the version mark: the plain software number (the build shows on System information's build row). An
+#    earlier version's mark of ours (<software>-W<build number>) goes back to the plain number.
 #    If anything in a-d fails (no package found, too little room, a damaged file), nothing of ours stays in /opt and
-#    launch.sh stays the update file's own: the radio is a plain 5614 and System information shows 5614.
+#    launch.sh stays the update file's own: the radio is a plain 5624 and System information shows 5624.
 # The updater has already put the update file's own /opt/launch.sh in place (so our lines are added to that one) and,
 # because the item list holds "opt", deleted /pss1/stdplus.ini. At the next start the radio's rcS copies
 # /opt/stdplus.ini to /pss1, so the version mark goes into /opt/stdplus.ini. The updater writes the coding back into
@@ -46,8 +46,8 @@ echo "WCPFULL: the radio's after_app_update.sh ended with status $ST"
 # an earlier install's hmiprep and hmi.patch take when only /opt/wcpui still holds them (their /opt/wcp is gone by
 # then): the native steps replace them, which frees it. That is UI_OLD_KB (this build's two, compressed) scaled by
 # their raw size against UI_NEW_RAW_B, never more than UI_OLD_KB.
-# Measured on a real radio after the whole update: 5614 31452 KiB free, 5624 26752 KiB.
-# The margin (5614 24 MiB, 5624 20 MiB) is for the updater itself at every later update while our files are there:
+# Measured on a real radio after the whole update: 29660 KiB free (26752 when the updater also wrote u-boot and kernel).
+# The margin (20 MiB) is for the updater itself at every later update while our files are there:
 # it copies its own programs and libraries to /sysupdate/backup on this same file system before it unpacks anything
 # (about 15 MiB counted in the emulator's root, plus about 2.7 MiB if the radio's libQtCore is a real file there; the
 # radio's own /lib is not known), and writes the coding and its flags after this script. The rest is slack.
@@ -195,11 +195,11 @@ else
 $(for f in version cmdline meminfo mtd mounts; do show ${R}/proc/$f; done 2>&1)
 $(state 2>&1)"
 fi
-# Version mark (System information): CUSTM_PQ/MQB 5614 or any earlier mark of ours (5614-WCPT/WCP8/WCPF, 5614-W<nnn>)
-# -> plain 5614 (the build shows on System information's build row; earlier versions wrote 5614-W<build>; pwr_agent reads
-# them into 10-byte fields, so 9 characters at most). AP_VER: the package's 7.4.0.4 (or the radio's 7.4.0.3) -> 7.4.0.5.
-# The updater's menu refuses a package whose AP_VER equals the radio's; with 7.4.0.5 on the radio both the plain VW
-# 5614 update (7.4.0.3: the way back to stock) and any WCPFULL (7.4.0.4, the same build again too) are accepted.
+# Version mark (System information): CUSTM_PQ/MQB <software> or an earlier mark of ours (<software>-W<nnn>) -> the
+# plain software number (the build shows on System information's build row; pwr_agent reads these into 10-byte
+# fields, so 9 characters at most). AP_VER: the package's (or the plain update's) -> the radio's, all three set by
+# scripts/package_full.py. The updater's menu refuses a package whose AP_VER equals the radio's; with the radio's
+# value both the plain VW update (the way back to stock) and any WCPFULL (the same build again too) are accepted.
 # Nothing else in the radio's software compares AP_VER (pwr_agent only passes the four numbers on). Only those three
 # lines change; the file's line endings are kept. /pss1/stdplus.ini is only there if the updater could not delete
 # it; then it is the one the radio keeps (the updater copies it over /opt/stdplus.ini before it compares), and it
@@ -563,7 +563,7 @@ if [ -f ${R}/pss2/wcp/settings ]; then say "settings page store (/pss2/wcp/setti
 
 # the native screen: VW's /opt/hmi changed ON FLASH by hmiprep (only after ui_steps put hmiprep, hmi.patch
 # and the start line with "hmiprep go" in place; never without that line). hmiprep apply install: the stock file's
-# SHA-256 checked, the undo data made and PROVEN (the changed file + undo = VW's 5614 file again), kept twice
+# SHA-256 checked, the undo data made and PROVEN (the changed file + undo = VW's file again), kept twice
 # (/opt/wcpui/hmi.undo, /pss2/wcpui/hmi.undo), the changed file written as /opt/hmi.wcp-part, fsync, read back = the
 # patch's result line, the record /opt/wcpui/hmi.rec, then the rename over /opt/hmi and sync; any error: /opt/hmi
 # untouched. Time limit N_LIM s (killed: the .part removed). Afterwards the margin for VW's later updates must
