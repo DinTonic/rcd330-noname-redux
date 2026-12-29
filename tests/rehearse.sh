@@ -59,11 +59,12 @@ set -u
 RNET=${RNET:-1}; RFLASH=${RFLASH:-1}
 FW=${FW:-$(ls /fw/*5614*.tar | head -n1)}
 # the update's software (CUSTM_PQ) and its AP_VER: stock, WCPFULL's, the radio's after the install (scripts/package_full.py);
-# EDL = lines WCPFULL's opt/stdplus.ini differs by from the update's
+# EDL = lines WCPFULL's opt/stdplus.ini differs by from the update's; FREE = KiB a real radio had free after the
+# whole update; MRG = the margin kept for the updater
 V=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
 case "$V" in
-    5614) APS=7.4.0.3; APP=7.4.0.4; APR=7.4.0.5; EDL=2 ;;
-    5624) APS=8.8.9.1; APP=8.8.9.2; APR=8.8.9.3; EDL=2 ;;
+    5614) APS=7.4.0.3; APP=7.4.0.4; APR=7.4.0.5; EDL=2; FREE=31452; MRG=24576 ;;
+    5624) APS=8.8.9.1; APP=8.8.9.2; APR=8.8.9.3; EDL=6; FREE=26752; MRG=20480 ;;
     *) echo "FAIL $FW: not a 5614 or 5624 update"; exit 1 ;;
 esac
 VIPAP=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^VIPAP_VER=\([0-9.]*\).*/\1/p' | head -n 1)
@@ -550,13 +551,14 @@ check "ui/hmiprep is the four-tool program: run as rtk-btfw, wcp-eject, wcp-race
 check "on flash only: scripts, busybox, plug-in, the start-up programs in fast/, the Wi-Fi driver's archive (no programs.tar.xz), the manifest, the native screen's files in ui/ (hmiprep, hmi.patch) and build-info (ui/hmiprep also rtk-btfw, wcp-eject, wcp-racecalm)" '[ "$(tar -tf $PS | grep "[^/]$" | sort | tr "\n" " ")" = "$( { printf "%s\n" wcp/MANIFEST.sha256 wcp/boot.sh wcp/build-info wcp/busybox wcp/plugin/plugin.conf wcp/plugin/wcpbind wcp/plugin/wcpcm.so wcp/plugin/wcpdev.so wcp/wifi.tar.gz wcp/run.sh $UIPF wcp/ui/hmiprep; for f in $FASTL; do echo wcp/fast/$f; done; } | sort | tr "\n" " ")" ]'
 # run.sh and boot.sh ship without comments (scripts/package.py strip_sh): every section above ran the shipped
 # copies; here: #!/bin/sh first, the radio-era shell (this run's $SH) and bash accept them, they are smaller, and bash
-# parses them exactly as the repo copies (declare -f of the text as one function body keeps strings and here-documents)
+# parses them exactly as the repo copies (declare -f of the text as one function body keeps strings and here-documents;
+# the repo copy with the build's one per-update line, the rescue package's name)
 mkdir -p $W/shipped; tar -xf $PS -C $W/shipped wcp/run.sh wcp/boot.sh
 shparse() { bash -c 'eval "wcp_f() {
 $(cat "$1")
 }" && declare -f wcp_f' _ "$1"; }
 for f in run.sh boot.sh; do
-check "shipped $f without comments: #!/bin/sh first, sh -n and bash -n accept it, smaller than src/boot/$f, the same parse as src/boot/$f" '[ "$(head -n 1 $W/shipped/wcp/$f)" = "#!/bin/sh" ] && env -i PATH=$BBPATH $SH -n $W/shipped/wcp/$f && bash -n $W/shipped/wcp/$f && [ $(wc -c < $W/shipped/wcp/$f) -lt $(wc -c < src/boot/$f) ] && shparse $W/shipped/wcp/$f > $W/shipped/a && shparse src/boot/$f > $W/shipped/b && [ -s $W/shipped/a ] && cmp -s $W/shipped/a $W/shipped/b'
+check "shipped $f without comments: #!/bin/sh first, sh -n and bash -n accept it, smaller than src/boot/$f, the same parse as src/boot/$f" '[ "$(head -n 1 $W/shipped/wcp/$f)" = "#!/bin/sh" ] && env -i PATH=$BBPATH $SH -n $W/shipped/wcp/$f && bash -n $W/shipped/wcp/$f && [ $(wc -c < $W/shipped/wcp/$f) -lt $(wc -c < src/boot/$f) ] && shparse $W/shipped/wcp/$f > $W/shipped/a && sed "s/^RESCUE_PACK=std_plus_pss-6.5inch_5614_/RESCUE_PACK=std_plus_pss-6.5inch_${V}_/" src/boot/$f > $W/shipped/src && shparse $W/shipped/src > $W/shipped/b && [ -s $W/shipped/a ] && cmp -s $W/shipped/a $W/shipped/b'
 done
 # the rehearsal's sections run our scripts with the emulator's full busybox (dd, od, ...): every
 # applet run.sh, boot.sh and full_after.sh call through our own busybox ($B, $TBB) must be in the SHIPPED busybox
@@ -1210,8 +1212,8 @@ wk=$(tar -tvf $PS | awk '$1 ~ /^d/ {s+=4; next} {s+=int(($3+4095)/4096)*4+4} END
 uk=$(tar -tvf $PS | awk '$NF ~ /^wcp\/ui\/./ {s+=4} END {print s}')   # hard links: one entry each, no data
 _bf=$W/w1/opt/wcpui/launch.sh.before; [ -f $_bf ] || _bf=$W/launch.w   # (no native screen: no copy; build_full.py counts it all the same)
 bk=$(( ($(wc -c < $_bf) + 4095) / 4096 * 4 + 4 ))
-echo "  PAYLOAD_KB $pay (wcp/ $wk KiB, the /opt/wcpui links $uk + launch.sh.before $bk + folder 4 KiB); needed free with the margin $((pay + 24576)) KiB; measured free on the owner's radio 31452 KiB"
-check "footprint: PAYLOAD_KB (compressed) is 70-100 % of the raw count of wcp/ (ui/ included) and /opt/wcpui (the hard links, launch.sh.before, the folder); within the 6 MiB budget" '[ $pay -ge $(( (wk + uk + bk + 4) * 7 / 10 )) ] && [ $pay -le $((wk + uk + bk + 4)) ] && [ $pay -le 6144 ] && [ $((pay + 24576)) -le 31452 ]'
+echo "  PAYLOAD_KB $pay (wcp/ $wk KiB, the /opt/wcpui links $uk + launch.sh.before $bk + folder 4 KiB); needed free with the margin $((pay + MRG)) KiB; measured free on the owner's radio $FREE KiB"
+check "footprint: PAYLOAD_KB (compressed) is 70-100 % of the raw count of wcp/ (ui/ included) and /opt/wcpui (the hard links, launch.sh.before, the folder); within the 6 MiB budget" '[ $pay -ge $(( (wk + uk + bk + 4) * 7 / 10 )) ] && [ $pay -le $((wk + uk + bk + 4)) ] && [ $pay -le 6144 ] && [ $((pay + MRG)) -le $FREE ]'
 uold=$(sed -n 's/^UI_OLD_KB=//p' $W/installF.sh)
 uraw=$(tar -tvf $PS | awk '$NF == "wcp/ui/hmiprep" || $NF == "wcp/ui/hmi.patch" {s+=$3} END {print int(s/1024)}')
 unew=$(sed -n 's/^UI_NEW_RAW_B=//p' $W/installF.sh)
@@ -1269,7 +1271,7 @@ check "... the wcp/ files are WCPTEST8s opt/wcp files, byte for byte" 'for n in 
 check "the updater's own steps write nothing of ours: each [file] item (opt etc usr mirrorlink lib/firmware) and each file it takes into /sysupdate/system holds the same members as in the update file" '[ "$(tar -tf $PF | grep -E "^(opt|etc|usr|mirrorlink|lib/firmware|script|bt_ac_firm)(/|$)|^(config.txt|vipImage.bin|kernelImage|u-boot.bin|compatlist.ini)$" | grep -vx script/after_app_update.stock.sh)" = "$(tar -tf "$FW" | grep -E "^(opt|etc|usr|mirrorlink|lib/firmware|script|bt_ac_firm)(/|$)|^(config.txt|vipImage.bin|kernelImage|u-boot.bin|compatlist.ini)$")" ]'
 check "config.txt, before_app_update.sh: the update file's, byte for byte (all five flags 1; opt etc usr mirrorlink lib/firmware)" '[ "$(tar -xOf $PF config.txt | sha256sum)" = "$(tar -xOf "$FW" config.txt | sha256sum)" ] && [ "$(tar -xOf $PF script/before_app_update.sh | sha256sum)" = "$(sha256sum < $W/f/before.stock)" ] && [ "$(tar -xOf $PF config.txt | grep -c "_update:1")" = 5 ]'
 check "after_app_update.stock.sh = the update file's after_app_update.sh, byte for byte" '[ "$(tar -xOf $PF script/after_app_update.stock.sh | sha256sum)" = "$(sha256sum < $W/f/after.stock)" ]'
-check "opt/stdplus.ini: only AP_VER $APS -> $APP" '[ "$(diff $W/f/ini.stock $W/f/ini.full | grep -c "^[<>]")" = $EDL ] && grep -q "^AP_VER=$APP.$" $W/f/ini.full && [ "$(wc -c < $W/f/ini.stock)" = "$(wc -c < $W/f/ini.full)" ]'
+check "opt/stdplus.ini: only AP_VER $APS -> $APP (5624: also UBOOT_VER, UIMAGE_VER: the versions a real radio runs)" '[ "$(diff $W/f/ini.stock $W/f/ini.full | grep -c "^[<>]")" = $EDL ] && grep -q "^AP_VER=$APP.$" $W/f/ini.full && { [ $V = 5614 ] || { grep -q "^UBOOT_VER=uboot_1.4.1.$" $W/f/ini.full && grep -q "^UIMAGE_VER=uImage_5.1.10.$" $W/f/ini.full; }; } && [ "$(wc -c < $W/f/ini.stock)" = "$(wc -c < $W/f/ini.full)" ]'
 sed -n '/^F=${R}\/opt\/launch.sh$/,/^# Marks the radio/p' $W/install8.sh | sed '$d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > $W/f/steps8
 sed -n '/^F=${R}\/opt\/launch.sh$/,/^# --- end of the WCPTEST8 steps/p' $W/f/after.sh | sed '$d' > $W/f/stepsF
 check "the wrapper: the radio's script first (own process, status checked), then the WCPTEST8 steps word for word" 'grep -q "^/bin/sh \"\$D/after_app_update.stock.sh\"$" $W/f/after.sh && grep -q "^ST=\$?$" $W/f/after.sh && [ "$(grep -n "after_app_update.stock.sh\"$" $W/f/after.sh | cut -d: -f1)" -lt "$(grep -n "^F=" $W/f/after.sh | cut -d: -f1)" ] && [ -s $W/f/steps8 ] && cmp -s $W/f/steps8 $W/f/stepsF'
@@ -1329,7 +1331,7 @@ check "unpacking our files fails half-way (tar status 1): /opt/wcp removed again
 # script measures just below or just above what it needs (our busybox also lands on it here, in <root>/tmp).
 need=$(( $(sed -n 's/^PAYLOAD_KB=//p' $W/f/after.sh) + $(sed -n 's/^MARGIN_KB=//p' $W/f/after.sh) ))
 pay=$(sed -n 's/^PAYLOAD_KB=//p' $W/f/after.sh)
-check "space rule: needs our files (PAYLOAD_KB $pay, compressed: at least 70 % of the files' raw size) + MARGIN_KB 24576" '[ "$(sed -n "s/^MARGIN_KB=//p" $W/f/after.sh)" = 24576 ] && [ "$pay" -ge $(( $(tar -tvf $PF | grep " wcp/" | awk "{s+=\$3} END {print int(s/1024)}") * 7 / 10 )) ]'
+check "space rule: needs our files (PAYLOAD_KB $pay, compressed: at least 70 % of the files' raw size) + MARGIN_KB $MRG" '[ "$(sed -n "s/^MARGIN_KB=//p" $W/f/after.sh)" = $MRG ] && [ "$pay" -ge $(( $(tar -tvf $PF | grep " wcp/" | awk "{s+=\$3} END {print int(s/1024)}") * 7 / 10 )) ]'
 if [ -d /small ] && [ "$(df -P -k /small | awk 'NR==2 {print $2}')" -ge $((need + 16384)) ]; then
     avail() { df -P -k /small | awk 'NR==2 {print $4}'; }
     lowroot() { # $1 = root on /small, $2 = KiB the script should find above (+) or below (-) what it needs
@@ -1342,7 +1344,7 @@ if [ -d /small ] && [ "$(df -P -k /small | awk 'NR==2 {print $2}')" -ge $((need 
     check "... the reason and both numbers logged and on the stick" 'grep -q "free on the root file system: [0-9]* KiB; needed: $need KiB" /small/r.out && grep -q "NOT installed: too little room" /small/r.out && grep -q "NOT installed: too little room" /small/r/sysupdate/mntPoint/wcp-install.txt'
     lowroot /small/r 2048
     check "just enough room (2 MiB over): installed, the two lines, mark $MKF" '[ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && (cd /small/r/opt/wcp && sha256sum -c --status MANIFEST.sha256)'
-    # exactly what a real radio had free after a whole 5614 update: 31452 KiB. This root's /tmp and
+    # exactly what a real radio had free after the whole update ($FREE KiB). This root's /tmp and
     # the script's output are kept off /small, and the stand-in's two note files are there before the filling, so
     # the number the script reads is exact.
     # The runs above leave BusyBox's 3 s timeout watchdogs (the report's time limits) running from the busybox copy
@@ -1352,12 +1354,12 @@ if [ -d /small ] && [ "$(df -P -k /small | awk 'NR==2 {print $2}')" -ge $((need 
     i=0; while [ $i -lt 20 ] && grep -qs " /small/" /proc/[0-9]*/maps; do sleep 0.5; i=$((i+1)); done
     rm -rf /small/* $W/xtmp; fullroot /small/r 0; rm -rf /small/r/tmp; mkdir -p $W/xtmp; ln -s $W/xtmp /small/r/tmp
     echo ran > /small/r/stock-ran; echo 0 > /small/r/stock-saw-lines
-    dd if=/dev/zero of=/small/fill bs=1024 count=$(( $(avail) - 31452 - 64 )) 2>/dev/null
-    i=0; while [ "$(avail)" -gt 31452 ] && [ $i -lt 100 ]; do dd if=/dev/zero of=/small/pad$i bs=1024 count=4 2>/dev/null; i=$((i+1)); done
+    dd if=/dev/zero of=/small/fill bs=1024 count=$(( $(avail) - FREE - 64 )) 2>/dev/null
+    i=0; while [ "$(avail)" -gt $FREE ] && [ $i -lt 100 ]; do dd if=/dev/zero of=/small/pad$i bs=1024 count=4 2>/dev/null; i=$((i+1)); done
     env -i PATH=$BBPATH R=/small/r $SH /small/r/script/after_app_update.sh > $W/exact.out 2>&1
-    check "exactly 31452 KiB free (the owner's radio after a whole 5614 update): installed, the two lines, mark $MKF, every file whole" 'grep -q "free on the root file system: 31452 KiB; needed: $need KiB" $W/exact.out && [ $need -le 31452 ] && [ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && (cd /small/r/opt/wcp && sha256sum -c --status MANIFEST.sha256)'
+    check "exactly $FREE KiB free (the owner's radio after a whole $V update): installed, the two lines, mark $MKF, every file whole" 'grep -q "free on the root file system: $FREE KiB; needed: $need KiB" $W/exact.out && [ $need -le $FREE ] && [ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && (cd /small/r/opt/wcp && sha256sum -c --status MANIFEST.sha256)'
     left=$(avail)
-    check "... our files took $((31452 - left)) KiB there (uncompressed here; PAYLOAD_KB $pay is compressed), $left KiB stay free: at least the 24 MiB kept for the updater" '[ $left -ge 24576 ]'
+    check "... our files took $((FREE - left)) KiB there (uncompressed here; PAYLOAD_KB $pay is compressed), $left KiB stay free: at least the margin $MRG KiB kept for the updater" '[ $left -ge $MRG ]'
     if [ -n "$NATIVE" ]; then
     # an earlier install's hmiprep and hmi.patch, held only by /opt/wcpui once step b removed its /opt/wcp: the room
     # they take counts as free (scaled by their size there)
@@ -1378,15 +1380,15 @@ if [ -d /small ] && [ "$(df -P -k /small | awk 'NR==2 {print $2}')" -ge $((need 
     dd if=/dev/zero of=/small/fill bs=1024 count=$(( $(avail) - tgt - 64 )) 2>/dev/null
     i=0; while [ "$(avail)" -gt $tgt ] && [ $i -lt 100 ]; do dd if=/dev/zero of=/small/pad$i bs=1024 count=4 2>/dev/null; i=$((i+1)); done
     env -i PATH=$BBPATH R=/small/r $SH /small/r/script/after_app_update.sh > $W/uold.out 2>&1
-    check "an earlier install's hmiprep and hmi.patch (its /opt/wcp, links in /opt/wcpui): needed drops by UI_OLD_KB $uold (free between the two numbers): installed, both replaced" 'grep -q "needed: $((need - uold)) KiB (files $pay + margin 24576 - $uold for the earlier hmiprep and hmi.patch this install replaces)" $W/uold.out && [ "$(sed -n "s/.*free on the root file system: \([0-9]*\) KiB.*/\1/p" $W/uold.out | head -n 1)" -lt $need ] && [ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && cmp -s /small/r/opt/wcpui/hmiprep /small/r/opt/wcp/ui/hmiprep && cmp -s /small/r/opt/wcpui/hmi.patch /small/r/opt/wcp/ui/hmi.patch'
+    check "an earlier install's hmiprep and hmi.patch (its /opt/wcp, links in /opt/wcpui): needed drops by UI_OLD_KB $uold (free between the two numbers): installed, both replaced" 'grep -q "needed: $((need - uold)) KiB (files $pay + margin $MRG - $uold for the earlier hmiprep and hmi.patch this install replaces)" $W/uold.out && [ "$(sed -n "s/.*free on the root file system: \([0-9]*\) KiB.*/\1/p" $W/uold.out | head -n 1)" -lt $need ] && [ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && cmp -s /small/r/opt/wcpui/hmiprep /small/r/opt/wcp/ui/hmiprep && cmp -s /small/r/opt/wcpui/hmi.patch /small/r/opt/wcp/ui/hmi.patch'
     rm -rf /small/* $W/xtmp; fullroot /small/r 0; oldinst 65536 ''
     fullrun /small/r
     exp=$((uold * 131072 / unew))
-    check "... an older, smaller pair (64 KiB each): the deduction scales with their size ($exp KiB)" 'grep -q "needed: $((need - exp)) KiB (files $pay + margin 24576 - $exp for the earlier" /small/r.out && [ $exp -lt $uold ]'
+    check "... an older, smaller pair (64 KiB each): the deduction scales with their size ($exp KiB)" 'grep -q "needed: $((need - exp)) KiB (files $pay + margin $MRG - $exp for the earlier" /small/r.out && [ $exp -lt $uold ]'
     for o in hmiprep hmi.patch; do
         rm -rf /small/*; fullroot /small/r 0; oldinst 0 $o
         fullrun /small/r
-        check "... not when another name still holds $o (it would not come free): the full number" 'grep -q "needed: $need KiB (files $pay + margin 24576)$" /small/r.out'
+        check "... not when another name still holds $o (it would not come free): the full number" 'grep -q "needed: $need KiB (files $pay + margin $MRG)$" /small/r.out'
     done
     fi
     rm -rf /small/*

@@ -46,16 +46,16 @@ echo "WCPFULL: the radio's after_app_update.sh ended with status $ST"
 # an earlier install's hmiprep and hmi.patch take when only /opt/wcpui still holds them (their /opt/wcp is gone by
 # then): the native steps replace them, which frees it. That is UI_OLD_KB (this build's two, compressed) scaled by
 # their raw size against UI_NEW_RAW_B, never more than UI_OLD_KB.
-# Measured on a real radio after a whole 5614 update: 31452 KiB free.
-# The margin (24 MiB) is for the updater itself at every later update while our files are there: it copies its own
-# programs and libraries to /sysupdate/backup on this same file system before it unpacks anything (about 15 MiB
-# counted in the emulator's root, plus about 2.7 MiB if the radio's libQtCore is a real file there; the radio's own
-# /lib is not known), and writes the coding and its flags after this script. The rest is slack for what is not known.
+# Measured on a real radio after the whole update: 5614 31452 KiB free, 5624 26752 KiB.
+# The margin (5614 24 MiB, 5624 20 MiB) is for the updater itself at every later update while our files are there:
+# it copies its own programs and libraries to /sysupdate/backup on this same file system before it unpacks anything
+# (about 15 MiB counted in the emulator's root, plus about 2.7 MiB if the radio's libQtCore is a real file there; the
+# radio's own /lib is not known), and writes the coding and its flags after this script. The rest is slack.
 BUILD=@BUILD@
 PAYLOAD_KB=@PAYLOAD_KB@
 UI_OLD_KB=@UI_OLD_KB@
 UI_NEW_RAW_B=@UI_NEW_RAW_B@
-MARGIN_KB=24576
+MARGIN_KB=@MARGIN_KB@
 BB_SHA=@BUSYBOX_SHA256@
 P_MAN_SHA=@MANIFEST_SHA256@
 P_MAN_LINES=@MANIFEST_LINES@
@@ -561,7 +561,7 @@ if [ -f ${R}/pss2/wcp/settings ]; then say "settings page store (/pss2/wcp/setti
 # SHA-256 checked, the undo data made and PROVEN (the changed file + undo = VW's 5614 file again), kept twice
 # (/opt/wcpui/hmi.undo, /pss2/wcpui/hmi.undo), the changed file written as /opt/hmi.wcp-part, fsync, read back = the
 # patch's result line, the record /opt/wcpui/hmi.rec, then the rename over /opt/hmi and sync; any error: /opt/hmi
-# untouched. Time limit N_LIM s (killed: the .part removed). Afterwards the 24 MiB margin for VW's later updates must
+# untouched. Time limit N_LIM s (killed: the .part removed). Afterwards the margin for VW's later updates must
 # still hold (df >= MARGIN_KB), else VW's hmi goes back (hmiprep apply with the switch off) and native stays off.
 N_LIM=180
 N_DONE=; N_TRIED=
@@ -597,7 +597,7 @@ native_steps() {
         fi
         rm -f "$US/nativeui"; sync
         _na=$(n_apply)
-        say "native screen NOT kept: flash would stay below the 24 MiB margin (free $_naf KiB): VW's hmi put back: $_na; flash now: $(n_flash)"
+        say "native screen NOT kept: flash would stay below the margin of $MARGIN_KB KiB (free $_naf KiB): VW's hmi put back: $_na; flash now: $(n_flash)"
     else
         say "native screen: VW's /opt/hmi NOT changed (stays VW's file): ${_na:-the flash job gave no answer (time limit $N_LIM s?)}"
     fi
