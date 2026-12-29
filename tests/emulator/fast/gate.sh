@@ -180,7 +180,7 @@ lane2() {
     if [ -n "$NATIVE" ]; then
         seeded s10a 2 n38-restore native-restore.steps
         seeded s10c 2 n38-killed native-killed.steps
-        seeded never-drew 2 n38-nv native-restore.steps --opt case=nv
+        seeded never-drew 2 n38-nv native.steps --opt case=nv
     fi
 }
 

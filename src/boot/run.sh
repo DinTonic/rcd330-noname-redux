@@ -120,17 +120,11 @@ plog() {
 # 63 s) had no GPU line and the display at 2. So: the GPU line with a count, or the display at 20 or more (backup), or
 # /tmp/wcp-hmi-up (the emulator's test kit: no GPU there).
 # /pss2/wcp/hmi = "<state> <boot> up=<s> <how>": start (the watcher's start), up (graphics seen), stuck (none by HMIT s;
-# taken back to up as soon as they come, however late), stuck2 (the same in the start right after a "stuck" one),
-# safe-start / safe-up / safe-stuck (in a safe start).
-# Safe start (only after two "stuck" starts in a row, record "stuck2"; each went off while hmi still showed
-# nothing, e.g. switched off after ~20 s of splash) -> this start runs stock: no bind (plug-in, connect_mgr
-# filter, CarPlay start in order), no race poller, no wireless. A safe start never makes the next one safe. A start cut
-# before HMIT s ("start") and a drive ("up") never trigger it, so a normal switch-off changes nothing. Cost: two starts
-# in a row woken with the screen off that go off again without the screen coming on (after HMIT s) make the next start
-# stock once.
+# taken back to up as soon as they come, however late). Logged only: nothing follows from a stuck start (a radio woken
+# with the screen off shows nothing either); the way back from a screen that stays dark is the card wcp-rescue.
 HMIF=$P2/hmi
 HMIT=${WHMIT:-18}
-HMID=; HMIST=; SAFE=; HMIWHY=; HMIPREV=
+HMID=; HMIST=; HMIWHY=
 hmigfx() {
     [ -f ${R}/tmp/wcp-hmi-up ] && { HMIWHY="/tmp/wcp-hmi-up"; return 0; }
     _hg=; _hd=
@@ -142,7 +136,7 @@ hmigfx() {
     return 1
 }
 # (no sync call: /pss2 is mounted "sync" on the radio, so the record is on flash when mv returns)
-hmiset() { mkdir -p $P2 2>/dev/null; echo "${SAFE:+safe-}$1 $ID8 up=$(upt) $2" > $HMIF.new 2>/dev/null && mv $HMIF.new $HMIF 2>/dev/null; }
+hmiset() { mkdir -p $P2 2>/dev/null; echo "$1 $ID8 up=$(upt) $2" > $HMIF.new 2>/dev/null && mv $HMIF.new $HMIF 2>/dev/null; }
 # (read only) a slow start: what every program is doing, into $NML/hmi-slow.txt (log page: radio/hmi-slow.txt; the
 # newest ~16 KiB kept). The core's split (idle and iowait apart), then per process: pid name state CPU-ticks wait
 # point; hmi's threads one by one.
@@ -189,9 +183,9 @@ hmiw() {
     elif [ -n "$HMIST" ] && [ $HMISN = 1 ] && [ "$_hu" -ge $((HMIT + 15)) ]; then
         hmisnap   # (a second look while it still waits)
     elif [ -z "$HMIST" ] && [ "$_hu" -ge $HMIT ]; then
-        HMIST=1; hmiset stuck${HMIPREV:+2} "no GPU line, display interrupts under 20"
+        HMIST=1; hmiset stuck "no GPU line, display interrupts under 20"
         hmisnap
-        plog "no sign of hmi's graphics by $HMIT s (no GPU line, display interrupts under 20): marked stuck$(if [ -n "$SAFE" ]; then echo " (in a safe start: the next start is normal all the same)"; elif [ -n "$HMIPREV" ]; then echo "; the second stuck start in a row (stuck2): the next start runs stock (safe start) unless they still come in this start (with the screen off, only once it is switched on)"; else echo "; one stuck start alone changes nothing: only a second one in a row makes the start after it stock (safe start)"; fi)"
+        plog "no sign of hmi's graphics by $HMIT s (no GPU line, display interrupts under 20): marked stuck (logged only; the screen may be off)"
     fi
 }
 # the core's time since boot from /proc/stat's cpu line (built-ins): CPT all of it, CPI idle + iowait, in ticks;
@@ -1460,7 +1454,7 @@ h0s() { _hu=; read _hu _hx < ${R}/proc/uptime; say "== H0 ${_hu:-?} $*"; }
 h0cpu() { cpusnap; H0C="$H0C $1=$CPT/$CPI"; [ -z "$H0CT" ] || H0C="$H0C (busy $(( (CPT - H0CT - CPI + H0CI) * 100 / (CPT - H0CT + (CPT == H0CT)) ))% since the last)"; H0CT=$CPT; H0CI=$CPI; }   # (cpusnap: all ticks/idle+iowait)
 H0C=; H0CT=; H0CI=
 # ---- the early dongle start: "run.sh early", started by the watcher in the
-# background right after its root write window, in normal mode with the dongle on USB (not in a safe start, not with
+# background right after its root write window, in normal mode with the dongle on USB (not with
 # wcp-earlydongle-off stored). It loads the drivers, brings wlan0 up and loads the Bluetooth
 # firmware while the handler sets itself up; the handler then finds them ready. Every file is checked exactly as the
 # handler checks it (fcheck, arch_bg above: the same functions, in its own folder /tmp/wcp/early, so nothing of the
@@ -1551,10 +1545,10 @@ emain() {
     eend ok
 }
 # the watcher, right after its root write window: the early dongle start in the background, only in normal mode with the
-# dongle on USB now (none = nothing: a later dongle takes the handler's path), not in a safe start, not with
+# dongle on USB now (none = nothing: a later dongle takes the handler's path), not with
 # wcp-earlydongle-off stored (the way back: the handler alone starts the dongle)
 estart() {
-    [ -n "$NM" ] && [ -z "$SAFE" ] || return 0
+    [ -n "$NM" ] || return 0
     [ -f $NMO/wcp-earlydongle-off ] && { ESTW="off (wcp-earlydongle-off)"; return 0; }
     nmon && nmdongle || return 0
     _m=; while read _d _mp _t _r; do [ "$_mp" = "$T" ] && [ "$_t" = tmpfs ] && _m=1; done < ${R}/proc/mounts
@@ -1584,29 +1578,17 @@ if [ "$1" != normal ]; then
     # This boot's start: the plug-in bound first (boot.sh, before the radio starts carplayd, about 5 s later), then one
     # write window on the root file system: the history lines, last-boot, the end of the window.
     BIND=; MSG=; U0=$(upt); R0=$(rootopt)
-    # the previous start's hmi record (/pss2/wcp/hmi, see hmiw): "stuck2" -> this start is a safe start (stock);
-    # a single "stuck" only makes a second one in this start "stuck2"
+    # the previous start's hmi record (/pss2/wcp/hmi, see hmiw): logged only
     _hp=; _hi=; _hr=; { read -r _hp _hi _hr < $HMIF; } 2>/dev/null
-    # ("stuck" is written at HMIT s without a sign of hmi's graphics and taken back as soon as they come, so only a start
-    #  that went off while hmi still showed nothing leaves it (e.g. switched off after ~20 s of splash). A start cut
-    #  before HMIT s leaves "start" and changes nothing; a drive leaves "up", so a normal switch-off never triggers it.)
     # (only where /pss2/wcp is in use, as on every radio with WCPFULL installed: the test kit's plain starts keep none)
     if [ ! -d $P2 ]; then HMID=off
-    elif [ "$_hi" = "$ID8" ]; then
-        case "$_hp" in safe-*) SAFE=1 ;; esac; HMID=seen
-    else
-        # a safe start only after 2 "stuck" starts in a row ("stuck2"): one start woken with
-        # the screen off that goes off dark after HMIT s does not cost the next drive its wireless. After a single
-        # real hang the next start is a normal one again.
-        case "$_hp" in stuck2) SAFE=1 ;; stuck) HMIPREV=1 ;; esac
-        hmiset start "watcher pid $$"; HMILOG=1   # (its log lines after the bind: the bind comes first)
+    elif [ "$_hi" = "$ID8" ]; then HMID=seen
+    else hmiset start "watcher pid $$"; HMILOG=1   # (its log lines after the bind: the bind comes first)
     fi
     # normal mode: the bind, every start (no fail-safe counter; normal mode never turns itself off; on unless
     # /pss2/wcp/mode says off)
     NM=; NMOFF=; NMRAN=
-    if [ -n "$SAFE" ]; then
-        MSG="safe start (hmi showed no graphics in the previous start, $_hi): nothing bound, no wireless in this start; normal again from the next start"
-    elif nmon; then
+    if nmon; then
         NM=1; BIND=1
         sh $M/boot.sh bind < /dev/null > /dev/null 2>&1
         _t0b=$(upt)
@@ -1620,7 +1602,6 @@ if [ "$1" != normal ]; then
     rm -f $P2/normal-starts 2>/dev/null   # (an older build's fail-safe counter)
     if [ -n "${HMILOG:-}" ]; then
         plog "radio's paired-device list: $(btplist); previous start's hmi: ${_hp:-no record}${_hi:+ ($_hi $_hr)}"
-        [ -z "$SAFE" ] || plog "SAFE START: hmi showed no graphics in the previous start ($_hp $_hi $_hr): this start runs stock (no plug-in, no connect_mgr filter, no CarPlay start in order, no wireless); the next start is normal again"
     fi
     HUP=$U0; hline "start: $(mark); watcher pid $$; launch.sh $(lines); free RAM $(memfree) KiB; root $R0; /pss2/wcp $(pss2w)"; HUP=
     if wopen; then
@@ -1645,7 +1626,7 @@ if [ "$1" != normal ]; then
     # (off the radio, R set: only with WRACE=1, the rehearsal's own checks)
     # hmi's graphics watched once a second in the background (the handler runs inside this loop for the whole drive)
     { [ -z "$R" ] || [ "${WHMIW:-}" = 1 ]; } && ( while [ -z "$HMID" ]; do hmiw; [ -n "$HMID" ] && break; if [ -z "$HMIST" ]; then sleep 1; else sleep 3; fi; done ) < /dev/null > /dev/null 2>&1 &
-    rup; [ -z "$SAFE" ] && [ $RU -lt 9000 ] && [ ! -f $RACEF ] && { [ -z "$R" ] || [ "${WRACE:-}" = 1 ]; } && { racew < /dev/null > /dev/null 2>&1 & }
+    rup; [ $RU -lt 9000 ] && [ ! -f $RACEF ] && { [ -z "$R" ] || [ "${WRACE:-}" = 1 ]; } && { racew < /dev/null > /dev/null 2>&1 & }
     # the SD card's watcher (the radio's race_daemon, ~5 % CPU while a card is in) polls once a second instead of
     # ten times: wcp-racecalm (src/wcp-racecalm) changes its running copies only, after checking every word around the
     # change; normal mode, once per start, in the background (wcp-racecalm itself still honours a card file
@@ -1653,7 +1634,7 @@ if [ "$1" != normal ]; then
     # wcp-racecalm is a name of ui/hmiprep (wcp-multi, src/wcp-multi): run through a link of that name in RAM
     # (our RAM disk, or the radio's /tmp without one)
     _rcl=$T/wcp-racecalm; [ -d $T ] || _rcl=${R}/tmp/wcp-racecalm
-    [ -n "$NM" ] && [ -z "$SAFE" ] && [ -z "$R" ] && [ -x $M/ui/hmiprep ] && ln -sf $M/ui/hmiprep $_rcl 2>/dev/null && { _rc=$($_rcl --wait 30 --state $T/racecalm.done 2>&1); plog "race_daemon: $(echo $_rc)"; } < /dev/null > /dev/null 2>&1 &
+    [ -n "$NM" ] && [ -z "$R" ] && [ -x $M/ui/hmiprep ] && ln -sf $M/ui/hmiprep $_rcl 2>/dev/null && { _rc=$($_rcl --wait 30 --state $T/racecalm.done 2>&1); plog "race_daemon: $(echo $_rc)"; } < /dev/null > /dev/null 2>&1 &
     # no power-mode logger (a VMF group-12 listener from ~7 s was a suspect of the splash hang)
     # The cards (cable CarPlay audio cuts every ~10 s with a card in were seen and are under investigation): a
     # card's files are looked at only at the watcher's start, when the SD card lines of /proc/mounts change (device,
@@ -2329,7 +2310,6 @@ nativeline() {
             say "!! native screen: restore impossible: ${_nl#*start: }" ;;
         *"(patched) from flash although"*) NATIVE=link; _nw="changed hmi (VW's wanted, its RAM copy was late; the next start tries again)" ;;
         *"(patched)"*) NATIVE=link; _nw="changed hmi from flash (link$($B grep -q 'var=left-out' ${R}/opt/wcpui/hmi.rec 2>/dev/null && echo '; Phones list off: wcp-list-off'))" ;;
-        *"rebuilt in RAM"*"for this start only"*) _nw="VW's hmi rebuilt in RAM for this start only (the native screen never drew in the last starts; it stays on flash and runs again next start)" ;;
         *"rebuilt in RAM"*) _nw="VW's hmi rebuilt in RAM from the changed file + undo (VW's own screen, no buttons of ours); VW's file goes back onto the flash" ;;
         *) _nw="VW's hmi (VW's own screen, no buttons of ours)" ;;
     esac
@@ -3404,8 +3384,8 @@ wtick() { # $1 = seconds since the last call; built-ins only, except when someth
 }
 # ---- dongle replug (without it, after a replug nothing comes back: hostapd flaps on the new wlan0 and the new
 # hci0 has no firmware). The dongle pulled out during the test stops what runs on it: wcpd (a wireless session ends
-# cleanly, as at the test's end), hostapd and udhcpd. Once it is back (wlan0 and hci0 both there for 2 s;
-# only one of them: after 12 s) the same start as at the test's start runs again (dongle_up): Bluetooth
+# cleanly, as at the test's end), hostapd and udhcpd. Once it is back (wlan0 and hci0 both there and the same 1 s
+# later; only one of them: after 12 s) the same start as at the test's start runs again (dongle_up): Bluetooth
 # firmware, access point, address server, wcpd (which reads its pairing from /pss2/wcp and calls the known phone
 # itself). A dongle plugged in only during the test (none at its start) is started the same way. The drivers stay
 # loaded (never rmmod); the driver CD (cdscan) and connect_mgr's view of the dongle (wcpcm, by its ID) need nothing
@@ -3439,10 +3419,9 @@ replug() { # $1 = seconds since the last call
         return 0
     fi
     if [ "$DNOW" != "$RLAST" ]; then
-        # one interface there, now both (the driver finished its second one): one 1 s
-        # re-check here instead of a tick plus the 2 s window; nn -> yy in one step keeps the full window
+        # both there now: one 1 s re-check here instead of further ticks
         case "${RLAST%%:*}:${DNOW%%:*}" in
-            yn:yy|ny:yy) _dn=$DNOW; sleep 1; dnow; RLAST=$DNOW; RSEEN=0; [ "$DNOW" = "$_dn" ] || return 0; RSEEN=2 ;;
+            yn:yy|ny:yy|nn:yy) _dn=$DNOW; sleep 1; dnow; RLAST=$DNOW; RSEEN=0; [ "$DNOW" = "$_dn" ] || return 0; RSEEN=2 ;;
             *) RLAST=$DNOW; RSEEN=0; return 0 ;;
         esac
     fi
@@ -4402,17 +4381,19 @@ while [ $n -lt ${ROUNDS:-100000} ]; do
     tk=$TICK; [ $tk -le $st ] || tk=$st
     s=0
     while [ $s -lt $st ]; do
-        if [ -n "$UIH" ]; then rsleep $tk uitick; else fsleep $tk; fi; s=$((s+tk))
+        # the dongle out after the replug check's stop: a look every second for a minute, so it starts soon when back
+        RPTK=$tk; if [ -n "$RPEND" ]; then upti; [ $((UPI - RPEND)) -ge 60 ] || RPTK=1; fi
+        if [ -n "$UIH" ]; then rsleep $RPTK uitick; else fsleep $RPTK; fi; s=$((s+RPTK))
 
-        sesstick $tk
-        power_tick $tk
-        pmtick $tk
-        wake_tick $tk
-        wtick $tk
-        gone; btvis; ap_tick $tk
+        sesstick $RPTK
+        power_tick $RPTK
+        pmtick $RPTK
+        wake_tick $RPTK
+        wtick $RPTK
+        gone; btvis; ap_tick $RPTK
         nmsess
         sesstick 0
-        latetick $tk
+        latetick $RPTK
         nwtick
         # the last drive's logs at standby, once the session is over
         [ "$PSTATE" = standby ] && [ -z "$LDDONE" ] && [ ! -e $T/wireless-session ] && lastdrive

@@ -588,6 +588,8 @@ pub struct Stats {
     /// keep-awake's latest answer: its arrival (ns after `start` + 1; 0 = none) and round trip in ms.
     pub ka_ans_ns: AtomicU64,
     pub ka_ans_rtt: AtomicU64,
+    /// frame gap histograms (gaps.rs)
+    pub gaps: super::gaps::GapCounters,
 }
 
 /// (why does the iPhone send fewer frames on heavy content: ~49 fps against 60 on light content, seen on a real radio)
@@ -723,6 +725,8 @@ pub struct FrameTiming {
     /// ns after `Stats::start` + 1 when the last touch report went to the iPhone (0 = none yet), and its round trip
     pub last_touch_ns: AtomicU64,
     pub last_rtt_ns: AtomicU64,
+    /// the first touch report since the screen thread's last video frame (same clock, 0 = none), for gaps.rs
+    pub first_touch_ns: AtomicU64,
     pub own_sum_ns: AtomicU64,
     pub arr_sum_ns: AtomicU64,
     pub no_time: AtomicU64,
@@ -1038,6 +1042,7 @@ impl Default for Stats {
             ka_last_ns: z(),
             ka_ans_ns: z(),
             ka_ans_rtt: z(),
+            gaps: Default::default(),
         }
     }
 }
@@ -1423,6 +1428,11 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
         // message handled in between (emulator: a 167-byte one 1-2 ms before the frame) does not count as ours
         let mut t_vdone: Option<Instant> = None;
         let mut last8 = [0u8; 8];
+        // gap histograms (gaps.rs): per-stream state; the last write to the radio and its frame time
+        let mut gtrack = super::gaps::Track::default();
+        let mut t_last_write: Option<Instant> = None;
+        let mut last_written_t: Option<u64> = None;
+        let mut t_prev_tn = 0u64;
         {
             use std::os::fd::AsRawFd;
             stats.screen_fd.store(phone.as_raw_fd(), Ordering::Relaxed);
@@ -1453,6 +1463,15 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
             if video {
                 // the first headers in hex: which bytes hold the iPhone's frame time (`FrameTiming`)
                 let own_t = header_time_ns(&hdr);
+                // the first touch since the last frame, counted when the screen was still before it (a frame over
+                // 1 s later is no answer to it)
+                let ft = stats.timing.first_touch_ns.swap(0, Ordering::Relaxed);
+                let tn_now = ns(t_in.saturating_duration_since(stats.start));
+                if ft != 0 && last_video.is_some() && ft - 1 >= t_prev_tn + super::gaps::TOUCH_IDLE_NS && ft - 1 <= tn_now
+                    && tn_now - (ft - 1) <= 1_000_000_000 {
+                    stats.gaps.touch(tn_now - (ft - 1));
+                }
+                t_prev_tn = tn_now;
                 if hdr_logged < 3 {
                     hdr_logged += 1;
                     slog(&mut sc, &format!("screen: video frame header {hdr_logged} (bytes 0..32): {}", hdr[..32].iter().map(|b| format!("{b:02x}")).collect::<String>()));
@@ -1473,6 +1492,7 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
                         let bytes_1s = recent.add(tn, 128 + size as u64);
                         let touch = stats.timing.last_touch_ns.load(Ordering::Relaxed);
                         let visible = bytes_1s >= MOTION_BPS || (touch != 0 && touch - 1 + 1_000_000_000 >= tn);
+                        stats.gaps.arrival(&mut gtrack, gap, own, size, busy_prev, visible);
                         // (last_touch_ns is +1 ns so that 0 means none: the same clock)
                         for l in pauses.frame(tn, gap, own, &last8, &hdr[8..16], stats.timing.last_touch_ns.load(Ordering::Relaxed), stats.timing.last_rtt_ns.load(Ordering::Relaxed)) {
                             slog(&mut sc, &l);
@@ -1553,6 +1573,13 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
                         }
                         if ok {
                             stats.screen_out.fetch_add(1, Ordering::Relaxed);
+                            // the radio side: our hand-off, write spacing, and the frame time step it carries
+                            let wgap = t_last_write.map(|p| ns(t_done.saturating_duration_since(p)));
+                            let pt = header_time_ns(&out[..]);
+                            let step = match (pt, last_written_t) { (Some(a), Some(b)) if a > b && a - b < 10_000_000_000 => Some(a - b), _ => None };
+                            stats.gaps.written(ns(t_done.saturating_duration_since(t_in)), wgap, step, out.get(8..16) == hdr.get(8..16));
+                            t_last_write = Some(t_done);
+                            last_written_t = pt;
                         }
                     }
                     if let Some(c) = sc.as_mut() {

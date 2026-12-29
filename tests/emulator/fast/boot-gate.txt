@@ -41,8 +41,8 @@ What the gate covers:
        normal                                           b c d (start with and without the dongle, no card, wcp-off,
                                                         nativeui-off/stockhmi, wcp-rescue)
        verify                                           c f (the stat record never lets a changed module through)
-       safestart                                        b c e g (safe start after two stuck starts, no restart while
-                                                        hmi shows nothing)
+       safestart                                        b c e g (nothing follows from stuck starts, no restart
+                                                        while hmi shows nothing)
      Only when their code changed since the last passing rehearsal that ran them (stamps in
      build/rehearse-stamps.txt; no stamp = run; a changed tests/rehearse.sh runs all three):
        net    (RNET=1 forces)    safestart's race poller and safety net, the watcher's waits, the start order:
@@ -124,14 +124,12 @@ What the gate covers:
    4     $E run $F/boot.steps --no-snapshot --opt cpdelay=5                         c g  (the lost carplay_App race)
    5     $E run $F/hmi-stuck.steps --no-snapshot                                    c
    6     $E run $F/update-menu.steps --no-snapshot --opt stick=update               d
-   7     rm -rf $S/ss && sh $F/seeds.sh safe-start $S/ss && $E run $F/safe-start.steps --no-snapshot --opt extra=$S/ss
-                                                                                    b c
 
    A step that fails for the first time may be the step's text, not the build: read the console log before changing
    code. Checks marked --warn in a suite only note a WARN until their first run shows they read right; the gate suites
    have no --warn check left, and a new --warn needs a written reason beside it.
-   What the suites check beyond the main menu (hard checks): bt alive (one live process, not a zombie; also in the
-   safe start), connect_mgr alive with wcpcm mapped in normal mode, the shutdown pass with status 0 exactly (step 3
+   What the suites check beyond the main menu (hard checks): bt alive (one live process, not a zombie),
+   connect_mgr alive with wcpcm mapped in normal mode, the shutdown pass with status 0 exactly (step 3
    only; SKIP with cpdelay=5), the watcher count skips run.sh's own subshells (same command line, parent run.sh) and
    zombies (the emulator's init does not reap orphans, so an unreaped "[launch.sh]" is expected); the native
    suites read this boot's line in /pss2/wcpui/hmi-history; update-menu: no flag.ini before

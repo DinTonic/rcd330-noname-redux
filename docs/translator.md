@@ -150,6 +150,70 @@ A `stat` line: `fps_in`/`fps_out` (frames in and out), `drop`, `mbit`, `rewrap_u
 `/feedback` count (`fb`), CPU of the radio, `wcpd` and `carplayd`, and the load. A frozen stream shows `fps_in=0`
 lines, because the reporter runs on its own clock.
 
+### Gap lines
+
+Histograms of the time between video frames, to tell why wireless video is less smooth than cable. They count every
+frame (no line cap) and use fixed bins, so they do not depend on one threshold as the `hitch` lines do.
+
+Bins, the same in every line, written `a/b/c/...`:
+
+| Bins | Edges |
+|---|---|
+| gap (`arr_*`, `own_*`, `afterbig_*`, `afterlate_own`, `wgap`, `dstep`) | <25, 25-40, 40-48, 48-56, 56-70, 70-100, >=100 ms |
+| signed difference (`lag_*`, `ptsw`) | <-10, -10..-3, -3..3, 3..10, 10..20, 20..35, >=35 ms |
+| `hand` | <0.5, 0.5-1, 1-2, 2-4, 4-8, 8-16, >=16 ms |
+| `touch` | <10, 10-20, 20-35, 35-50, 50-100, >=100 ms |
+| `lead` (plug-in) | <0, 0-10, 10-25, 25-50, 50-75, 75-100, >=100 ms |
+
+Size classes by the frame's bytes: `_s` under 10 KB, `_m` 10-30 KB, `_b` 30 KB or more.
+
+`translate.log`, wireless only, `gaps.rs` (values below made up):
+
+- `gaps: t=120 n=598 arr_s=... arr_m=... arr_b=... own_s=... own_none=0 lag_s=... afterbig_arr=... afterbig_own=...
+  afterlate_own=... touch=... out=598 hand=... wgap=... ptsw=... pts_changed=0`, every 10 s with frames.
+  - `n`: frames read from the iPhone, after the first of each stream.
+  - `arr_*`: arrival gap at wcpd, by the size of the frame that ends the gap.
+  - `own_*`: the iPhone's own gap, from the frame time in the header (bytes 8..16). `own_none`: frames without a
+    usable time.
+  - `lag_*`: arrival gap minus own gap. Around 0 = arrived as made. Positive = made on time, arrived late. Negative =
+    caught up after a late one.
+  - `afterbig_arr` / `afterbig_own`: the frame after a 30 KB+ frame. Long own gaps here, against `own_*`, point at the
+    iPhone holding back after a big frame (back-pressure), not at "nothing to draw".
+  - `afterlate_own`: the own gap of the frame after one that arrived 10 ms or more late (the same question).
+  - `touch`: from a touch report sent on a still screen (no frame for 50 ms) to the first frame after it.
+  - `out`, `hand`: frames written to the radio, and our hand-off per frame (read in to written).
+  - `wgap`: gaps between our writes to the radio.
+  - `ptsw`: frame time step minus write gap, over written frames. The radio gets the iPhone's frame time in the header
+    unchanged (it is not rewritten; `pts_changed` checks that per frame). The radio maps it to its own clock through
+    the timing exchange, which goes to the iPhone. So uneven `ptsw` = frames written to the radio at a different
+    spacing than they were made.
+- `gaps total: n=... (the same fields)`, at the session's end.
+- `gapsum: gaps from 40 ms: 48 of 9000 frames: made_late=30 arrived_late=15 (s/m/b 12/2/1) ours=1 unknown=2; in
+  motion 20: ...; pts to the radio = the iPhone's frame times, changed 0`, at the session's end. Each gap of 40 ms or
+  more gets one cause, checked in this order:
+  1. `unknown`: no frame time.
+  2. `made_late`: arrival gap within 10 ms of the iPhone's own gap. The iPhone made no frame sooner.
+  3. `ours`: we were busy with the previous frame for at least half the lateness.
+  4. `arrived_late`: made on time, arrived late. This is Wi-Fi or the iPhone's sending (the `hitch` lines' TCP
+     verdicts tell those apart). Split by frame size.
+
+  "In motion" uses the same test as the `hitch` lines.
+
+`screen.log` (card `wcp-screen.txt`), cable AND wireless, from the device plug-in's counter in `carplayd`
+(`src/plugin/wcpdev.c`). The existing `screen ...` lines are unchanged.
+
+- `sgaps cable n=600 arr_s=... arr_m=... arr_b=... lead=... dstep=... dback=0 nolead=3`, every 10 s with frames and at
+  each run end. `arr_*` is the gap between frames handed to the radio's player (`CarPlayScreenProcessData`), with
+  the same bins and size classes as `gaps:`. This lets cable and wireless be compared directly.
+- `sgaps <src> total so-far ...` at each pause (3 s without frames), and `sgaps <src> total session ...` at the
+  session's end (`ActivateNetwork` off). These totals are counted over the session's runs. The gap across a pause is
+  not counted.
+- `lead`: the 64-bit value passed with each frame. We take it to be ns until display. That meaning is assumed, not
+  established. `nolead`: frames where it was 0.
+- `dstep`: the step of the display time it implies (hand-over time + lead) between two frames that both had one.
+  `dback`: steps that went backwards. Even `arr_*` with uneven `dstep` would mean judder from the time stamps, not
+  from late frames.
+
 ## Code layout (`src/wcpd/src/translate/`)
 
 | File | What |
@@ -164,6 +228,7 @@ lines, because the reporter runs on its own clock.
 | `rtsp.rs`, `plist.rs` | Message and binary-plist codecs |
 | `vmf.rs` | The radio side over VMF, the flag file, the VMF log |
 | `stats.rs` | The timing and frame-rate lines |
+| `gaps.rs` | The frame gap histograms (`gaps:`, `gaps total:`, `gapsum:`) |
 | `audio.rs`, `audio_session.rs`, `transcode.rs`, `codec.rs` | The audio presets, the stream mapping, the decode/encode paths, the FFmpeg/libopus wrapper |
 
 `hap.rs` (pairing) is shared with the rest of `wcpd` and is not changed by the translator.

@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 /// Read the Wi-Fi driver's station table every this many lines (it is walked without a lock in the driver).
 const WIFI_EVERY: u64 = 5;
+/// One `gaps:` line per this many seconds (gaps.rs).
+const GAPS_SECS: u64 = 10;
 /// The reporter checks `alive` this often (the translator's threads stop within 500 ms).
 const SLICE: Duration = Duration::from_millis(200);
 /// The screen thread's current wait is shown (`now=`) once it has lasted this long (normal frames take ms).
@@ -856,6 +858,9 @@ pub fn spawn(id: u64, root: PathBuf, iface: String, every: Duration, stats: Arc<
         };
         // off with the per-hitch log (card wcp-nohitchlog: WCP_HITCHLOG=0)
         let heavy_on = std::env::var("WCP_HITCHLOG").as_deref() != Ok("0");
+        // a `gaps:` line every GAPS_SECS (gaps.rs)
+        let gaps_every = (GAPS_SECS * 1000 / (every.as_millis() as u64).max(1)).max(1);
+        let mut ticks = 0u64;
         while alive.load(Ordering::Relaxed) {
             let now = Instant::now();
             if now < next {
@@ -868,6 +873,12 @@ pub fn spawn(id: u64, root: PathBuf, iface: String, every: Duration, stats: Arc<
             }
             let k = s.tick(&stats);
             super::log_file(&format!("[{id}] {}", format_tick(&k)));
+            ticks += 1;
+            if ticks % gaps_every == 0 {
+                if let Some(l) = stats.gaps.take_line(k.t) {
+                    super::log_file(&format!("[{id}] {l}"));
+                }
+            }
             let (n, frames) = stats.ring.since(ring_at);
             ring_at = n;
             let fps = if k.secs > 0.0 { (k.d.frames + k.d.bad) as f64 / k.secs } else { 99.0 };
@@ -891,6 +902,12 @@ pub fn spawn(id: u64, root: PathBuf, iface: String, every: Duration, stats: Arc<
             }
         }
         burst_out(&mut burst, &mut bursts_logged);
+        // the gap histograms: the last window, the session's totals and attribution
+        if let Some(l) = stats.gaps.take_line(stats.start.elapsed().as_secs_f64()) {
+            super::log_file(&format!("[{id}] {l}"));
+        }
+        super::log(&format!("[{id}] {}", stats.gaps.total_line()));
+        super::log(&format!("[{id}] {}", stats.gaps.sum_line()));
         if heavy_n > 0 {
             super::log(&format!("[{id}] stat: heavy scrolling (fps_in under {HEAVY_FPS:.0} at over {HEAVY_MBIT:.0} Mbit/s) in {heavy_n} interval(s), {heavy_logged} logged, {bursts_logged} burst line(s)"));
         }

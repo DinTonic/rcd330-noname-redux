@@ -50,6 +50,9 @@
  * already pointing at it, this file pinned in memory. Any doubt: no counter (one line in the plug-in log).
  * On by default (although it puts our code into the stock cable path). Off: screenfps=0 here, or
  * the card file wcp-noscreenfps stored with wcp-normal (/pss2/wcp/opts).
+ * The same counter keeps gap histograms (lines "sgaps ...", every 10 s with frames and as totals at each run end
+ * and the session end; docs/translator.md "Gap lines"): arrival gaps by frame size, the lead time value, and the
+ * step of the display time it implies (frame time + lead). Same bins as wcpd's "gaps:" lines.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -977,7 +980,7 @@ static uint64_t mono_us(void) /* raw syscall: the radio's glibc 2.13 keeps clock
 
 static void slog(const char *fmt, ...) /* one line to SCREEN_LOG (RAM), no fsync */
 {
-    char line[320];
+    char line[448];
     long t = uptime_cs();
     int n = snprintf(line, sizeof line, "%ld.%02ld ", t / 100, t % 100);
     va_list ap;
@@ -1005,6 +1008,111 @@ static uint32_t fps10(uint64_t n, uint64_t d) { return d ? (uint32_t)((n * 10000
 
 static void tf_window(uint64_t d_us); /* touch counters and carplayd's thread CPU, wireless only */
 
+/* gap histograms (slock held). Gap bins <25, 25-40, 40-48, 48-56, 56-70, 70-100, >=100 ms; size classes
+ * s <10 KB, m 10-30 KB, b >=30 KB; lead bins <0, 0-10, 10-25, 25-50, 50-75, 75-100, >=100 ms. The lead value is
+ * taken as ns until display (assumed, not established); dstep = the step of frame time + lead between two frames
+ * that both had one, dback = such steps that went backwards. */
+#define SG_N 7
+#ifndef SG_WINS
+#define SG_WINS 5 /* 2-s windows per line */
+#endif
+struct sgc {
+    uint32_t n, nolead, dback;
+    uint32_t arr[3][SG_N], lead[SG_N], dstep[SG_N];
+};
+static struct sgc sg_w, sg_t;       /* this line's counts, the session's */
+static const char *sg_src;          /* the source the session's counts belong to */
+static uint32_t sg_wins;            /* windows in sg_w */
+static uint64_t sg_pt0;             /* previous frame of the run: its time (us) and lead (ns, 0 = none) */
+static uint64_t sg_plead;
+static const uint32_t sg_gap_us[SG_N - 1] = {25000, 40000, 48000, 56000, 70000, 100000};
+static const int64_t sg_lead_us[SG_N - 1] = {0, 10000, 25000, 50000, 75000, 100000};
+
+static unsigned sg_gap_bin(uint64_t us)
+{
+    unsigned i = 0;
+    while (i < SG_N - 1 && us >= sg_gap_us[i])
+        i++;
+    return i;
+}
+
+static unsigned sg_lead_bin(int64_t us)
+{
+    unsigned i = 0;
+    while (i < SG_N - 1 && us >= sg_lead_us[i])
+        i++;
+    return i;
+}
+
+static unsigned sg_size(uint64_t len) { return len < 10240 ? 0 : len < 30720 ? 1 : 2; }
+
+/* one frame: t0 its hand-over time (us), gap since the previous frame of the run (0 = first), lead in ns */
+static void sg_frame(uint64_t t0, uint64_t gap, uint64_t len, uint64_t lead)
+{
+    sg_w.n++;
+    if (gap)
+        sg_w.arr[sg_size(len)][sg_gap_bin(gap)]++;
+    if (!lead) {
+        sg_w.nolead++;
+    } else {
+        sg_w.lead[sg_lead_bin((int64_t)lead / 1000)]++;
+        if (gap && sg_plead) {
+            int64_t step = (int64_t)(t0 - sg_pt0) * 1000 + ((int64_t)lead - (int64_t)sg_plead);
+            if (step < 0)
+                sg_w.dback++;
+            else
+                sg_w.dstep[sg_gap_bin((uint64_t)step / 1000)]++;
+        }
+    }
+    sg_pt0 = t0;
+    sg_plead = lead;
+}
+
+static void sg_add(struct sgc *t, const struct sgc *w)
+{
+    t->n += w->n;
+    t->nolead += w->nolead;
+    t->dback += w->dback;
+    for (int i = 0; i < SG_N; i++) {
+        for (int k = 0; k < 3; k++)
+            t->arr[k][i] += w->arr[k][i];
+        t->lead[i] += w->lead[i];
+        t->dstep[i] += w->dstep[i];
+    }
+}
+
+#define SG_B "%u/%u/%u/%u/%u/%u/%u"
+#define SG_V(a) (a)[0], (a)[1], (a)[2], (a)[3], (a)[4], (a)[5], (a)[6]
+static void sg_print(const char *src, const char *what, const struct sgc *c)
+{
+    slog("sgaps %s%s n=%u arr_s=" SG_B " arr_m=" SG_B " arr_b=" SG_B " lead=" SG_B " dstep=" SG_B " dback=%u nolead=%u",
+         src ? src : "?", what, c->n, SG_V(c->arr[0]), SG_V(c->arr[1]), SG_V(c->arr[2]), SG_V(c->lead),
+         SG_V(c->dstep), c->dback, c->nolead);
+}
+
+/* the counts so far into a line and the session's totals */
+static void sg_flush(const char *src)
+{
+    if (sg_w.n) {
+        sg_print(src, "", &sg_w);
+        sg_add(&sg_t, &sg_w);
+    }
+    memset(&sg_w, 0, sizeof sg_w);
+    sg_wins = 0;
+}
+
+/* a run ended (pause) or the session ended: its totals */
+static void sg_end(const char *src, int session)
+{
+    sg_flush(src);
+    if (sg_t.n)
+        sg_print(sg_src, session ? " total session" : " total so-far", &sg_t);
+    if (session) {
+        memset(&sg_t, 0, sizeof sg_t);
+        sg_src = 0;
+    }
+}
+
 static void scr_window(uint64_t end) /* slock held */
 {
     uint64_t d = end > sc.w0 ? end - sc.w0 : 0;
@@ -1018,6 +1126,8 @@ static void scr_window(uint64_t end) /* slock held */
          (unsigned long long)(sc.in_sum / sc.n % 1000 / 100), sc.in_max / 1000, sc.in_max % 1000 / 100,
          (unsigned long long)(sc.n > sc.nolead ? sc.lead_sum / (sc.n - sc.nolead) / 1000000 : 0), sc.nolead, sc.err,
          (unsigned long long)sc.total);
+    if (++sg_wins >= SG_WINS)
+        sg_flush(sc.src_win);
     if (sc.src_win && !strcmp(sc.src_win, "wireless"))
         tf_window(d);
     sc.r_win++;
@@ -1054,6 +1164,7 @@ static void scr_count(uint64_t t0, uint64_t t1, uint64_t len, uint64_t lead_ns, 
     if (sc.last && t0 >= sc.last && t0 - sc.last >= SCR_PAUSE_US) { /* a pause ended the last run */
         scr_window(sc.last);
         scr_summary("ended", sc.last);
+        sg_end(sc.src_win, 0);
         slog("screen pause: no frame for %llu.%llu s", (unsigned long long)((t0 - sc.last) / 1000000),
              (unsigned long long)((t0 - sc.last) % 1000000 / 100000));
         sc.last = 0;
@@ -1064,6 +1175,9 @@ static void scr_count(uint64_t t0, uint64_t t1, uint64_t len, uint64_t lead_ns, 
         sc.r_bn = sc.r_bd = 0;
         sc.src_run = sc.src_win = scr_src();
         slog("screen %s frames start (total so far %llu)", sc.src_run, (unsigned long long)sc.total);
+        if (sg_src && strcmp(sg_src, sc.src_run)) /* another source: a new session's counts */
+            memset(&sg_t, 0, sizeof sg_t);
+        sg_src = sc.src_run;
     } else if (t0 - sc.w0 >= SCR_WIN_US) {
         scr_window(t0);
         if (sc.r_win % SCR_SUM_WINS == 0)
@@ -1073,6 +1187,7 @@ static void scr_count(uint64_t t0, uint64_t t1, uint64_t len, uint64_t lead_ns, 
     }
     if (sc.last && t0 > sc.last && t0 - sc.last > sc.gap_max)
         sc.gap_max = (uint32_t)(t0 - sc.last);
+    sg_frame(t0, sc.last && t0 > sc.last ? t0 - sc.last : 0, len, lead_ns);
     uint64_t in = t1 >= t0 ? t1 - t0 : 0;
     sc.n++;
     sc.rn++;
@@ -1100,8 +1215,13 @@ static void screen_flush(const char *why)
     if (sc.last) {
         scr_window(sc.last);
         scr_summary("ended", sc.last);
+        sg_end(sc.src_win, 1);
         slog("screen frames stopped (%s); total %llu", why, (unsigned long long)sc.total);
         sc.last = 0;
+    } else if (sg_t.n) {
+        sg_print(sg_src, " total session", &sg_t);
+        memset(&sg_t, 0, sizeof sg_t);
+        sg_src = 0;
     }
     pthread_mutex_unlock(&slock);
 }

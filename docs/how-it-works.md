@@ -57,10 +57,9 @@ program**, with its own buttons, fonts and frames. That needs small changes to t
   refuses anything it cannot match exactly (`src/native/locator`). The native screen's own code is
   `src/native/link`. If the locator cannot match your file, the build goes on with the radio's own screen and says why.
 - Every start is judged; a bad start (a crash, a stopped screen program, a damaged file) turns the native screen off
-  and puts the original back. A start in which the screen never appears is not judged on its own (the radio also
-  wakes with its screen off, e.g. when the car is unlocked): after two such starts in a row the next start runs the
-  radio's own screen once, and after three such rounds with no native start in between that showed the screen, the
-  native screen is turned off ([recovery.md](recovery.md#the-native-screen-goes-wrong)). With it off, wireless CarPlay still works on the radio's
+  and puts the original back. A start in which the screen never appears is not judged (the radio also wakes with
+  its screen off, e.g. when the car is unlocked); a screen that stays black is handled with a card
+  ([recovery.md](recovery.md#the-native-screen-goes-wrong)). With it off, wireless CarPlay still works on the radio's
   own App-Connect.
 
 ## Start-up and safety
@@ -87,7 +86,7 @@ program**, with its own buttons, fonts and frames. That needs small changes to t
 The package is your whole 5614 update, every original file byte for byte and in order, plus a folder of this
 project's files that the radio's updater does not copy. VW's after-install script runs first, unchanged; only if it
 succeeds does this project's step check the free room (its files plus 24 MiB, on 5624 20 MiB, for later updates), copy and check its
-files, and add the start lines. This project's part on flash stays under 6 MiB.
+files, and add the start lines. This project's part on flash stays under 6 MiB (8 MiB allowed on 5624).
 
 ## Further reading
 
