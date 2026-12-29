@@ -37,7 +37,7 @@ The radio's updater takes any file named `std_plus_pss-6.5inch*.tar` on the stic
 4. Stick out.
 
 What the install does: every one of VW's files goes on first, byte for byte, with VW's own scripts. Only if they
-succeed does this project's step run: it checks that the radio has room for our files plus 24 MiB to spare, copies
+succeed does this project's step run: it checks that the radio has room for our files plus 24 MiB to spare (20 MiB on 5624), copies
 them to `/opt/wcp` and checks each against its checksum, adds two background lines to the radio's start script, and,
 in a build with the native screen, changes the radio's screen program (the original is kept twice, and put back by
 itself after a bad start). If anything is missing, damaged or short of room, our part is not installed and the radio is a plain

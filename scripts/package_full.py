@@ -7,8 +7,9 @@ docs/install.md. WCPTEST8 is only the build intermediate its opt/wcp and install
 Input check first: the update file must be a whole 5614 6.5" VW PQ ROW update (config.txt, opt/stdplus.ini,
 opt/feature_config.ini, the updater's own file pattern), and before that its SHA-256 must be the one pinned in
 config/pins.env (FIRMWARE_SHA256): anything else is refused, also another 5614 variant.
-The second known update is VW's 5624 (FIRMWARE_SHA256_5624; emulator-tested only): the same checks with its own
-values (BASES below), the package named ..._5624_..., its own version mark and AP_VER numbers.
+The second known update is VW's 5624 (FIRMWARE_SHA256_5624): the same checks with its own values (BASES below), the
+package named ..._5624_..., its own version mark and AP_VER numbers, UBOOT_VER and UIMAGE_VER set to the versions a
+real radio runs, and a 20 MiB margin.
 
 usage: build_full.py <your radio's 5614 update .tar> <WCPTEST8 .tar> [output folder]
        build_full.py --compare <your radio's 5614 update .tar> <WCPFULL .tar>
@@ -134,18 +135,22 @@ CONF = os.path.join(ROOT, 'config')         # version, pins.env
 
 
 # The known updates: the pin key in config/pins.env, AP_VER of the update file, of the package and on the radio after
-# our install (each differs from the others, so the updater's menu takes the plain update, WCPFULL and a reflash), and
-# same-length edits of opt/stdplus.ini besides AP_VER (none so far). UBOOT_VER and UIMAGE_VER stay as VW has them: in
-# the emulator, 5624's updater wrote the kernel when the package's names differed from the radio's own stdplus.ini and
-# skipped it when they matched (emulator only: there the running u-boot's name is not in /proc/cmdline).
+# our install (each differs from the others, so the updater's menu takes the plain update, WCPFULL and a reflash),
+# same-length edits of opt/stdplus.ini besides AP_VER, the root file system's free room measured on a real radio after
+# that whole update, and the room kept free for the updater's own backup at later updates (MARGIN_KB).
+# UBOOT_VER and UIMAGE_VER: the updater rewrites u-boot and the kernel whenever the package's names differ from the
+# radio's (it writes the running ones there when its screen opens). 5624's own names (uboot_1.5.2, uImage_7.7.12)
+# match no image it ships: a real 5624 radio runs u-boot 1.4.1 and kernel 5.1.10, 5614's names, so both are skipped.
+# 5624's margin is 20 MiB: its files leave about 4.5 MiB less free than 5614's, and the backup takes about 15-17.5 MiB.
 BASES = {
     '5614': {'pin': 'FIRMWARE_SHA256', 'ap': ('7.4.0.3', '7.4.0.4', '7.4.0.5'), 'ini': [],
-             'free': 'measured free on a real radio: 31452 KiB', 'budget': 6144},
-    # (5624's free room is an estimate: 5614's measured 31452 KiB minus the files 5624 adds, ~1574 KiB in the LZO
-    # model; its budget leaves the margin and ~180 KiB of that estimate's error unused)
+             'free': 31452, 'margin': 24576, 'budget': 6144},
     '5624': {'pin': 'FIRMWARE_SHA256_5624', 'ap': ('8.8.9.1', '8.8.9.2', '8.8.9.3'),
-             'free': 'estimated free on a 5624 radio: ~29878 KiB, not measured', 'budget': 5120, 'ini': []},
+             'ini': [('UBOOT_VER', 'uboot_1.5.2', 'uboot_1.4.1'), ('UIMAGE_VER', 'uImage_7.7.12', 'uImage_5.1.10')],
+             'free': 26752, 'margin': 20480, 'budget': 5120},
 }
+for _b in BASES.values():
+    assert _b['budget'] + _b['margin'] <= _b['free']
 
 
 # The firmware pins (config/pins.env): the update file must be one this project is built and tested with, byte for
@@ -338,13 +343,15 @@ fill = {'@WCPTEST8_INSTALL_STEPS@': '# --- WCPTEST8 install steps (from its afte
         '@UI_NEW_RAW_B@': str(UI_NEW_RAW_B),
         '@BUSYBOX_SHA256@': hashlib.sha256(blobs['opt/wcp/busybox']).hexdigest(),
         '@MANIFEST_SHA256@': hashlib.sha256(man).hexdigest(),
-        '@MANIFEST_LINES@': str(len(man.decode().splitlines()))}
-# The flash budget (docs/developing.md): a real radio had 31452 KiB free on its root file system after a whole
-# 5614 update; our files plus the 24 MiB kept free for the updater must fit, with room to spare.
+        '@MANIFEST_LINES@': str(len(man.decode().splitlines())),
+        '@MARGIN_KB@': str(BASE['margin'])}
+# The flash budget (docs/developing.md): our files plus the margin must fit in what a real radio had free after the
+# whole update (BASES), with room to spare.
 assert int(fill['@PAYLOAD_KB@']) <= BASE['budget'], 'our files take %s KiB on flash: more than the %d KiB budget for %s' % (
     fill['@PAYLOAD_KB@'], BASE['budget'], V)
 print('flash footprint: %s KiB compressed (of it the native screen /opt/wcpui: %d KiB); needed with the margin: %d KiB '
-      '(%s)' % (fill['@PAYLOAD_KB@'], UI_KB, int(fill['@PAYLOAD_KB@']) + 24576, BASE['free']))
+      '(measured free on a real radio after a whole %s update: %d KiB)' % (fill['@PAYLOAD_KB@'], UI_KB,
+      int(fill['@PAYLOAD_KB@']) + BASE['margin'], V, BASE['free']))
 # The version (config/version, first line, X.Y.Z or X.Y.Z-beta.N): shown on the Software update page and in the
 # install report. Never raised here; the file's second line records the payload first built under that version, and
 # a different payload gets a loud warning (raise it with scripts/bump-build.sh before such a build is released).

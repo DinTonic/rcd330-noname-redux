@@ -23,23 +23,28 @@ shasum -a 256 firmware/*.tar          # must print the value in config/pins.env
 
 To keep the file somewhere else, run `FW=/path/to/update.tar ./build.sh` (and `FW=… scripts/quick-build.sh`).
 
-## VW's 5624 update (emulator-tested only)
+## VW's 5624 update
 
 The build also accepts VW's stock 5624 6.5" VW PQ ROW update (`std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar`), pinned as
-`FIRMWARE_SHA256_5624`. It has been built and tested in the emulator only, never on a radio. Keep it in a folder of its
-own (the build takes exactly one `.tar` from `firmware/`) and point `FW` at it:
+`FIRMWARE_SHA256_5624`. Its VW part has been flashed on a radio; this project's part on 5624 is tested in the emulator
+only so far. Keep it in a folder of its own (the build takes exactly one `.tar` from `firmware/`) and point `FW` at it:
 
 ```bash
 FW=$PWD/firmware/5624/std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar ./build.sh
 ```
 
-The package is then `out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar`, for radios already on 5624 (its
-`opt/stdplus.ini` changes only `AP_VER`, 8.8.9.1 -> 8.8.9.2). Boot loader and kernel: VW's 5624 update carries the
-same `u-boot.bin`, `kernelImage` and `config.txt` as 5614's. VW's updater writes them again whenever the running
-versions (`uboot_version=` in `/proc/cmdline`, and `uname -r`) differ from the names in the update's `stdplus.ini`.
-5624's names (`uboot_1.5.2`, `uImage_7.7.12`) don't match the files it carries (1.4.1, 5.1.10), so on a radio running
-those, VW's own 5624 update rewrites both, with the same bytes, at every flash; this package does the same, no more.
-`wcp-install.txt` on the stick shows the running versions (`/proc/cmdline`, `/proc/version`).
+The package is then `out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar`. It installs over 5614 or 5624 alike: it
+is the whole 5624 update. Its `opt/stdplus.ini` differs from VW's in three same-length lines:
+- `AP_VER` 8.8.9.1 -> 8.8.9.2.
+- `UBOOT_VER` `uboot_1.5.2` -> `uboot_1.4.1` and `UIMAGE_VER` `uImage_7.7.12` -> `uImage_5.1.10`. VW's 5624 update
+  carries the same `u-boot.bin`, `kernelImage` and `config.txt` as 5614's (boot loader 1.4.1, kernel 5.1.10), and a
+  radio on 5624 runs exactly those (read from `/proc/cmdline` and `uname -r` on a car). VW's updater writes both
+  again whenever these names differ from the running ones; with VW's names it rewrote them, with the same bytes, at
+  every flash. With the real names both are skipped.
+
+Room: a radio has about 4.5 MiB less free flash after the whole 5624 update than after 5614's (26752 KiB measured on a
+car, against 31452). The room check therefore keeps 20 MiB free for the updater's own backup at later updates
+(24 MiB on 5614); the backup takes about 15-17.5 MiB.
 
 ## What the build takes from it
 

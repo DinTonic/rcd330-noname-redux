@@ -20,7 +20,7 @@ fi
 [ -f "$FW" ] || { echo "no such file: $FW" >&2; exit 2; }
 FW=$(cd "$(dirname "$FW")" && pwd)/$(basename "$FW")
 
-# Refuse anything but a pinned update, before anything reads it (5614; 5624: emulator-tested only)
+# Refuse anything but a pinned update, before anything reads it (5614 or 5624)
 if command -v sha256sum >/dev/null 2>&1; then SUM=$(sha256sum "$FW" | cut -d' ' -f1); else SUM=$(shasum -a 256 "$FW" | cut -d' ' -f1); fi
 case "$SUM" in
     "$FIRMWARE_SHA256") V=5614 ;;

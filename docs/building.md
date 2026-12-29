@@ -14,7 +14,7 @@ project's files added).
 - About 6 GB of free disk: image ~2.5 GB, volume ~2 GB, ~0.5 GB in the checkout (`carplayd/`, `out/`; from 1.0.1
   compiled programs stay in the volume, no `src/wcpd/target/`). A network connection for the pinned downloads (below).
 - Your 5614 update in `firmware/` (see [firmware/README.md](../firmware/README.md)), or `FW=/path/to/update.tar`.
-  VW's 5624 update is accepted too (emulator-tested only, same README); its package is named `..._5624_..._WCPFULL.tar`.
+  VW's 5624 update is accepted too (same README); its package is named `..._5624_..._WCPFULL.tar`.
 
 Environment variables of `./build.sh`: `FW` (the update file), `IMG` and `VOL` (image and volume names; defaults
 `rcd330-build-native` / `rcd330-native-build` on arm64, `rcd330-build` / `rcd330-build` elsewhere), `WCP_COMMIT`
