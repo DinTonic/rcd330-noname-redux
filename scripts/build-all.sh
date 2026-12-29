@@ -407,8 +407,10 @@ stage_package() {
     mkdir -p "$B/packages"
     # the commit for opt/wcp/build-info: WCP_COMMIT from outside (the Mac), else read here (unknown without git)
     WCP_COMMIT=${WCP_COMMIT:-$(sh "$ROOT/scripts/commit-id.sh")} python3 -I "$ROOT/scripts/package.py" "$FW" "$OUT" "$B/packages"
-    # refuses anything but the 5614 update pinned in config/pins.env (FIRMWARE_SHA256), checked as a whole 5614 6.5" VW PQ ROW update
-    python3 -I "$ROOT/scripts/package_full.py" "$FW" "$B/packages/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPTEST8.tar" "$B/packages"
+    # the update's software (CUSTM_PQ: 5614, or 5624) names the packages
+    local v; v=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
+    # refuses anything but an update pinned in config/pins.env (FIRMWARE_SHA256, FIRMWARE_SHA256_5624), checked as a whole 6.5" VW PQ ROW update
+    python3 -I "$ROOT/scripts/package_full.py" "$FW" "$B/packages/std_plus_pss-6.5inch_${v}_VW_PQ_ROW_WCPTEST8.tar" "$B/packages"
     ls -l "$B/packages"
     # Ready-to-flash copies in the repo's git-ignored out/ folder (README.md, Build): WCPFULL only. Nothing else
     # belongs there; anything else found there (an older WCPTEST8, WCPREMOVE, WCPPHONES or WCPPHONESREMOVE) is
@@ -420,12 +422,15 @@ stage_package() {
         n=${f##*_ROW_}; n=${n%.tar}
         case " $list " in *" $n "*) ;; *) mv "$f" "$B/packages/old/$(basename "$f" .tar)-was-in-flash.tar"; echo "moved aside: $f" ;; esac
     done
-    rm -f "$ROOT/out/SHA256SUMS"
     for p in $list; do
-        f=std_plus_pss-6.5inch_5614_VW_PQ_ROW_$p.tar
+        f=std_plus_pss-6.5inch_${v}_VW_PQ_ROW_$p.tar
         [ -f "$B/packages/$f" ] || continue
         cp "$B/packages/$f" "$ROOT/out/"
-        (cd "$ROOT/out" && sha256sum "$f" >> SHA256SUMS)
+    done
+    # one line per WCPFULL in out/ (a 5614 and a 5624 one may both be there)
+    rm -f "$ROOT/out/SHA256SUMS"
+    for f in "$ROOT"/out/std_plus_pss-6.5inch_*_VW_PQ_ROW_WCPFULL.tar; do
+        if [ -f "$f" ]; then (cd "$ROOT/out" && sha256sum "$(basename "$f")" >> SHA256SUMS); fi
     done
     cat "$ROOT/out/SHA256SUMS"
 }

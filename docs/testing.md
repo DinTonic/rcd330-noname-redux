@@ -107,6 +107,17 @@ script and stages the radio's kernel, root file system and car-interface chip im
 `RCD330_EMU_IMG` choose another volume or image; `--recopy` copies again) and builds QEMU natively in
 `~/rcd330-native-emu` (`RCD330_NATIVE_DIR` chooses another place). Your update file is expected in `~/rcd330`.
 
+VW's 5624 update (emulator-tested only, [firmware/README.md](../firmware/README.md)) gets a cache folder of its own beside
+5614's, in the same native dirs:
+
+```bash
+EMU_ROOTFS_ONLY=1 FW=/fw/<your 5624 update>.tar emulator/docker-build.sh   # inside the build container, once
+RCD330_EMU_FW=5624 RCD330_FW_DIR=<folder of the 5624 update> emulator/build.sh   # on the Mac: copies that cache only
+```
+
+`RCD330_EMU_FW=5624` (default 5614) then selects it for `emulator/run.sh`, `emulator/emu-fast.py`, the layer kits and
+`tests/emulator/fast/gate.sh` (whose package default becomes the 5624 WCPFULL). The gate's seeds must be 5624 ones.
+
 **`~/rcd330-native-emu` holds files made from VW's update: never publish, attach or upload it.**
 
 ### Run

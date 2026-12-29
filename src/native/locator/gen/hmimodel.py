@@ -7,6 +7,10 @@ import hmiscan
 
 KIND = {0: 'grp', 1: 'branch', 2: 'img', 3: 'state', 4: 'txt', 5: 'dtxt', 7: 'rect'}
 NSCR = 255
+# the link's own segment (our choices): part 0 the link, part 1 its zeroed data, the rest free. Our scene data goes into
+# the program-end zero area when that holds ZONE_NEED bytes, else into the segment's free rest.
+SEG_VA, SEG_SIZE, LINK_SIZE, BSS_SIZE = 0x1000000, 0x30000, 0x1a000, 0x10000
+ZONE_NEED = 0x800
 
 
 def setup(hmi_path, locate_json):
@@ -20,6 +24,10 @@ def setup(hmi_path, locate_json):
     g['SEG1_MAPPED_END'] = (x[0] + x[2] + 0xfff) & ~0xfff        # last page mapped whole
     g['SLACK_VA'] = ((x[0] + x[2] + 3) & ~3) + 8                 # first 4-aligned byte 8 past p_filesz end
     g['SLACK_END'] = g['SEG1_MAPPED_END']
+    g['SEG_OFF'] = (J['file_size'] + 0xfff) & ~0xfff
+    g['IN_SEG'] = g['SLACK_END'] - g['SLACK_VA'] < ZONE_NEED
+    if g['IN_SEG']:
+        g['SLACK_VA'], g['SLACK_END'] = SEG_VA + LINK_SIZE + BSS_SIZE, SEG_VA + SEG_SIZE
     g['RW_FILE'] = (w[1], w[1] + w[2])                           # RW LOAD's file bytes: never touched
     for k in ('LAYERMAP', 'TEX', 'TEXN', 'GRP_FLAGS', 'NGRP_FLAGS', 'CLIP', 'TL', 'TL_STRIDE', 'TL_MAX', 'DYN_GRP', 'STA_GRP',
               'DYN_IMG', 'STA_IMG', 'DYN_TXT', 'STA_TXT', 'BR_INIT', 'ST_INIT'):
@@ -33,6 +41,8 @@ def setup(hmi_path, locate_json):
 def off(va):
     if SEG1_VA <= va < SEG1_MAPPED_END:   # the segment and its slack (mapped; file bytes exist up to the next segment)
         return va - SEG1_VA + SEG1_OFF
+    if IN_SEG and SLACK_VA - 8 <= va < SLACK_END:   # our zone in the link's segment (zeros until the patch)
+        return va - SEG_VA + SEG_OFF
     raise ValueError('VA %#x outside the R+X segment' % va)
 
 
@@ -44,7 +54,8 @@ class Hmi:
     def load(cls, path, want_stock=True):
         b = open(path, 'rb').read()
         if want_stock:
-            assert len(b) == STOCK_SIZE and hashlib.sha256(b).hexdigest() == STOCK_SHA, 'not the known 5614 hmi'
+            assert len(b) == STOCK_SIZE and hashlib.sha256(b).hexdigest() == STOCK_SHA, 'not the hmi the locator read'
+        if IN_SEG: b += bytes(SEG_OFF + SEG_SIZE - len(b))    # the new segment, zero-filled as hmiprep makes it
         return cls(b)
 
     def rd(s, va, n): o = off(va); return s.b[o:o + n]

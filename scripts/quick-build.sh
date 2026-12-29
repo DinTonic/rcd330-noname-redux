@@ -133,8 +133,11 @@ case "$STG/" in /work/out/*|/work/build/packages/*|/mac-packages/*|/fw/*|/work/|
 FW=${FW:-$(ls /fw/*5614*.tar 2>/dev/null | head -n1)}
 [ -f "$FW" ] || { echo "no 5614 update file (firmware/, FW=... or ~/rcd330/*5614*.tar)" >&2; exit 1; }
 export FW
-NAME=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
-N8=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPTEST8.tar
+# the update's software (CUSTM_PQ: 5614, or 5624) names the packages; package_full.py checks the file's pin
+V=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
+case "$V" in 5614|5624) ;; *) echo "quick-build: $FW: not a 5614 or 5624 update (CUSTM_PQ '$V')" >&2; exit 1 ;; esac
+NAME=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPFULL.tar
+N8=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPTEST8.tar
 O=build/out
 STAMPS=build/quick-stamps.txt
 el() { echo "$(( $(date +%s) - T0 )) s"; }
@@ -180,7 +183,22 @@ srcfiles() { # the program's source files, sorted (no target/, no test/ of the p
     { find $(comp_src "$1") -type f ! -path '*/target/*' ! -path 'src/plugin/test/*' ! -name '*.md' ! -name '.DS_Store' \
         ! -path '*/__pycache__/*' 2>/dev/null || true; } | { if [ -n "$excl" ]; then grep -v "^$excl/" || true; else cat; fi; } | LC_ALL=C sort
 }
-srchash() { srcfiles "$1" | while IFS= read -r f; do printf '%s  %s\n' "$(sha256sum < "$f" | cut -c1-64)" "$f"; done | sha256sum | cut -c1-64; }
+# the update's files a program reads at build time count as its sources (outputs for one update are never reused for
+# another): hmiprep and multi bake opt/hmi's size and SHA-256, racecalm race_daemon's words, plugin and vmf link the libraries
+fwmembers() {
+    case "$1" in
+    hmiprep) echo opt/hmi ;; multi) echo opt/hmi usr/bin/race_daemon ;; racecalm) echo usr/bin/race_daemon ;;
+    plugin) echo "lib/*.so* usr/lib/*.so* opt/lib/*.so* opt/connect_mgr" ;; vmf) echo "lib/*.so* opt/lib/libvmf_client.so" ;;
+    esac
+}
+FWIDS=" "
+for c in hmiprep multi racecalm plugin vmf; do   # (once per run: read in the subshells below)
+    FWIDS="$FWIDS$c=$(set -f; { tar -xOf "$FW" --wildcards $(fwmembers $c) 2>/dev/null || true; } | sha256sum | cut -c1-64) "
+done
+fwid() { # "fw <sha256 of the members' contents>" for a program that reads the update
+    case "$FWIDS" in *" $1="*) local v=${FWIDS#*" $1="}; echo "fw ${v%% *}" ;; esac
+}
+srchash() { { srcfiles "$1" | while IFS= read -r f; do printf '%s  %s\n' "$(sha256sum < "$f" | cut -c1-64)" "$f"; done; fwid "$1"; } | sha256sum | cut -c1-64; }
 # hmiprep's hmi.patch is optional (no patch = a build with VW's own screen): its absence is part of the hash
 optout() { [ "$1" = hmiprep ] && [ "$2" = build/hmiprep/hmi.patch ]; }
 outhash() { local f h=; for f in $(comp_out "$1"); do [ -f "$f" ] || optout "$1" "$f" || { echo missing; return; }; done
@@ -272,7 +290,7 @@ if grep -q "^WARNING: the payload differs" "$STG/build_full.out"; then GATE=bump
 elif grep -qF "version $BN: payload " "$STG/build_full.out"; then GATE=new
 elif grep -qF "version $BN (same payload as first built)" "$STG/build_full.out"; then GATE=same
 else GATE=unknown; fi
-say "WCPFULL $SHA  version $BN (System information: 5614; Software update page $BN); payload vs config/version: $(case $GATE in bump) echo "DIFFERS from the one first built as $BN: run scripts/bump-build.sh before this goes to the car" ;; new) echo "new number, payload recorded" ;; same) echo "the same payload as first built as $BN" ;; *) echo "not understood" ;; esac) ($(el))"
+say "WCPFULL $SHA  version $BN (System information: $V; Software update page $BN); payload vs config/version: $(case $GATE in bump) echo "DIFFERS from the one first built as $BN: run scripts/bump-build.sh before this goes to the car" ;; new) echo "new number, payload recorded" ;; same) echo "the same payload as first built as $BN" ;; *) echo "not understood" ;; esac) ($(el))"
 
 # ---- the version gate for out/, before the rehearsal (a forgotten bump should not cost a rehearsal)
 F=out/$NAME; FSHA=; FBN=

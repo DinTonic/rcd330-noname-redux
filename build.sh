@@ -20,10 +20,13 @@ fi
 [ -f "$FW" ] || { echo "no such file: $FW" >&2; exit 2; }
 FW=$(cd "$(dirname "$FW")" && pwd)/$(basename "$FW")
 
-# Refuse anything but the pinned update, before anything reads it
+# Refuse anything but a pinned update, before anything reads it (5614; 5624: emulator-tested only)
 if command -v sha256sum >/dev/null 2>&1; then SUM=$(sha256sum "$FW" | cut -d' ' -f1); else SUM=$(shasum -a 256 "$FW" | cut -d' ' -f1); fi
-[ "$SUM" = "$FIRMWARE_SHA256" ] || {
-    echo "refused: $FW is not the pinned 5614 update (SHA-256 $SUM, expected FIRMWARE_SHA256 in config/pins.env)" >&2; exit 3; }
+case "$SUM" in
+    "$FIRMWARE_SHA256") V=5614 ;;
+    "$FIRMWARE_SHA256_5624") V=5624; echo "VW 5624 update: tested in the emulator only, never on a radio" ;;
+    *) echo "refused: $FW is not a pinned update (SHA-256 $SUM, expected FIRMWARE_SHA256 or FIRMWARE_SHA256_5624 in config/pins.env)" >&2; exit 3 ;;
+esac
 
 # The image and volume for this machine (native arm64 on Apple Silicon, amd64 elsewhere)
 case "$(uname -m)" in
@@ -42,5 +45,5 @@ docker run --rm -v "$ROOT":/work -v "$VOL":/work/build -v "$(dirname "$FW")":/fw
     -e WCP_REUSE="${WCP_REUSE:-}" -e WCP_CODECS_FORCE="${WCP_CODECS_FORCE:-}" -e WCP_CARGO_TEST="${WCP_CARGO_TEST:-}" -w /work "$IMG" bash scripts/build-all.sh "$@"
 
 ls -l "$ROOT"/out/*.tar 2>/dev/null || true
-[ $# -gt 0 ] || tar -xOf "$ROOT/out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar" wcp/build-info 2>/dev/null || true
+[ $# -gt 0 ] || tar -xOf "$ROOT/out/std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPFULL.tar" wcp/build-info 2>/dev/null || true
 echo "Done. Copy only the WCPFULL .tar to a FAT32 stick and check it against out/SHA256SUMS (docs/install.md)."

@@ -1,4 +1,4 @@
-# shapesum digests (tool group digest) for the 5614 hmi: salted SHA-256 over 3+ code words each; no instruction text
+# shapesum digests (tool group digest) per known hmi: salted SHA-256 over 3+ code words each; no instruction text
 dcfactory call 982581b8740a5339cf942580
 gate30 handlers 22b53eb5d22f21a0ddb0f362
 gen_addrs disc 6889ce0f369fe9c35260dda5
@@ -12,3 +12,13 @@ gen_settings handlers ebc0d0758a5d96b36f0072c5
 locate alpha aba00d1960f9c25532a3ad4b
 locate mark 3b6e2072ef98bb6ebcf30d96
 mkpatch mark 06e7c41fbe43051a8184e708
+# VW 5624's hmi, where its digest differs (same instructions; moved branch and literal offsets, or the forms the rules accept)
+dcfactory call 07b79e793a6d47f5528e9ca8
+gate30 handlers c178121d0ee562846b49baee
+gen_addrs disc cd9bc3caee73ba9375b8885c
+gen_addrs draw dd58f30f71f1ce0e2096bef2
+gen_addrs live_branch c96fcba4a0905156df14811d
+gen_addrs live_state 523dad0809419f056aee48f4
+gen_addrs tint_colour 7b1522fc66e96a7ca7c95a8e
+locate alpha 1b1580c728f0c387ed0d4c31
+mkpatch mark 0630e41366f4a37dbb0923ef

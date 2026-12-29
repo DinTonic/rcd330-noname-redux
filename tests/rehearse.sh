@@ -58,9 +58,18 @@
 set -u
 RNET=${RNET:-1}; RFLASH=${RFLASH:-1}
 FW=${FW:-$(ls /fw/*5614*.tar | head -n1)}
+# the update's software (CUSTM_PQ) and its AP_VER: stock, WCPFULL's, the radio's after the install (scripts/package_full.py);
+# EDL = lines WCPFULL's opt/stdplus.ini differs by from the update's
+V=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
+case "$V" in
+    5614) APS=7.4.0.3; APP=7.4.0.4; APR=7.4.0.5; EDL=2 ;;
+    5624) APS=8.8.9.1; APP=8.8.9.2; APR=8.8.9.3; EDL=2 ;;
+    *) echo "FAIL $FW: not a 5614 or 5624 update"; exit 1 ;;
+esac
+VIPAP=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^VIPAP_VER=\([0-9.]*\).*/\1/p' | head -n 1)
 PKG=${PKG:-build/packages}
-P8=${P8:-$PKG/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPTEST8.tar}      # build intermediate only
-PF=${PF:-$PKG/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar}
+P8=${P8:-$PKG/std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPTEST8.tar}      # build intermediate only
+PF=${PF:-$PKG/std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPFULL.tar}
 [ -f $PF ] || { echo "FAIL no $PF (scripts/build-all.sh package)"; exit 1; }
 # A WCPFULL built without the native screen's patch (scripts/package.py: VW's own screen) has wcp/ui/hmiprep only, and its
 # install leaves launch.sh without the start line ("ui/hmi.patch is not in the manifest"): the checks that expect the
@@ -137,8 +146,8 @@ _cur=; _t0=; STIMES=; passes=0
 secend() { [ -z "$_cur" ] || STIMES="$STIMES $_cur=$(( $(date +%s) - _t0 ))s"; _cur=; }
 sec() { issel $1 || return 1; secend; _cur=$1; _t0=$(date +%s); return 0; }   # a section starts (if selected)
 
-NAME=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
-BN=$(sed -n 1p config/version); MKF=5614                          # the version mark (always plain 5614)
+NAME=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPFULL.tar
+BN=$(sed -n 1p config/version); MKF=$V                            # the version mark (always the plain software number)
 # the USB stick as WCPFULL's after-script finds it: <root>/sysupdate/mntPoint/<package> (a link) and the package's
 # name in <root>/sysupdate/update_info.ini, as the updater leaves them
 stick() { # $1 = root, $2 = package file ("" = a stick without it)
@@ -209,7 +218,7 @@ mkdir -p $W/wx && tar -xf $PF -C $W/wx wcp && tar -cf $W/stick.tar -C $W/wx wcp 
 PS=$W/stick.tar                                                              # stand-in package: WCPFULL's wcp/ members
 # the radio's stdplus.ini as WCPFULL leaves it when nothing else changes: AP_VER 7.4.0.5 (the plain VW update,
 # 7.4.0.3, and WCPFULL, 7.4.0.4, are both accepted afterwards; the line VIPAP_VER=7.4.0.3 stays)
-sed 's/^AP_VER=7\.4\.0\.3\r$/AP_VER=7.4.0.5\r/' $W/ini.orig > $W/ini.ap5
+sed "s/^AP_VER=$APS\r\$/AP_VER=$APR\r/" $W/ini.orig > $W/ini.ap5
 # WCPFULL also installs the native screen's start line (one line) (tag /opt/wcpui/): taken out again, as
 # full_after.sh's ui_off does (the pwr_agent line back as the radio has it; any other /opt/wcpui/ line gone): what the wireless checks
 # compare. The harness's own copy, not taken from a package.
@@ -228,7 +237,7 @@ check "launch.sh: boot.sh line first, both end with &" '[ "$(grep /opt/wcp/ $W/r
 check "launch.sh: still executable" '[ -x $W/r1/opt/launch.sh ]'
 check "saved copy = the radio's launch.sh, byte for byte" 'cmp -s $W/r1/opt/wcp/launch.sh.orig $W/launch.orig'
 check "stdplus.ini: CUSTM_PQ/MQB = $MKF with \\r\\n" 'grep -q "^CUSTM_PQ=$MKF.$" $W/r1/pss1/stdplus.ini && grep -q "^CUSTM_MQB=$MKF.$" $W/r1/pss1/stdplus.ini'
-check "stdplus.ini: AP_VER 7.4.0.3 -> 7.4.0.5 (VIPAP_VER kept), \\r\\n kept" 'grep -q "^AP_VER=7.4.0.5.$" $W/r1/pss1/stdplus.ini && grep -q "^VIPAP_VER=7.4.0.3.$" $W/r1/pss1/stdplus.ini'
+check "stdplus.ini: AP_VER $APS -> $APR (VIPAP_VER kept), \\r\\n kept" 'grep -q "^AP_VER=$APR.$" $W/r1/pss1/stdplus.ini && grep -q "^VIPAP_VER=$VIPAP.$" $W/r1/pss1/stdplus.ini'
 check "stdplus.ini: only AP_VER differs (the CUSTM lines stay plain 5614; older versions changed three lines)" '[ "$(diff $W/ini.orig $W/r1/pss1/stdplus.ini | grep -c "^[<>]")" = 2 ]'
 check "files executable" '[ -x $W/r1/opt/wcp/boot.sh ] && [ -x $W/r1/opt/wcp/busybox ] && [ -x $W/r1/opt/wcp/plugin/wcpbind ] && [ -x $W/r1/opt/wcp/fast/wcpd ] && [ -x $W/r1/opt/wcp/fast/hostapd ] && [ -x $W/r1/opt/wcp/fast/wcp-vmf ] && [ -x $W/r1/opt/wcp/ui/hmiprep ]'
 a=$(sum $W/r1/opt/launch.sh); b=$(sum $W/r1/pss1/stdplus.ini)
@@ -261,7 +270,7 @@ unverified() { # $1 = name, $2 = root (with a damaged stick), $3 = expected laun
     _r=$2; _l=$3; _i=$4                 # (check's eval sees its own $1, $2)
     run $_r $W/installF.sh > $_r.out 2>&1
     check "$1: no line of ours, launch.sh as expected" 'cmp -s $_r/opt/launch.sh $_l && ! grep -q /opt/wcp/ $_r/opt/launch.sh'
-    check "$1: version mark plain 5614, AP_VER 7.4.0.5 (stdplus.ini as expected)" 'cmp -s $_r/pss1/stdplus.ini $_i'
+    check "$1: version mark plain 5614, AP_VER $APR (stdplus.ini as expected)" 'cmp -s $_r/pss1/stdplus.ini $_i'
     check "$1: nothing of ours left in /opt (no /opt/wcp), no temporary files" '[ ! -e $_r/opt/wcp ] && [ ! -e $_r/tmp/wcp-install ] && [ -z "$(ls $_r/opt/ | grep -E "\.(new|base)$")" ] && [ ! -f $_r/pss1/stdplus.ini.new ] && grep -q "NOT installed" $_r.out'
 }
 badstick 'head -c 5000 plugin/wcpdev.so > x; cat x > plugin/wcpdev.so; rm x'; newroot $W/m1 $W/bad.tar
@@ -383,7 +392,7 @@ echo "== run.sh: the watcher (sleep, insmod, mount, reboot, dmesg are stubs here
 ra_setup
 WP2=$W/ra/pss2/wcp; WNS=$WP2/log/summary.txt
 newboot b0; rs
-check "first start, no card, no /pss2/wcp: normal mode (the default): boot.sh bound the plug-in (/pss2/wcp made: its log, the mode file), one write window (root rw, then ro again), start and bind lines in the history, last-boot = this boot" '[ "$(windows)" = 1/1 ] && rootro && [ "$(cat $ST/last-boot)" = b0 ] && grep -q "^b0 up=20.00 start: 5614; watcher pid [0-9]*; launch.sh L1 x0 L2 x0; free RAM 700000 KiB; root ro; /pss2/wcp present, 2 files (log mode)$" $HI && grep -q "^b0 up=20.00 normal mode: plug-in bound$" $HI && grep -q "^on" $W/wcpbind-calls'
+check "first start, no card, no /pss2/wcp: normal mode (the default): boot.sh bound the plug-in (/pss2/wcp made: its log, the mode file), one write window (root rw, then ro again), start and bind lines in the history, last-boot = this boot" '[ "$(windows)" = 1/1 ] && rootro && [ "$(cat $ST/last-boot)" = b0 ] && grep -q "^b0 up=20.00 start: $MKF; watcher pid [0-9]*; launch.sh L1 x0 L2 x0; free RAM 700000 KiB; root ro; /pss2/wcp present, 2 files (log mode)$" $HI && grep -q "^b0 up=20.00 normal mode: plug-in bound$" $HI && grep -q "^on" $W/wcpbind-calls'
 check "... nothing on the card, no restart, nothing loaded (no dongle: no handler), no marker anywhere" '[ -z "$(ls $W/ra/card)" ] && ! grep -q reboot $W/stub-calls && ! grep -q insmod $W/stub-calls && [ ! -e $ST/bind-next-boot ] && [ ! -e $W/ra/tmp/wcp/marker-consumed ]'
 h0=$(wc -l < $HI); rm -f $W/stub-calls; rs
 check "a second start in the same boot (last-boot holds its id): stops at once, writes nothing" '[ "$(wc -l < $HI)" = $h0 ] && [ ! -f $W/stub-calls ]'
@@ -761,7 +770,7 @@ echo "== normal mode (the default; wcp-off, bind every start, with and without t
 mkdir -p $P2/opts; echo normal > $P2/mode; echo normalpass1 > $P2/ap-password; printf 'off\n' > $P2/opts/wcp-video.txt
 # a start without the dongle: bound, nothing else (no fail-safe counter)
 nmb e01; rs2
-check "normal start, no dongle: no fail-safe counter, the plug-in bound, nothing unpacked or loaded, no card log" '[ ! -e $P2/normal-starts ] && grep -q "^on" $W/wcpbind-calls && ! grep -q insmod $W/stub-calls && [ ! -e $W/ra/tmp/wcp/bin ] && [ -z "$(newest)" ] && grep -q "^e01 up=20.00 normal mode: plug-in bound$" $HI && grep -q "start: 5614, normal mode, plug-in bound: yes$" $NS && ! grep -q "fail-safe" $NS'
+check "normal start, no dongle: no fail-safe counter, the plug-in bound, nothing unpacked or loaded, no card log" '[ ! -e $P2/normal-starts ] && grep -q "^on" $W/wcpbind-calls && ! grep -q insmod $W/stub-calls && [ ! -e $W/ra/tmp/wcp/bin ] && [ -z "$(newest)" ] && grep -q "^e01 up=20.00 normal mode: plug-in bound$" $HI && grep -q "start: $MKF, normal mode, plug-in bound: yes$" $NS && ! grep -q "fail-safe" $NS'
 # a start with the dongle (USB 0bda:c820): the whole dongle side, no end until the rounds run out (ROUNDS: tests only)
 nmdev; nmb e02; rs2 STEP=1 TICK=1 ROUNDS=4
 NF=$(newest)
@@ -802,14 +811,14 @@ check "wcp-stockhmi: the same as wcp-nativeui-off (nativeui removed, nativeui-of
 hmprep; rm -rf "${U:?}"/*   # (the rescue starts: a fresh native state, no dongle)
 # wcp-rescue: VW's updater armed for the next start as the Setup menu does it; once; nothing else written
 rsprep() { rm -f $W/ra/card/wcp-rescue* $W/ra/sysupdate/flag.ini $UIP/rescued; : > $UIP/nativeui; mkdir -p $W/ra/sysupdate/mntPoint; rm -f $W/ra/sysupdate/mntPoint/*.tar; printf '[Package]\r\nCURRENT_LANG=0\r\nPACK_NAME=old.tar\r\nPACK_STATUS=OK\r\n[Version]\r\nBT_VER=C210\r\nBAP_VER=V2.25.337.12\r\n' > $W/ra/sysupdate/update_info.ini; }
-rsprep; mkdir -p $W/ra/race/mount/base/9_1; : > $W/ra/race/mount/base/9_1/std_plus_pss-6.5inch_5614_VW_PQ_ROW_TEST.tar; cp $W/ra/proc/mounts $W/mounts.keep
+rsprep; mkdir -p $W/ra/race/mount/base/9_1; : > $W/ra/race/mount/base/9_1/std_plus_pss-6.5inch_${V}_VW_PQ_ROW_TEST.tar; cp $W/ra/proc/mounts $W/mounts.keep
 echo "/dev/sda1 /race/mount/base/9_1 vfat rw,relatime 0 0" >> $W/ra/proc/mounts; : > $W/ra/card/wcp-rescue; nmb a5c1; rs2; cp $W/mounts.keep $W/ra/proc/mounts; rm -rf $W/ra/race   # (the stick found through /proc/mounts, where the radio mounts media)
 check "wcp-rescue: flag.ini = FLAG_UPDATE_HOST, the card file renamed .used, native off + rescued mark" '[ "$(cat $W/ra/sysupdate/flag.ini)" = FLAG_UPDATE_HOST ] && [ -f $W/ra/card/wcp-rescue.used ] && [ ! -e $W/ra/card/wcp-rescue ] && [ ! -e $UIP/nativeui ] && [ -f $UIP/rescued ] && grep -q "^patch=[0-9a-f]\{64\} rescue card used" $UIP/rescued'
-check "... update_info.ini as the Setup menu writes it (the stick's package name, NEW, the radio's own BT/BAP versions, LF)" '[ "$(cat $W/ra/sysupdate/update_info.ini)" = "$(printf "[Package]\nCURRENT_LANG=0\nPACK_NAME=std_plus_pss-6.5inch_5614_VW_PQ_ROW_TEST.tar\nPACK_STATUS=NEW\n[Version]\nBT_VER=C210\nBAP_VER=V2.25.337.12")" ] || { od -c $W/ra/sysupdate/update_info.ini | head -20; false; }'
+check "... update_info.ini as the Setup menu writes it (the stick's package name, NEW, the radio's own BT/BAP versions, LF)" '[ "$(cat $W/ra/sysupdate/update_info.ini)" = "$(printf "[Package]\nCURRENT_LANG=0\nPACK_NAME=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_TEST.tar\nPACK_STATUS=NEW\n[Version]\nBT_VER=C210\nBAP_VER=V2.25.337.12")" ] || { od -c $W/ra/sysupdate/update_info.ini | head -20; false; }'
 check "... said on the card (wcp-status.txt, wcp-rescue.txt) and in the summary" 'grep -q "rescue armed: restart with the knobs; the radio starts the VW updater with the USB stick, no screen program needed" $W/ra/card/wcp-status.txt && grep -q "^a5c1 up=[0-9.]* rescue armed" $NS && grep -q "rescue armed" $W/ra/card/wcp-rescue.txt || { tail -n 3 $NS; cat $W/ra/card/wcp-rescue.txt; false; }'
 check "... written in a write window (root read-only again), no temporary file left" '[ ! -e $W/ra/sysupdate/flag.ini.new ] && [ ! -e $W/ra/sysupdate/update_info.ini.new ] && rootro'
 rsprep; printf '[Package]\nCURRENT_LANG=0\nPACK_NAME=old.tar\nPACK_STATUS=OK\n' > $W/ra/sysupdate/update_info.ini; : > $W/ra/card/wcp-rescue; nmb a5c2; rs2
-check "wcp-rescue with no package on a stick: the standard WCPFULL name, the text says the WCPFULL stick (name unchanged); no BT/BAP lines when the radio's file has none" 'grep -q "^PACK_NAME=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar$" $W/ra/sysupdate/update_info.ini && ! grep -q "_VER=" $W/ra/sysupdate/update_info.ini && grep -q "the rescue expects the WCPFULL stick, file name unchanged" $W/ra/card/wcp-status.txt'
+check "wcp-rescue with no package on a stick: the standard WCPFULL name, the text says the WCPFULL stick (name unchanged); no BT/BAP lines when the radio's file has none" 'grep -q "^PACK_NAME=$NAME$" $W/ra/sysupdate/update_info.ini && ! grep -q "_VER=" $W/ra/sysupdate/update_info.ini && grep -q "the rescue expects the WCPFULL stick, file name unchanged" $W/ra/card/wcp-status.txt'
 rsprep; nmb a5c3; rs2
 check "no wcp-rescue (or a .used one): flag.ini not written" '[ ! -e $W/ra/sysupdate/flag.ini ]'
 rm -f $W/ra/sysupdate/flag.ini $W/ra/card/wcp-rescue*; rm -rf $W/ra/sysupdate
@@ -1108,7 +1117,7 @@ newroot $W/v6 $PS; printf '#!%s sh\ncase "$2" in *wcpui*) exit 1 ;; esac\nexec %
 env -i PATH=$W/v6p:$W/mstub:$BBPATH R=$W/v6 $SH $W/installF.sh > $W/v6.out 2>&1
 pfail "moving a start-line file into place fails (mv)" $W/v6 "could not put hmiprep in place"
 badstick 'printf X | dd of=ui/hmi.patch bs=1 seek=1000 conv=notrunc 2>/dev/null'; newroot $W/v7 $W/bad.tar; run $W/v7 $W/installF.sh > $W/v7.out 2>&1
-check "a start-line file damaged in the package: the manifest stops the whole install (as for any file of ours): nothing of ours, stock launch.sh, mark 5614" '[ ! -e $W/v7/opt/wcp ] && cmp -s $W/v7/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=5614.$" $W/v7/pss1/stdplus.ini && [ ! -e $W/v7/opt/wcpui ] && grep -q "NOT installed" $W/v7.out'
+check "a start-line file damaged in the package: the manifest stops the whole install (as for any file of ours): nothing of ours, stock launch.sh, mark 5614" '[ ! -e $W/v7/opt/wcp ] && cmp -s $W/v7/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=$MKF.$" $W/v7/pss1/stdplus.ini && [ ! -e $W/v7/opt/wcpui ] && grep -q "NOT installed" $W/v7.out'
 
 echo "-- the new launch.sh itself, run whole by this shell (paths moved into the test root; the radio's programs and hmiprep are stand-ins)"
 X=$W/wx; wfresh $X; mkdir -p $X/run
@@ -1171,7 +1180,7 @@ nroot $W/n3f; echo "patch=$PSHA verdict BAD (crash)" > $W/n3f/pss2/wcpui/hmi-bad
 check "hmi-bad.held from a cut install (same hmi.patch): back as hmi-bad, native OFF, /opt/hmi VW's" 'cmp -s $W/n3f/opt/hmi $HMIW && [ -e $W/n3f/pss2/wcpui/hmi-bad ] && [ ! -e $W/n3f/pss2/wcpui/hmi-bad.held ] && [ ! -e $W/n3f/pss2/wcpui/nativeui ] && grep -q "native screen OFF at this install: .*the last native start was bad (hmi-bad), with this same native screen" $W/n3f.out'
 rm -rf $W/n3b $W/n3c $W/n3d $W/n3e $W/n3f $W/n3e.bad
 nroot $W/n4; printf X | dd of=$W/n4/opt/hmi bs=1 seek=5000 conv=notrunc 2>/dev/null; cp $W/n4/opt/hmi $W/n4.hmi; : > $W/n4/pss2/wcpui/nativeui; run $W/n4 $W/installF.sh > $W/n4.out 2>&1
-check "/opt/hmi not VW's 5614 file (one byte): the flash job refuses, /opt/hmi untouched, native off, no record, the reason logged" 'cmp -s $W/n4/opt/hmi $W/n4.hmi && [ ! -e $W/n4/pss2/wcpui/nativeui ] && [ ! -e $W/n4/opt/wcpui/hmi.rec ] && [ ! -e $W/n4/opt/hmi.wcp-part ] && grep -q "native screen: VW.s /opt/hmi NOT changed (stays VW.s file): apply: /opt/hmi has the 5614 size but not its SHA-256" $W/n4.out'
+check "/opt/hmi not VW's 5614 file (one byte): the flash job refuses, /opt/hmi untouched, native off, no record, the reason logged" 'cmp -s $W/n4/opt/hmi $W/n4.hmi && [ ! -e $W/n4/pss2/wcpui/nativeui ] && [ ! -e $W/n4/opt/wcpui/hmi.rec ] && [ ! -e $W/n4/opt/hmi.wcp-part ] && grep -q "native screen: VW.s /opt/hmi NOT changed (stays VW.s file): apply: /opt/hmi has the $MKF size but not its SHA-256" $W/n4.out'
 nroot $W/n5; mkdir -p $W/n5/opt/wcpui/hmi.undo $W/n5/pss2/wcpui/hmi.undo; : > $W/n5/opt/wcpui/hmi.undo/x; : > $W/n5/pss2/wcpui/hmi.undo/x; : > $W/n5/pss2/wcpui/nativeui; run $W/n5 $W/installF.sh > $W/n5.out 2>&1
 check "neither undo copy can be written: no patch (/opt/hmi byte-identical), native off, the reason logged" 'cmp -s $W/n5/opt/hmi $HMIW && [ ! -e $W/n5/pss2/wcpui/nativeui ] && [ ! -e $W/n5/opt/hmi.wcp-part ] && grep -q "no undo copy could be written" $W/n5.out'
 nroot $W/n6; mkdir -p $W/n6/pss2/wcpui/hmi.undo; : > $W/n6/pss2/wcpui/hmi.undo/x; : > $W/n6/pss2/wcpui/nativeui; run $W/n6 $W/installF.sh > $W/n6.out 2>&1
@@ -1260,22 +1269,22 @@ check "... the wcp/ files are WCPTEST8s opt/wcp files, byte for byte" 'for n in 
 check "the updater's own steps write nothing of ours: each [file] item (opt etc usr mirrorlink lib/firmware) and each file it takes into /sysupdate/system holds the same members as in the update file" '[ "$(tar -tf $PF | grep -E "^(opt|etc|usr|mirrorlink|lib/firmware|script|bt_ac_firm)(/|$)|^(config.txt|vipImage.bin|kernelImage|u-boot.bin|compatlist.ini)$" | grep -vx script/after_app_update.stock.sh)" = "$(tar -tf "$FW" | grep -E "^(opt|etc|usr|mirrorlink|lib/firmware|script|bt_ac_firm)(/|$)|^(config.txt|vipImage.bin|kernelImage|u-boot.bin|compatlist.ini)$")" ]'
 check "config.txt, before_app_update.sh: the update file's, byte for byte (all five flags 1; opt etc usr mirrorlink lib/firmware)" '[ "$(tar -xOf $PF config.txt | sha256sum)" = "$(tar -xOf "$FW" config.txt | sha256sum)" ] && [ "$(tar -xOf $PF script/before_app_update.sh | sha256sum)" = "$(sha256sum < $W/f/before.stock)" ] && [ "$(tar -xOf $PF config.txt | grep -c "_update:1")" = 5 ]'
 check "after_app_update.stock.sh = the update file's after_app_update.sh, byte for byte" '[ "$(tar -xOf $PF script/after_app_update.stock.sh | sha256sum)" = "$(sha256sum < $W/f/after.stock)" ]'
-check "opt/stdplus.ini: only AP_VER 7.4.0.3 -> 7.4.0.4" '[ "$(diff $W/f/ini.stock $W/f/ini.full | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=7.4.0.4.$" $W/f/ini.full && [ "$(wc -c < $W/f/ini.stock)" = "$(wc -c < $W/f/ini.full)" ]'
+check "opt/stdplus.ini: only AP_VER $APS -> $APP" '[ "$(diff $W/f/ini.stock $W/f/ini.full | grep -c "^[<>]")" = $EDL ] && grep -q "^AP_VER=$APP.$" $W/f/ini.full && [ "$(wc -c < $W/f/ini.stock)" = "$(wc -c < $W/f/ini.full)" ]'
 sed -n '/^F=${R}\/opt\/launch.sh$/,/^# Marks the radio/p' $W/install8.sh | sed '$d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > $W/f/steps8
 sed -n '/^F=${R}\/opt\/launch.sh$/,/^# --- end of the WCPTEST8 steps/p' $W/f/after.sh | sed '$d' > $W/f/stepsF
 check "the wrapper: the radio's script first (own process, status checked), then the WCPTEST8 steps word for word" 'grep -q "^/bin/sh \"\$D/after_app_update.stock.sh\"$" $W/f/after.sh && grep -q "^ST=\$?$" $W/f/after.sh && [ "$(grep -n "after_app_update.stock.sh\"$" $W/f/after.sh | cut -d: -f1)" -lt "$(grep -n "^F=" $W/f/after.sh | cut -d: -f1)" ] && [ -s $W/f/steps8 ] && cmp -s $W/f/steps8 $W/f/stepsF'
 fullroot $W/f1 0; fullrun $W/f1
 check "full install: the radio's script ran first (before any line of ours), exit status 0" '[ -f $W/f1/stock-ran ] && [ "$(cat $W/f1/stock-saw-lines)" = 0 ] && [ "$(cat $W/f1.rc)" = 0 ]'
 check "full install: launch.sh = the update file's + exactly the two lines (+ the native screen's start line: one); launch.sh.orig = the update file's" '[ "$(grep -c /opt/wcp/ $W/f1/opt/launch.sh)" = 2 ] && [ "$(wout $W/f1/opt/launch.sh | grep -v /opt/wcp/)" = "$(cat $W/launch.orig)" ] && [ "$(grep -c /opt/wcpui/ $W/f1/opt/launch.sh)" = $NUI ] && cmp -s $W/f1/opt/wcp/launch.sh.orig $W/launch.orig'
-check "full install: /opt/stdplus.ini CUSTM_PQ/MQB $MKF (the plain mark, unchanged), AP_VER 7.4.0.5 (the only changed line), CRLF line ends kept, nothing else" 'grep -q "^CUSTM_PQ=$MKF.$" $W/f1/opt/stdplus.ini && grep -q "^CUSTM_MQB=$MKF.$" $W/f1/opt/stdplus.ini && grep -q "^AP_VER=7.4.0.5.$" $W/f1/opt/stdplus.ini && grep -q "^VIPAP_VER=7.4.0.3.$" $W/f1/opt/stdplus.ini && [ "$(diff $W/f/ini.stock $W/f1/opt/stdplus.ini | grep -c "^[<>]")" = 2 ] && [ "$(grep -c "$(printf "\r")$" $W/f1/opt/stdplus.ini)" = "$(grep -c "" $W/f1/opt/stdplus.ini)" ]'
+check "full install: /opt/stdplus.ini CUSTM_PQ/MQB $MKF (the plain mark, unchanged), AP_VER $APR (the only changed line), CRLF line ends kept, nothing else" 'grep -q "^CUSTM_PQ=$MKF.$" $W/f1/opt/stdplus.ini && grep -q "^CUSTM_MQB=$MKF.$" $W/f1/opt/stdplus.ini && grep -q "^AP_VER=$APR.$" $W/f1/opt/stdplus.ini && grep -q "^VIPAP_VER=$VIPAP.$" $W/f1/opt/stdplus.ini && [ "$(diff $W/f/ini.full $W/f1/opt/stdplus.ini | grep -c "^[<>]")" = 2 ] && [ "$(grep -c "$(printf "\r")$" $W/f1/opt/stdplus.ini)" = "$(grep -c "" $W/f1/opt/stdplus.ini)" ]'
 check "full install: /pss1 and /pss2 untouched but for /pss2/wcpui, the record /pss2/wcp/verified and /pss2/wcp/mode = normal (no /pss1/stdplus.ini made; /pss2/wcp kept)" '[ ! -e $W/f1/pss1/stdplus.ini ] && pssok $W/f1 && [ -s $W/f1/pss2/wcp/verified ] && [ "$(cat $W/f1/pss2/wcp/mode)" = normal ] && grep -q "normal mode: ON (the default; " $W/f1.out'
-check "full install: run.sh's state folder there, empty; the version in the log" '[ -d $W/f1/opt/wcp/state ] && [ -z "$(ls -A $W/f1/opt/wcp/state)" ] && grep -qF "WCPFULL: WCPFULL version $BN (version mark 5614; the version shows on the Software update page when installed)" $W/f1.out'
+check "full install: run.sh's state folder there, empty; the version in the log" '[ -d $W/f1/opt/wcp/state ] && [ -z "$(ls -A $W/f1/opt/wcp/state)" ] && grep -qF "WCPFULL: WCPFULL version $BN (version mark $MKF; the version shows on the Software update page when installed)" $W/f1.out'
 a=$(sum $W/f1/opt/launch.sh); b=$(sum $W/f1/opt/stdplus.ini)
 # what the watcher left since: history, last-boot, a marker
 printf 'b1 up=12.00 start: 5614-WCPF; watcher pid 1\nb1 up=600.00 armed: wcp-test -> wcp-test.armed on /card; marker written: restarting\n' > $W/f1/opt/wcp/state/history.txt; echo b1 > $W/f1/opt/wcp/state/last-boot; echo b1 > $W/f1/opt/wcp/state/bind-next-boot
 fullrun $W/f1
 check "reflash: wcp-install.txt shows run.sh's state (history, last-boot, marker) from before, then the old /opt/wcp and its state are gone" 'N1=$W/f1/sysupdate/mntPoint/wcp-install.txt; grep -q "^-- /opt/wcp/state (run.sh.s history since the last install" $N1 && grep -q "^b1 up=600.00 armed: wcp-test -> wcp-test.armed on /card; marker written: restarting$" $N1 && grep -q "^- last-boot:$" $N1 && grep -q "^- bind-next-boot:$" $N1 && [ -d $W/f1/opt/wcp/state ] && [ -z "$(ls -A $W/f1/opt/wcp/state)" ]'
-check "back to stock and reflash both accepted afterwards: AP_VER on the radio (7.4.0.5) differs from the plain VW update's (7.4.0.3) and from WCPFULL's (7.4.0.4)" 'ap=$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f1/opt/stdplus.ini); [ "$ap" = 7.4.0.5 ] && [ "$ap" != "$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f/ini.stock)" ] && [ "$ap" != "$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f/ini.full)" ]'
+check "back to stock and reflash both accepted afterwards: AP_VER on the radio ($APR) differs from the plain VW update's ($APS) and from WCPFULL's ($APP)" 'ap=$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f1/opt/stdplus.ini); [ "$ap" = $APR ] && [ "$ap" != "$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f/ini.stock)" ] && [ "$ap" != "$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f/ini.full)" ]'
 check "full install twice: launch.sh and stdplus.ini unchanged" '[ "$(sum $W/f1/opt/launch.sh)" = "$a" ] && [ "$(sum $W/f1/opt/stdplus.ini)" = "$b" ]'
 # normal mode is the default: an install with no /pss2/wcp/mode settles it from the summary's last mode line
 # (earlier versions wrote nothing for off): the old fail-safe's off -> "normal"; the user's own off -> "off"
@@ -1291,15 +1300,15 @@ check "... switched on again after it: normal" '[ "$(cat $W/fs/pss2/wcp/mode)" =
 fullroot $W/fs 0; echo off > $W/fs/pss2/wcp/mode; fullrun $W/fs
 check "... a mode file \"off\" (the screen's Turn off): kept, said" '[ "$(cat $W/fs/pss2/wcp/mode)" = off ] && grep -q "normal mode: OFF (switched off" $W/fs.out'
 fullroot $W/f2 1; fullrun $W/f2
-check "radio's script fails (status 1): our steps skipped, launch.sh as the update file has it, stdplus.ini too but AP_VER 7.4.0.5, status 1 passed on" '[ -f $W/f2/stock-ran ] && [ "$(cat $W/f2.rc)" = 1 ] && cmp -s $W/f2/opt/launch.sh $W/launch.orig && [ "$(diff $W/f/ini.full $W/f2/opt/stdplus.ini | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=7.4.0.5.$" $W/f2/opt/stdplus.ini && [ ! -e $W/f2/opt/wcp/launch.sh.orig ] && pssok $W/f2'
+check "radio's script fails (status 1): our steps skipped, launch.sh as the update file has it, stdplus.ini too but AP_VER $APR, status 1 passed on" '[ -f $W/f2/stock-ran ] && [ "$(cat $W/f2.rc)" = 1 ] && cmp -s $W/f2/opt/launch.sh $W/launch.orig && [ "$(diff $W/f/ini.full $W/f2/opt/stdplus.ini | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=$APR.$" $W/f2/opt/stdplus.ini && [ ! -e $W/f2/opt/wcp/launch.sh.orig ] && pssok $W/f2'
 badstick 'printf x >> ui/hmiprep'; fullroot $W/f3 0; stick $W/f3 $W/bad.tar; fullrun $W/f3
-check "a damaged file of ours: nothing of ours in /opt, no line of ours, mark plain 5614 (AP_VER still 7.4.0.5)" '[ ! -e $W/f3/opt/wcp ] && [ "$(grep -c /opt/wcp/ $W/f3/opt/launch.sh)" = 0 ] && grep -q "^CUSTM_PQ=5614.$" $W/f3/opt/stdplus.ini && grep -q "^AP_VER=7.4.0.5.$" $W/f3/opt/stdplus.ini && pssok $W/f3'
+check "a damaged file of ours: nothing of ours in /opt, no line of ours, mark plain 5614 (AP_VER still $APR)" '[ ! -e $W/f3/opt/wcp ] && [ "$(grep -c /opt/wcp/ $W/f3/opt/launch.sh)" = 0 ] && grep -q "^CUSTM_PQ=$MKF.$" $W/f3/opt/stdplus.ini && grep -q "^AP_VER=$APR.$" $W/f3/opt/stdplus.ini && pssok $W/f3'
 fullroot $W/f4 0; cp $W/ini.orig $W/f4/pss1/stdplus.ini; (cd $W/f4 && find pss1 pss2 -type f | grep -v "^pss1/stdplus.ini$" | sort | xargs md5sum) > $W/f4.pss.md5; fullrun $W/f4
-check "/pss1/stdplus.ini still there (the updater could not delete it): only AP_VER (7.4.0.3 -> 7.4.0.5) changes (CUSTM stays the plain 5614)" '[ "$(diff $W/ini.orig $W/f4/pss1/stdplus.ini | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=7.4.0.5.$" $W/f4/pss1/stdplus.ini && grep -q "^CUSTM_PQ=$MKF.$" $W/f4/pss1/stdplus.ini && pssok $W/f4'
+check "/pss1/stdplus.ini still there (the updater could not delete it): only AP_VER ($APS -> $APR) changes (CUSTM stays the plain 5614)" '[ "$(diff $W/ini.orig $W/f4/pss1/stdplus.ini | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=$APR.$" $W/f4/pss1/stdplus.ini && grep -q "^CUSTM_PQ=$MKF.$" $W/f4/pss1/stdplus.ini && pssok $W/f4'
 fullroot $W/f5 0; tar -xOf "$FW" script/after_app_update.sh | sed "s#/pss2/#$W/f5/pss2/#g; s#/race/#$W/f5/race/#g" > $W/f5/script/after_app_update.stock.sh
 mkdir -p $W/f5/race/database; tar -xOf "$FW" script/before_app_update.sh | sed "s#/opt/gresfiles/#$W/f5/opt/gresfiles/#; s#of=/dev/mtdblock5#of=$W/f5/logo#; s#/sysupdate/system/script/logo.bin#/dev/null#" > $W/f5/before.sh
 mkdir -p $W/f5/opt/gresfiles; env -i PATH=$W/stubs:$BBPATH $SH $W/f5/before.sh > /dev/null 2>&1; fullrun $W/f5
-check "the radio's own scripts (paths moved into the test root): /opt/gresfiles and /pss2/app_data emptied, /opt/wcp and /pss2/wcp kept, our steps after them" '[ ! -e $W/f5/opt/gresfiles ] && [ -z "$(ls $W/f5/pss2/app_data)" ] && [ -f $W/f5/pss2/wcp/keep ] && [ -f $W/f5/opt/wcp/ui/hmiprep ] && [ "$(grep -c /opt/wcp/ $W/f5/opt/launch.sh)" = 2 ] && grep -q "status 0" $W/f5.out'
+check "the radio's own scripts (paths moved into the test root): /opt/gresfiles (5614's script only; 5624's leaves it) and /pss2/app_data emptied, /opt/wcp and /pss2/wcp kept, our steps after them" '{ if [ $V = 5614 ]; then [ ! -e $W/f5/opt/gresfiles ]; else [ -d $W/f5/opt/gresfiles ]; fi; } && [ -z "$(ls $W/f5/pss2/app_data)" ] && [ -f $W/f5/pss2/wcp/keep ] && [ -f $W/f5/opt/wcp/ui/hmiprep ] && [ "$(grep -c /opt/wcp/ $W/f5/opt/launch.sh)" = 2 ] && grep -q "status 0" $W/f5.out'
 fi
 
 if sec space; then
@@ -1310,12 +1319,12 @@ check "... busybox taken into /tmp and removed again; the free space and the dec
 fullroot $W/f7 0; mkdir -p $W/f7/sysupdate/mntPoint/sub; mv $W/f7/sysupdate/mntPoint/$NAME $W/f7/sysupdate/mntPoint/sub/; fullrun $W/f7
 check "package in a folder of the stick (the updater looks two levels deep): found and installed" '[ "$(grep -c /opt/wcp/ $W/f7/opt/launch.sh)" = 2 ] && [ -f $W/f7/sysupdate/mntPoint/sub/wcp-install.txt ]'
 fullroot $W/f8 0; rm -rf $W/f8/sysupdate; fullrun $W/f8
-check "no stick at all: nothing of ours, launch.sh the update file's, mark 5614, AP_VER 7.4.0.5" '[ ! -e $W/f8/opt/wcp ] && cmp -s $W/f8/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=5614.$" $W/f8/opt/stdplus.ini && grep -q "^AP_VER=7.4.0.5.$" $W/f8/opt/stdplus.ini && grep -q "NOT installed: no package" $W/f8.out'
+check "no stick at all: nothing of ours, launch.sh the update file's, mark 5614, AP_VER $APR" '[ ! -e $W/f8/opt/wcp ] && cmp -s $W/f8/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=$MKF.$" $W/f8/opt/stdplus.ini && grep -q "^AP_VER=$APR.$" $W/f8/opt/stdplus.ini && grep -q "NOT installed: no package" $W/f8.out'
 fullroot $W/f9 0; tar -xf $PS -C $W/f9/opt wcp; printf x >> $W/f9/opt/wcp/ui/hmiprep; echo old > $W/f9/opt/wcp/old-file; badstick 'rm boot.sh'; stick $W/f9 $W/bad.tar; fullrun $W/f9
-check "reflash over an earlier install whose new files are damaged: the old /opt/wcp goes too (no old file counts as ours)" '[ ! -e $W/f9/opt/wcp ] && cmp -s $W/f9/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=5614.$" $W/f9/opt/stdplus.ini'
+check "reflash over an earlier install whose new files are damaged: the old /opt/wcp goes too (no old file counts as ours)" '[ ! -e $W/f9/opt/wcp ] && cmp -s $W/f9/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=$MKF.$" $W/f9/opt/stdplus.ini'
 mkdir -p $W/tarfail; printf '#!/bin/sh\ncase " $* " in *" wcp -C "*) %s/bb/tar "$@"; exit 1 ;; esac\nexec %s/bb/tar "$@"\n' $W $W > $W/tarfail/tar; chmod +x $W/tarfail/tar
 fullroot $W/fa 0; env -i PATH=$W/tarfail:$BBPATH R=$W/fa $SH $W/fa/script/after_app_update.sh > $W/fa.out 2>&1
-check "unpacking our files fails half-way (tar status 1): /opt/wcp removed again, launch.sh the update file's, mark 5614" '[ ! -e $W/fa/opt/wcp ] && cmp -s $W/fa/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=5614.$" $W/fa/opt/stdplus.ini && grep -q "NOT installed: unpacking" $W/fa.out'
+check "unpacking our files fails half-way (tar status 1): /opt/wcp removed again, launch.sh the update file's, mark 5614" '[ ! -e $W/fa/opt/wcp ] && cmp -s $W/fa/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=$MKF.$" $W/fa/opt/stdplus.ini && grep -q "NOT installed: unpacking" $W/fa.out'
 # Too little room: a real small file system (docker run --tmpfs /small:size=80m,exec, see the top), filled so that the
 # script measures just below or just above what it needs (our busybox also lands on it here, in <root>/tmp).
 need=$(( $(sed -n 's/^PAYLOAD_KB=//p' $W/f/after.sh) + $(sed -n 's/^MARGIN_KB=//p' $W/f/after.sh) ))
@@ -1329,7 +1338,7 @@ if [ -d /small ] && [ "$(df -P -k /small | awk 'NR==2 {print $2}')" -ge $((need 
         fullrun $1
     }
     lowroot /small/r -2048
-    check "too little room (2 MiB short of files + margin, the files alone would fit): nothing of ours, launch.sh the update file's, mark 5614, AP_VER 7.4.0.5" '[ ! -e /small/r/opt/wcp ] && [ ! -e /small/r/tmp/wcp-install ] && cmp -s /small/r/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=5614.$" /small/r/opt/stdplus.ini && grep -q "^CUSTM_MQB=5614.$" /small/r/opt/stdplus.ini && grep -q "^AP_VER=7.4.0.5.$" /small/r/opt/stdplus.ini && [ "$(cat /small/r.rc)" = 0 ]'
+    check "too little room (2 MiB short of files + margin, the files alone would fit): nothing of ours, launch.sh the update file's, mark 5614, AP_VER $APR" '[ ! -e /small/r/opt/wcp ] && [ ! -e /small/r/tmp/wcp-install ] && cmp -s /small/r/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && grep -q "^CUSTM_MQB=$MKF.$" /small/r/opt/stdplus.ini && grep -q "^AP_VER=$APR.$" /small/r/opt/stdplus.ini && [ "$(cat /small/r.rc)" = 0 ]'
     check "... the reason and both numbers logged and on the stick" 'grep -q "free on the root file system: [0-9]* KiB; needed: $need KiB" /small/r.out && grep -q "NOT installed: too little room" /small/r.out && grep -q "NOT installed: too little room" /small/r/sysupdate/mntPoint/wcp-install.txt'
     lowroot /small/r 2048
     check "just enough room (2 MiB over): installed, the two lines, mark $MKF" '[ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && (cd /small/r/opt/wcp && sha256sum -c --status MANIFEST.sha256)'

@@ -23,10 +23,13 @@ mkdir -p "$OUT"
 [ -x "$MUSL" ] || fail "no musl-gcc at $MUSL (scripts/build-all.sh makes build/sysroot)"
 FW=${FW:-$(ls /fw/*5614*.tar 2>/dev/null | head -n1 || true)}
 [ -n "$FW" ] && [ -f "$FW" ] || fail "no update file (mount your ~/rcd330 at /fw, or FW=...)"
-tar -xf "$FW" -C "$TMP" opt/hmi || fail "no opt/hmi in $FW"
+tar -xf "$FW" -C "$TMP" opt/hmi opt/stdplus.ini || fail "no opt/hmi in $FW"
 SIZE=$(stat -c %s "$TMP/opt/hmi")
 SHA=$(sha256sum "$TMP/opt/hmi" | cut -d' ' -f1)
-DEFS="-DHMI_SIZE=$SIZE -DHMI_SHA256=\"$SHA\""
+# the update's software (CUSTM_PQ), named in hmiprep's messages
+HFW=$(sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' "$TMP/opt/stdplus.ini" | head -n 1)
+case "$HFW" in 5614|5624) ;; *) fail "$FW: not a 5614 or 5624 update" ;; esac
+DEFS="-DHMI_SIZE=$SIZE -DHMI_SHA256=\"$SHA\" -DHMI_FW=\"$HFW\""
 
 # the patch (stage 0b on; HMIPREP_PATCH=<file>): checked at build time against your 5614 hmi by a host build of the
 # same code (overlaps, bounds, old bytes, the segment header, the result line; both variants of opt lines), then
@@ -70,4 +73,4 @@ arm-linux-gnueabi-strip "$OUT/hmiprep"
 file "$OUT/hmiprep" 2>/dev/null || true
 ls -l "$OUT/hmiprep"
 sha256sum "$OUT/hmiprep"
-echo "hmiprep built for the 5614 hmi of $SIZE bytes (its SHA-256 baked in)"
+echo "hmiprep built for the $HFW hmi of $SIZE bytes (its SHA-256 baked in)"

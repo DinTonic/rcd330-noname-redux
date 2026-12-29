@@ -14,7 +14,7 @@ set -eu
 [ $# -ge 2 ] || { sed -n '2,12p' "$0"; exit 2; }
 K=$1; D=$2; A=${3:-}
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
-PKG_DEFAULT=$REPO/out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
+PKG_DEFAULT=$REPO/out/std_plus_pss-6.5inch_${RCD330_EMU_FW:-5614}_VW_PQ_ROW_WCPFULL.tar
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -c1-64; }
 [ ! -e "$D" ] || [ -z "$(ls -A "$D" 2>/dev/null)" ] || { echo "seeds.sh: $D is not empty" >&2; exit 1; }
 mkdir -p "$D"
@@ -49,7 +49,7 @@ rescue)
     # /dev/... mounts, so sysupdate's mount of the stick at /sysupdate/mntPoint would do nothing (ERROR_NO_RELEASES_FOUND)
     mkdir -p "$D/bin"; cp "$(dirname "$0")/../update-test/mount-wrapper.sh" "$D/bin/mount"; chmod 755 "$D/bin/mount"
     mkdir -p "$D/sysupdate"; printf 'FLAG_UPDATE_HOST' > "$D/sysupdate/flag.ini"
-    printf '[Package]\nCURRENT_LANG=0\nPACK_NAME=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar\nPACK_STATUS=NEW\n[Version]\nBT_VER=%s\nBAP_VER=%s\n' "${RESCUE_BT:-C210}" "${RESCUE_BAP:-V2.25.337.12}" > "$D/sysupdate/update_info.ini" ;;
+    printf '[Package]\nCURRENT_LANG=0\nPACK_NAME=std_plus_pss-6.5inch_%s_VW_PQ_ROW_WCPFULL.tar\nPACK_STATUS=NEW\n[Version]\nBT_VER=%s\nBAP_VER=%s\n' "${RCD330_EMU_FW:-5614}" "${RESCUE_BT:-C210}" "${RESCUE_BAP:-V2.25.337.12}" > "$D/sysupdate/update_info.ini" ;;
 safe-start)
     mkdir -p "$D/pss2/wcp"
     echo "stuck2 0badb00t up=60.00 no GPU line, display interrupts under 20" > "$D/pss2/wcp/hmi" ;;

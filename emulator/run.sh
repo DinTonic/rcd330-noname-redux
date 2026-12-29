@@ -49,7 +49,10 @@ inst_sock() {
         echo "instance $RCD330_INST: socket $1 must be named /tmp/rcd330-i$RCD330_INST-..." >&2; exit 1 ;; esac
 }
 inst_sock "$MON"; inst_sock "$QMP"; inst_sock "$VIPMON"
-FW=$R/original-fw/std_plus_pss-6.5inch_5614_VW_PQ_ROW.tar
+# RCD330_EMU_FW: the update to run, 5614 (the default) or 5624 (its own cache folder, emulator/build.sh)
+case "${RCD330_EMU_FW:=5614}" in 5614|5624) ;; *) echo "RCD330_EMU_FW: 5614 or 5624 (got: $RCD330_EMU_FW)" >&2; exit 1 ;; esac
+FW=$R/original-fw/std_plus_pss-6.5inch_${RCD330_EMU_FW}_VW_PQ_ROW.tar
+[ -e "$FW" ] || { echo "no $FW (RCD330_EMU_FW=$RCD330_EMU_FW emulator/build.sh)" >&2; exit 1; }
 [ -x "$R/qemu/build/qemu-system-arm" ] || { echo "run emulator/build.sh first" >&2; exit 1; }
 
 EXTRA=""
@@ -115,7 +118,7 @@ if [ "$DRY" = 0 ]; then
 fi
 # Start from the clean VIP data flash (saved settings) unless --keep-vip-state: a QEMU killed mid-write can
 # leave changed settings behind (seen: menus came up in Chinese after an aborted boot).
-C=$R/build/cache/std_plus_pss-6.5inch_5614_VW_PQ_ROW
+C=$R/build/cache/std_plus_pss-6.5inch_${RCD330_EMU_FW}_VW_PQ_ROW
 if [ "$DRY" = 0 ] && [ "$KEEPVIP" = 0 ] && [ -f "$C/vip_dflash.bin.orig" ]; then
     cp "$C/vip_dflash.bin.orig" "$C/vip_dflash.bin"
 fi

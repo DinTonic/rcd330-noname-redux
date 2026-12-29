@@ -52,7 +52,12 @@ else:
     if NATIVE.exists() and NATIVE1.exists() and NATIVE.resolve() == NATIVE1.resolve():
         sys.exit(f'instance {INSTANCE} must not use instance 1\'s native dir {NATIVE1}')
 FW = NATIVE / 'src/rcd330-fw'
-CACHE = FW / 'build/cache/std_plus_pss-6.5inch_5614_VW_PQ_ROW'
+# RCD330_EMU_FW: the update the emulator runs, 5614 (the default) or 5624; each has its own cache folder and states
+EMU_FW = os.environ.setdefault('RCD330_EMU_FW', '5614')
+if EMU_FW not in ('5614', '5624'):
+    sys.exit(f'RCD330_EMU_FW must be 5614 or 5624 (got: {EMU_FW})')
+CACHE_NAME = f'std_plus_pss-6.5inch_{EMU_FW}_VW_PQ_ROW'
+CACHE = FW / 'build/cache' / CACHE_NAME
 QEMU_ARM, QEMU_VIP = FW / 'qemu/build/qemu-system-arm', FW / 'qemu/build/qemu-system-rh850'
 CONSOLE = NATIVE / 'run/console.log'
 MON, QMP, VIPMON, CMD = '/tmp/mon.sock', '/tmp/qmp.sock', '/tmp/rcd330-vipmon.sock', '/tmp/rcd330-cmd.sock'
@@ -70,10 +75,10 @@ if INSTANCE != '1':
                       RCD330_VIP_PORT=str(4443 + int(INSTANCE)))
 CLONE_CHECK = ['src/rcd330-fw/qemu/build/qemu-system-arm', 'src/rcd330-fw/qemu/build/qemu-system-rh850',
                'src/rcd330-fw/tools/run_rcd330.sh',
-               *(f'src/rcd330-fw/build/cache/std_plus_pss-6.5inch_5614_VW_PQ_ROW/{n}'
+               *(f'src/rcd330-fw/build/cache/{CACHE_NAME}/{n}'
                  for n in ('zImage', 'vipImage.bin', 'rootfs.base.cpio.gz', 'vip_dflash.bin.orig', 'seed-state.tar'))]
 DOCKER_LOCK = Path('/tmp/rcd330-docker.lock')
-PKG_DEFAULT = REPO / 'out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar'
+PKG_DEFAULT = REPO / f'out/std_plus_pss-6.5inch_{EMU_FW}_VW_PQ_ROW_WCPFULL.tar'
 GUARDED = ['rootfs.cpio.gz', 'vip_dflash.bin', 'update-state.tar', 'update-state.before.tar', 'update-stick.img']
 LAYER_ENV = {'RCD330_LAYER_VOL': os.environ.get('RCD330_LAYER_VOL', 'rcd330-native-build'),
              'RCD330_LAYER_IMG': os.environ.get('RCD330_LAYER_IMG', 'rcd330-build-native')}
@@ -177,7 +182,7 @@ def clone_native(fresh=False):
     t0 = time.time()
     subprocess.run(['cp', '-c', '-R', '-p', str(NATIVE1 / 'src'), str(tmp / 'src')], check=True)
     (tmp / 'run').mkdir()
-    c = tmp / 'src/rcd330-fw/build/cache/std_plus_pss-6.5inch_5614_VW_PQ_ROW'
+    c = tmp / 'src/rcd330-fw/build/cache' / CACHE_NAME
     if (c / 'vip_dflash.bin.orig').exists():
         subprocess.run(['cp', '-c', '-p', str(c / 'vip_dflash.bin.orig'), str(c / 'vip_dflash.bin')], check=True)
     if NATIVE.exists():
@@ -925,8 +930,9 @@ class Runner:
                     continue
                 if w[0].startswith('?'):   # "?addon=off <step>": only when the profile option has that value
                     k, _, v = w[0][1:].partition('=')
-                    if opts.get(k, '') != v:
-                        self.rec(n, w, 'SKIP', 0, f'{k} is {opts.get(k, "on" if k == "addon" else "")}')
+                    cur = opts.get(k, EMU_FW if k == 'fw' else '')   # (?fw=: the update the emulator runs)
+                    if cur != v:
+                        self.rec(n, w, 'SKIP', 0, f'{k} is {opts.get(k, "on" if k == "addon" else cur)}')
                         continue
                     w = w[1:]
                 if w[0] == 'snapshot':
