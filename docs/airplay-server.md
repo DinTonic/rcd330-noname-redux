@@ -1,6 +1,6 @@
 # Background: the radio's AirPlay server
 
-What a cable iPhone talks to on this radio (software 5614, AirPlay 210.81, inside `carplayd`), and so what the
+What a cable iPhone talks to on this radio (AirPlay 210.81, inside `carplayd`; analysed on software 5614), and so what the
 translator has to look like on its radio side. This page describes behaviour only: what the server accepts, what it
 sends and what it expects. It was worked out by reading the radio's programs and by running the radio's own
 `carplayd` in the emulator; no part of the radio's software and no position in it is in this repository.

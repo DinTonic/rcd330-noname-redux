@@ -83,7 +83,7 @@ check "next start: VW's hmi from RAM (exit 1), VW's file back on flash, record +
 boot 33333335; proc S 0 flash; gpu; go
 check "the start after: VW's file from flash, exit 1, no bind" '[ $RC = 1 ] && isstock && [ ! -e $R/test-bound ]'
 
-# 4. a start with a restore pending: VW's hmi rebuilt in RAM (5614 SHA-256), bound, exit 1; flash restored behind it
+# 4. a start with a restore pending: VW's hmi rebuilt in RAM (VW's SHA-256), bound, exit 1; flash restored behind it
 fresh; patched; echo "test" > $R/pss2/wcpui/hmi-restore; boot 44444444; proc S 0 copy; go
 check "restore start: exit 1, the RAM copy = VW's file, bound while hmi started (then lazily unbound)" '[ $RC = 1 ] && cmp -s $R/tmp/wcp-hmi/hmi $FAKE && grep -q "VW.s hmi rebuilt in RAM from the flash + undo copy 1 and bound" $R/pss2/wcpui/hmi-history && grep -q "lazily unmounted before the flash job" $R/tmp/wcp-hmiprep.log && [ ! -e $R/test-bound ]'
 check "restore start: flash restored, record + marker gone" 'isstock && [ ! -e $R/opt/wcpui/hmi.rec ] && [ ! -e $R/pss2/wcpui/hmi-restore ] && hl 3 | grep -q "VW.s hmi back on"'
@@ -112,7 +112,7 @@ check "... the next start tries again (exit 6, logged again)" '[ $RC = 6 ] && [ 
 fresh; HMIPREP_TEST_FREEKB=1000 $H apply install > $W/a7 2>&1; RC=$?
 check "too little room for the .part: exit 4, /opt/hmi untouched, no .part, no record, native off" '[ $RC = 4 ] && isstock && [ ! -e $R/opt/hmi.wcp-part ] && [ ! -e $R/opt/wcpui/hmi.rec ] && grep -q "not enough room on flash for the temporary file (free 1000 KiB" $W/a7 && [ ! -e $R/pss2/wcpui/nativeui ]'
 fresh; printf 'g' | dd of=$R/opt/hmi bs=1 seek=4000 conv=notrunc 2>/dev/null; cp $R/opt/hmi $W/odd; $H apply install > $W/a7 2>&1; RC=$?
-check "/opt/hmi of the 5614 size, other bytes: refused, untouched" '[ $RC = 4 ] && cmp -s $R/opt/hmi $W/odd && grep -q "not its SHA-256" $W/a7'
+check "/opt/hmi of VW's size, other bytes: refused, untouched" '[ $RC = 4 ] && cmp -s $R/opt/hmi $W/odd && grep -q "not its SHA-256" $W/a7'
 fresh; printf 'zz\n' > $R/opt/wcpui/hmi.patch; $H apply install > $W/a7 2>&1; RC=$?
 check "broken hmi.patch: refused, untouched" '[ $RC = 4 ] && isstock && grep -q "hmi.patch refused" $W/a7'
 fresh; HMIPREP_TEST_NORENAME=1 $H apply install > /dev/null 2>&1; rm -f $R/opt/hmi.wcp-part

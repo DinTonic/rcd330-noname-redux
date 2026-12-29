@@ -30,7 +30,7 @@ wait shell 30
 ?load=2 sh "for i in 1 2; do (while :; do :; done) & done; echo started" 5
 ?load=3 sh "for i in 1 2 3; do (while :; do :; done) & done; echo started" 5
 wait page 249 90
-# a WCPFULL install with the native screen off leaves VW's /opt/hmi byte-identical (SHA-256 = VW's 5614 file) and no record
+# a WCPFULL install with the native screen off leaves VW's /opt/hmi byte-identical (SHA-256 = VW's file) and no record
 expect sh "/opt/wcpui/hmiprep flash sha; [ -e /opt/wcpui/hmi.rec ] && echo record || echo no-record" "^stock sha-ok\r?\nno-record"
 wait log "CARPLAY_HMI_NOTIFY_INITIALIZATION_COMPLETE" 120 --soft
 ?cpdelay= wait log "Sending Device Activate" 30 --soft

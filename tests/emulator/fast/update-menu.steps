@@ -39,7 +39,7 @@ tap 590 438
 sleep 10
 shot 8-after-next
 # the package the updater checked is the WCPFULL on the stick, and its final check line says ret=1
-expect log "IsPackageValid,m_latestPackageName = /[^ ]*/std_plus_pss-6\.5inch_5614_VW_PQ_ROW_WCPFULL\.tar"
+expect log "IsPackageValid,m_latestPackageName = /[^ ]*/std_plus_pss-6\.5inch_5624_VW_PQ_ROW_WCPFULL\.tar"
 expect log "IsPackageValid\(\) ret=1 error_result=0 FLAG ="
 expect nolog "IsPackageValid\(\) ret=0"
 # the updater then marks the next start as an update start (update-test/README.md: FLAG_UPDATE_HOST). After

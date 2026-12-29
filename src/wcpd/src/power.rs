@@ -6,7 +6,7 @@
 //! state: 2 STANDBY, 3 RUN, 6 TEMP_ON, 7 OFF_USER (power button), 8 PARTIALRUN, 9 TRANSPORT, 10 DEV_ACTIVE,
 //! 11 ONE_MINUTE (1 OFF, 4 SLEEP, 5 ABNORMAL). pwr_agent treats 2, 8 and 9 as its own "system standby" (the screen
 //! goes dark and every service group but the VMF gateway is told to idle); 7, 10, 11 as "user off" (everything keeps
-//! running); 3 and 6 as "full run". Static: 5614 `pwr_agent` and `hmi`. Emulator: the VIP's standby
+//! running); 3 and 6 as "full run". Static: VW's `pwr_agent` and `hmi`. Emulator: the VIP's standby
 //! message given to the real pwr_agent made it send 12:1 `[2,0,0,0]`, the HMI blanked the screen, no process ended;
 //! the RUN message made it send `[3,0,1,0]`. The emulated VIP itself never sent a mode change (IGN 0 and the power
 //! key did nothing there), so that the car's VIP sends STANDBY at ignition off is from the docs, not seen. [I]

@@ -26,18 +26,18 @@ Conventions, the package safety rules, and where things live. How to build: [bui
 
 ## The install package
 
-**One package: `WCPFULL`.** It is the complete VW 5614 update plus this project's files, so every radio ends up on the
-same base. Its rules (enforced by `scripts/package_full.py` and checked by the rehearsal):
+**One package: `WCPFULL`.** It is the complete VW 5624 update plus this project's files, so every radio ends up on the
+same base (5624 is the only build base; a radio on 5614 installs it directly). Its rules (enforced by `scripts/package_full.py` and checked by the rehearsal):
 
 - Every original file of the update is kept byte for byte, in the same order. Only the update's version line and the
   after-install script change; VW's own after-install script is kept byte for byte and runs first.
 - This project's files are a separate folder in the package that the radio's updater does not unpack. They are
   installed by the after-install step only after VW's step ended with status 0, and only after a room check: the
   files' size on flash (counted at the build as the file system stores them: LZO-compressed, a little above the real
-  use measured on the car) **plus 24 MiB** (5624: 20 MiB) for the updater's own backup at every later update; an earlier install's
+  use measured on the car) **plus 20 MiB** for the updater's own backup at every later update; an earlier install's
   native-screen files that this install replaces count as free. Any failure removes them
-  again; the radio is then plain 5614, and `wcp-install.txt` on the stick says why.
-- **At most 6 MiB on flash** (8 MiB for 5624). The build refuses more. Over about 6.1 MiB, a 5624 radio coming from
+  again; the radio is then plain 5624, and `wcp-install.txt` on the stick says why.
+- **At most 8 MiB on flash**. The build refuses more. Over about 6.1 MiB, a radio coming from
   an older VW version (another boot loader or kernel) needs two flashes: the first flash keeps their copies, about
   3 MiB, until the next one. Decide that per feature before going over it. Small start-up parts are plain on flash; the Wi-Fi driver is a
   compressed archive with its own manifest.
@@ -47,7 +47,7 @@ same base. Its rules (enforced by `scripts/package_full.py` and checked by the r
   most, only with enough free RAM).
 - The version in the package differs from VW's, because the updater refuses an equal version; after the install the
   radio has yet another one, so both this package and the plain VW update are accepted later.
-- The package is named `std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar` (the updater looks for
+- The package is named `std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar` (the updater looks for
   `std_plus_pss-6.5inch*.tar`); only one such file may be on the stick.
 
 ## What the radio's updater checks
@@ -58,7 +58,8 @@ Read from the updater and seen in the emulator:
   (the first differing number decides; **there is no downgrade protection**; an equal version is refused from the
   menu). Nothing else: no part number, hardware version or region.
 - Kernel, bootloader, Bluetooth and the car-interface chip are reflashed unless their versions are **equal** to the
-  radio's. On a radio already on 5614 every chip step is skipped.
+  radio's. On a radio already on 5624 every chip step is skipped (the package names the boot loader and kernel such a
+  radio runs).
 - It ignores the exit status of the package's scripts, so a script cannot stop an update cleanly. That is why the
   install has no radio-side refusal.
 - If one file's copy fails, the updater stops there and comes back into update mode at the next start.

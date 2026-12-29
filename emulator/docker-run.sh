@@ -12,4 +12,4 @@ rm -f /tmp/mon.sock
 sed 's|^\( *\)"\${QEMU_CMD\[@\]}" &$|\1"${QEMU_CMD[@]}" <\&0 \&|' tools/run_rcd330.sh > tools/run_rcd330_tty.sh
 chmod +x tools/run_rcd330_tty.sh
 RCD330_VNC=1 RCD330_BIND=0.0.0.0 exec ./tools/run_rcd330_tty.sh \
-    --fw original-fw/std_plus_pss-6.5inch_5614_VW_PQ_ROW.tar --headless --monitor /tmp/mon.sock "$@"
+    --fw original-fw/std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar --headless --monitor /tmp/mon.sock "$@"

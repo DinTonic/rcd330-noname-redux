@@ -5,7 +5,7 @@
 #include "link.h"
 #include "hmi_link.h"
 #include "hmi_page.h"    /* the settings page map (gen_settings.py) */
-#include "hmi_gen.h"     /* the add-on's derived header: npop.h's NP_* places (hmi is the known 5614 file: hmiprep's SHA-256) */
+#include "hmi_gen.h"     /* the add-on's derived header: npop.h's NP_* places (hmi is the known file: hmiprep's SHA-256) */
 #include <stdio.h>
 #include <string.h>
 
@@ -274,7 +274,7 @@ uint32_t hmi_np_stat(int which)
 }
 
 /* ---- the Phones list: hmi's engine calls by tag / layout (the add-on's NP_* calls, P car/emulator)
- * and the live branch/state values: the u16 each setter compares before it stores (static read of the 5614 setters;
+ * and the live branch/state values: the u16 each setter compares before it stores (static read of VW's setters;
  * no stock getter exists for them) ---- */
 typedef int (*show_fn)(int scr, int arg);
 typedef int (*xy_fn)(uint32_t tag, int x, int y);

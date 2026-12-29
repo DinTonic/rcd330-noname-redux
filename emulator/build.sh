@@ -8,8 +8,7 @@
 #
 #   emulator/build.sh            # copy (first time only), configure, build
 #   emulator/build.sh --recopy   # copy sources and radio files from the volume again
-#   RCD330_EMU_FW=5624 emulator/build.sh   only copies 5624's cache folder (emulator/docker-build.sh staged it in the
-#                                    volume) beside 5614's and links its update file (RCD330_FW_DIR, default ~/rcd330)
+#   RCD330_FW_DIR=<dir>              where VW's 5624 update is (default firmware/ of this repo, also one subfolder deep)
 #   --force: compile even while the Docker emulator (rcd330-emu) runs (it starves it; normally refused)
 #   RCD330_NATIVE_DIR=<dir>          build somewhere else (default ~/rcd330-native-emu; the run scripts honour it too)
 #   RCD330_EMU_VOL=<volume> / RCD330_EMU_IMG=<image>  the build volume and image to copy from (default
@@ -18,12 +17,11 @@
 #                                    used while a new upstream version is tested beside the current one)
 #
 # Needs: Docker (only for the copy), Xcode command line tools, Homebrew: meson ninja pkgconf glib pixman
-# libusb dtc. The firmware update file must be in ~/rcd330 (same file Docker mounts as /fw).
+# libusb dtc. VW's 5624 update must be in RCD330_FW_DIR (the same file Docker mounts as /fw).
 set -euo pipefail
 W=${RCD330_NATIVE_DIR:-$HOME/rcd330-native-emu}
-FW_DIR=${RCD330_FW_DIR:-$HOME/rcd330}
-case "${RCD330_EMU_FW:=5614}" in 5614|5624) ;; *) echo "RCD330_EMU_FW: 5614 or 5624 (got: $RCD330_EMU_FW)" >&2; exit 1 ;; esac
-CACHE_NAME=std_plus_pss-6.5inch_${RCD330_EMU_FW}_VW_PQ_ROW
+FW_DIR=${RCD330_FW_DIR:-$(cd "$(dirname "$0")/.." && pwd)/firmware}
+CACHE_NAME=std_plus_pss-6.5inch_5624_VW_PQ_ROW
 VOLEMU=${RCD330_VOLUME_EMULATOR:-emulator}
 EVOL=${RCD330_EMU_VOL:-rcd330-native-build}; EIMG=${RCD330_EMU_IMG:-rcd330-build-native}
 case "$VOLEMU" in ''|*[!A-Za-z0-9._-]*) echo "RCD330_VOLUME_EMULATOR: one folder name, letters/digits/._- only" >&2; exit 1 ;; esac
@@ -42,31 +40,11 @@ if [ "$FORCE" = 0 ] && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx rc
 fi
 COPIED=0
 
-# another update than 5614: its cache folder only, into a native dir that already runs 5614 (same QEMU, same tools)
-if [ "$RCD330_EMU_FW" != 5614 ]; then
-    R=$W/src/rcd330-fw; C=$R/build/cache/$CACHE_NAME
-    [ -x "$R/qemu/build/qemu-system-arm" ] || { echo "no emulator in $W yet: emulator/build.sh (5614) first" >&2; exit 1; }
-    TAR=$(ls "$FW_DIR"/std_plus_pss-6*"$RCD330_EMU_FW"*.tar 2>/dev/null | head -1)
-    [ -n "$TAR" ] || { echo "no $RCD330_EMU_FW firmware tar in $FW_DIR (RCD330_FW_DIR)" >&2; exit 1; }
-    if [ "$RECOPY" = 1 ] || [ ! -f "$C/rootfs.base.cpio.gz" ]; then
-        docker volume inspect "$EVOL" >/dev/null 2>&1 || { echo "no Docker volume $EVOL (RCD330_EMU_VOL)" >&2; exit 1; }
-        rm -rf "$C" && mkdir -p "$C"
-        docker run --rm -v "$EVOL":/b:ro -v "$C":/out "$EIMG" sh -c \
-            "[ -f /b/$VOLEMU/rcd330-fw/build/cache/$CACHE_NAME/rootfs.base.cpio.gz ] && tar -C /b/$VOLEMU/rcd330-fw/build/cache/$CACHE_NAME -cf - . | tar -C /out -xf -" \
-            || { echo "no $CACHE_NAME in the volume: EMU_ROOTFS_ONLY=1 FW=/fw/<update>.tar emulator/docker-build.sh first" >&2; exit 1; }
-        cp "$C/rootfs.base.cpio.gz" "$C/rootfs.cpio.gz"
-    fi
-    ln -sfn "$TAR" "$R/original-fw/$CACHE_NAME.tar"
-    [ -f "$C/vip_dflash.bin.orig" ] || [ ! -f "$C/vip_dflash.bin" ] || cp "$C/vip_dflash.bin" "$C/vip_dflash.bin.orig"
-    echo "Ready: $C. Start with: RCD330_EMU_FW=$RCD330_EMU_FW emulator/run.sh"
-    exit 0
-fi
-
 for f in meson ninja pkgconf glib pixman libusb dtc; do
     brew list --formula "$f" >/dev/null 2>&1 || { echo "missing Homebrew formula: $f (brew install $f)" >&2; exit 1; }
 done
 
-# 1. Copy sources (no Linux build dir, no git history) and the base 5614 cache out of the volume.
+# 1. Copy sources (no Linux build dir, no git history) and the 5624 cache out of the volume.
 if [ "$RECOPY" = 1 ] || [ ! -f "$W/src/qemu/configure" ]; then
     docker volume inspect "$EVOL" >/dev/null 2>&1 || { echo "no Docker volume $EVOL (RCD330_EMU_VOL); run emulator/docker-build.sh in the build image first" >&2; exit 1; }
     rm -rf "$W/src" && mkdir -p "$W/src"
@@ -81,8 +59,9 @@ C=$R/build/cache/$CACHE_NAME
 
 # 2. Fix the links that point into the container (/work/..., /fw/...).
 ln -sfn ../qemu "$R/qemu"
-TAR=$(ls "$FW_DIR"/std_plus_pss-6*5614*.tar 2>/dev/null | head -1)
-[ -n "$TAR" ] || { echo "no 5614 firmware tar in $FW_DIR" >&2; exit 1; }
+TAR=$(ls "$FW_DIR"/std_plus_pss-6*5624*.tar "$FW_DIR"/*/std_plus_pss-6*5624*.tar 2>/dev/null | head -1 || true)
+[ -n "$TAR" ] || { echo "no 5624 firmware tar in $FW_DIR (RCD330_FW_DIR)" >&2; exit 1; }
+[ -f "$C/rootfs.base.cpio.gz" ] || { echo "no $CACHE_NAME in $R/build/cache: FW=/fw/<5624 update>.tar emulator/docker-build.sh in the volume, then emulator/build.sh --recopy" >&2; exit 1; }
 mkdir -p "$R/original-fw"
 ln -sfn "$TAR" "$R/original-fw/$CACHE_NAME.tar"
 

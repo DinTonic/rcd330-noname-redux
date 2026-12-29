@@ -430,7 +430,7 @@ fn ids_read(path: &Path, addr: &[u8; 6]) -> u32 {
 }
 
 /// The iPhone's name as the HMI shows a 201:3: UTF-8, a zero byte, zero-padded to NAME_PAYLOAD_MIN, at most
-/// NAME_PAYLOAD_MAX in all (cut between characters). The 5614 HMI passes the bytes through to a UTF-8 text renderer
+/// NAME_PAYLOAD_MAX in all (cut between characters). The radio's HMI passes the bytes through to a UTF-8 text renderer
 /// (native emulator: "J\xc3\xbcrgen" showed as Jürgen, a Latin-1 0xFC as a box; Polish, Czech, Cyrillic
 /// and Chinese letters drew; an emoji drew as two boxes; a tab as a box). So: control characters are dropped, the
 /// curly apostrophes iOS puts in "Anna\u{2019}s iPhone" become ' (by choice; they would draw too), characters

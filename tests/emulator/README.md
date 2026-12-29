@@ -1,6 +1,6 @@
 # Running the whole radio in the emulator
 
-[dmaniaa/rcd330-fw](https://github.com/dmaniaa/rcd330-fw) can boot the complete 5614 system (its
+[dmaniaa/rcd330-fw](https://github.com/dmaniaa/rcd330-fw) can boot the complete radio system (its
 `run_rcd330.sh` with `--headless`), including `carplay_App`, `iap2d`, `mfid` and `mdnsd`. Notes from doing
 that here:
 

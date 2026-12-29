@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Builds WCPFULL, the only install package: the radio's whole 5614 update (your own update file, every flag and
-folder as it is) plus the wireless files and launch.sh lines, with the version (from config/version, raised only by
-scripts/bump-build.sh; the version mark in System information stays plain 5614). See
+"""Builds WCPFULL, the only install package: VW's whole 5624 update (your own update file, every flag and folder as
+it is) plus the wireless files and launch.sh lines, with the version (from config/version, raised only by
+scripts/bump-build.sh; the version mark in System information stays plain 5624). See
 docs/install.md. WCPTEST8 is only the build intermediate its opt/wcp and install steps are taken from.
 
-Input check first: the update file must be a whole 5614 6.5" VW PQ ROW update (config.txt, opt/stdplus.ini,
+Input check first: the update file must be a whole 5624 6.5" VW PQ ROW update (config.txt, opt/stdplus.ini,
 opt/feature_config.ini, the updater's own file pattern), and before that its SHA-256 must be the one pinned in
-config/pins.env (FIRMWARE_SHA256): anything else is refused, also another 5614 variant.
-The second known update is VW's 5624 (FIRMWARE_SHA256_5624): the same checks with its own values (BASES below), the
-package named ..._5624_..., its own version mark and AP_VER numbers, UBOOT_VER and UIMAGE_VER set to the versions a
-real radio runs, and a 20 MiB margin.
+config/pins.env (FIRMWARE_SHA256): anything else is refused, also another 5624 variant and 5614 (no longer a build
+base; a radio on 5614 installs the 5624 package directly). The values of the base are in BASE below: AP_VER
+numbers, UBOOT_VER and UIMAGE_VER set to the versions a real radio runs, the room and the margin.
 
-usage: build_full.py <your radio's 5614 update .tar> <WCPTEST8 .tar> [output folder]
-       build_full.py --compare <your radio's 5614 update .tar> <WCPFULL .tar>
+usage: build_full.py <VW's 5624 update .tar> <WCPTEST8 .tar> [output folder]
+       build_full.py --compare <VW's 5624 update .tar> <WCPFULL .tar>
 
 Nothing of the radio's is kept here: everything is read from your update file at build time. The package is your
 update file, member for member, header and data blocks copied byte for byte, with only these differences:
-- opt/stdplus.ini: AP_VER 7.4.0.3 -> 7.4.0.4 (same length, so its header stays the same). The updater's menu refuses a
-  package whose AP_VER equals the radio's; after_app_update.sh sets 7.4.0.5 on the radio, so both the
-  plain VW 5614 update (7.4.0.3, the way back to stock) and WCPFULL itself (7.4.0.4) are accepted afterwards.
+- opt/stdplus.ini: AP_VER 8.8.9.1 -> 8.8.9.2, UBOOT_VER and UIMAGE_VER (same length, so its header stays the same).
+  The updater's menu refuses a package whose AP_VER equals the radio's; after_app_update.sh sets 8.8.9.3 on the
+  radio, so both the plain VW update (8.8.9.1, the way back to stock) and WCPFULL itself (8.8.9.2) are accepted
+  afterwards.
 - script/after_app_update.sh: src/boot/full_after.sh with WCPTEST8's install steps (header: the stock one, new size).
 - script/after_app_update.stock.sh (new, right after it): the update file's after_app_update.sh, byte for byte
   (header: the stock one, new name).
@@ -134,27 +134,23 @@ here = os.path.join(ROOT, 'src', 'boot')    # full_after.sh
 CONF = os.path.join(ROOT, 'config')         # version, pins.env
 
 
-# The known updates: the pin key in config/pins.env, AP_VER of the update file, of the package and on the radio after
-# our install (each differs from the others, so the updater's menu takes the plain update, WCPFULL and a reflash),
-# same-length edits of opt/stdplus.ini besides AP_VER, the root file system's free room measured on a real radio after
-# that whole update, and the room kept free for the updater's own backup at later updates (MARGIN_KB).
+# The build base: AP_VER of the update file, of the package and on the radio after our install (each differs from the
+# others, so the updater's menu takes the plain update, WCPFULL and a reflash), same-length edits of opt/stdplus.ini
+# besides AP_VER, the root file system's free room measured on a real radio after that whole update, and the room
+# kept free for the updater's own backup at later updates (MARGIN_KB).
 # UBOOT_VER and UIMAGE_VER: the updater rewrites u-boot and the kernel whenever the package's names differ from the
-# radio's (it writes the running ones there when its screen opens). 5624's own names (uboot_1.5.2, uImage_7.7.12)
-# match no image it ships: a real 5624 radio runs u-boot 1.4.1 and kernel 5.1.10, 5614's names, so both are skipped.
-# 5624's margin is 20 MiB (the backup takes about 15-17.5 MiB). Its free room: 29660 KiB on a car with these names
-# (26752 with VW's: the updater then also keeps u-boot and the kernel in /sysupdate/system, about 3 MiB).
-BASES = {
-    '5614': {'pin': 'FIRMWARE_SHA256', 'ap': ('7.4.0.3', '7.4.0.4', '7.4.0.5'), 'ini': [],
-             'free': 31452, 'margin': 24576, 'budget': 6144},
-    '5624': {'pin': 'FIRMWARE_SHA256_5624', 'ap': ('8.8.9.1', '8.8.9.2', '8.8.9.3'),
-             'ini': [('UBOOT_VER', 'uboot_1.5.2', 'uboot_1.4.1'), ('UIMAGE_VER', 'uImage_7.7.12', 'uImage_5.1.10')],
-             'free': 29660, 'margin': 20480, 'budget': 8192},
-}
-for _b in BASES.values():
-    assert _b['budget'] + _b['margin'] <= _b['free']
+# radio's (it writes the running ones there when its screen opens). VW's names (uboot_1.5.2, uImage_7.7.12) match no
+# image the update ships: a real radio on it runs u-boot 1.4.1 and kernel 5.1.10, so with those names both are skipped.
+# The margin is 20 MiB (the backup takes about 15-17.5 MiB). Free room: 29660 KiB on a car with these names (26752
+# with VW's: the updater then also keeps u-boot and the kernel in /sysupdate/system, about 3 MiB).
+V = '5624'
+BASE = {'ap': ('8.8.9.1', '8.8.9.2', '8.8.9.3'),
+        'ini': [('UBOOT_VER', 'uboot_1.5.2', 'uboot_1.4.1'), ('UIMAGE_VER', 'uImage_7.7.12', 'uImage_5.1.10')],
+        'free': 29660, 'margin': 20480, 'budget': 8192}
+assert BASE['budget'] + BASE['margin'] <= BASE['free']
 
 
-# The firmware pins (config/pins.env): the update file must be one this project is built and tested with, byte for
+# The firmware pin (config/pins.env): the update file must be the one this project is built and tested with, byte for
 # byte. Checked first, before anything is read from the file or written; a missing or malformed pin refuses too
 # (never "no pin = anything goes").
 def pinned_sha(key):
@@ -169,19 +165,17 @@ def pinned_sha(key):
     return vals[0]
 
 
-PINS = {pinned_sha(b['pin']): v for v, b in BASES.items()}
+PIN = pinned_sha('FIRMWARE_SHA256')
 _h = hashlib.sha256()
 with open(fw, 'rb') as _f:
     for _b in iter(lambda: _f.read(1 << 20), b''):
         _h.update(_b)
 fw_sha = _h.hexdigest()
 print('input: %s\n  sha256 %s' % (fw, fw_sha))
-if fw_sha not in PINS:
-    sys.exit('build_full.py: REFUSED: %s is not a pinned update.\n  its SHA-256:    %s\n  config/pins.env: %s\n'
-             '  This project builds only from those files (docs/install.md). Nothing was written.'
-             % (fw, fw_sha, ', '.join('%s %s' % (v, k) for k, v in PINS.items())))
-V = PINS[fw_sha]
-BASE = BASES[V]
+if fw_sha != PIN:
+    sys.exit('build_full.py: REFUSED: %s is not the pinned VW %s update.\n  its SHA-256:    %s\n  config/pins.env: %s\n'
+             '  This project builds only from that file (docs/install.md); 5614 is no longer a build base (a radio on '
+             '5614 installs the 5624 package directly). Nothing was written.' % (fw, V, fw_sha, PIN))
 AP_STOCK, AP_PKG, AP_RADIO = BASE['ap']
 print('  the pinned %s update (config/pins.env)' % V)
 NAME = 'std_plus_pss-6.5inch_%s_VW_PQ_ROW_WCPFULL.tar' % V
@@ -197,9 +191,9 @@ def data(n):
     return d[:int(h[-BLK:][124:136].rstrip(b'\0 ') or b'0', 8)]
 
 
-# The input check: the update file must be the whole 5614 6.5" VW PQ ROW update this package is meant for. Our parts
-# (plug-in, message bus, Phones button positions) were worked out on that software only, and the package is only
-# meant for radios already on it (docs/install.md). Anything else is refused before anything is written.
+# The input check: the update file must be the whole 5624 6.5" VW PQ ROW update this package is meant for. Our parts
+# (plug-in, message bus, native screen positions) were worked out on that software only (docs/install.md). Anything
+# else is refused before anything is written.
 def refuse(why):
     sys.exit('build_full.py: REFUSED: %s\n  %s is not the %s 6.5" VW PQ ROW update this package is built from. '
              'Nothing was written.' % (why, fw, V))
@@ -237,8 +231,8 @@ if any(n.rstrip('/') in ('opt/wcp', 'wcp') or n.startswith(('opt/wcp/', 'wcp/'))
 if 'script/after_app_update.stock.sh' in get:
     refuse('it already has script/after_app_update.stock.sh (a WCPFULL, not the stock update)')
 
-# opt/stdplus.ini: AP_VER 7.4.0.3 -> 7.4.0.4 (one character; the line VIPAP_VER=7.4.0.3 stays); plus the base's
-# same-length edits (BASES)
+# opt/stdplus.ini: AP_VER 8.8.9.1 -> 8.8.9.2 (one character; the line VIPAP_VER stays); plus the base's
+# same-length edits (BASE)
 ini = data('opt/stdplus.ini')
 EDITS = [('AP_VER', AP_STOCK, AP_PKG)] + BASE['ini']
 ini2 = ini
@@ -268,7 +262,7 @@ steps = inst[a:b].rstrip('\n')
 assert 'VERIFIED=1' in steps and 'stdplus' not in steps and inst[b:].count('\n') < 30
 tmpl = open(os.path.join(here, 'full_after.sh')).read()
 assert tmpl.count('@WCPTEST8_INSTALL_STEPS@') == 1 and tmpl.count('\n@WCPTEST8_INSTALL_STEPS@\n') == 1
-# the base's values first (version mark, AP_VER numbers): with 5614's the text is the one every 5614 build had
+# the base's values first (version mark, AP_VER numbers)
 for k, v in (('@FW_V@', V), ('@AP_STOCK@', AP_STOCK), ('@AP_PKG@', AP_PKG), ('@AP_RADIO@', AP_RADIO),
              ('@AP_RADIO_RE@', AP_RADIO.replace('.', '\\.'))):
     assert k in tmpl, k
@@ -347,7 +341,7 @@ fill = {'@WCPTEST8_INSTALL_STEPS@': '# --- WCPTEST8 install steps (from its afte
         '@MANIFEST_LINES@': str(len(man.decode().splitlines())),
         '@MARGIN_KB@': str(BASE['margin'])}
 # The flash budget (docs/developing.md): our files plus the margin must fit in what a real radio had free after the
-# whole update (BASES), with room to spare.
+# whole update (BASE), with room to spare.
 assert int(fill['@PAYLOAD_KB@']) <= BASE['budget'], 'our files take %s KiB on flash: more than the %d KiB budget for %s' % (
     fill['@PAYLOAD_KB@'], BASE['budget'], V)
 print('flash footprint: %s KiB compressed (of it the native screen /opt/wcpui: %d KiB); needed with the margin: %d KiB '
@@ -376,14 +370,9 @@ for _n in sorted(blobs):
     if _n not in ('opt/wcp/build-info', 'opt/wcp/MANIFEST.sha256'):
         _ph.update(_n.encode() + blobs[_n])
 PAYLOAD = _ph.hexdigest()
-# (5614 on the line "payload", another update on its own line "payload-<software>")
-PKEY = 'payload' if V == '5614' else 'payload-' + V
-rec = [l.split()[1] for l in bl[1:] if l.startswith(PKEY + ' ')]
-if not rec and V == '5614':
-    open(BF, 'w').write('%s\npayload %s\n' % (BUILD, PAYLOAD) + ''.join(l + '\n' for l in bl[1:] if l.startswith('payload-')))
-    print('version %s: payload %s recorded' % (BUILD, PAYLOAD[:16]))
-elif not rec:
-    open(BF, 'a').write('%s %s\n' % (PKEY, PAYLOAD))
+rec = [l.split()[1] for l in bl[1:] if l.startswith('payload ')]
+if not rec:
+    open(BF, 'w').write('%s\npayload %s\n' % (BUILD, PAYLOAD))
     print('version %s: payload %s recorded' % (BUILD, PAYLOAD[:16]))
 elif rec[0] != PAYLOAD:
     print('!' * 100 + '\nWARNING: the payload differs from the one first built as %s (%s..., now %s...). If this build goes '

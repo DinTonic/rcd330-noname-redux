@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """EMULATOR ONLY. The emulated VIP never answers the update handshake, so this makes a copy of the
 radio's sysupdate start the install after the 4th retry instead of giving up. Never put the output
-on a radio.  usage: patch_sysupdate_for_emulator.py <opt/sysupdate from 5614 or 5624> <output>
+on a radio.  usage: patch_sysupdate_for_emulator.py <opt/sysupdate from VW's update> <output>
 
 The addresses and instruction words are reverse-engineering data for one VW file each, kept out of the public
-repository in the gitignored build/re/update-test/sysupdate-<firmware>-patch.txt (on the Mac; 5614, 5624). Every such
+repository in the gitignored build/re/update-test/sysupdate-<firmware>-patch.txt (on the Mac). Every such
 file is tried; exactly one must have all its checks pass on the given sysupdate. Inside the rcd330-build container build/
 is the Docker volume, so the folder is mounted read-only at /re-update-test (../native.sh does it for --native; for
 the Docker commands see README.md). Format, one item per line, '#' starts a comment, numbers in hex or decimal:
