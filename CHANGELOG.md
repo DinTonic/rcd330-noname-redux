@@ -5,6 +5,12 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ## [Unreleased]
 
+### VW 5624 (emulator-tested only)
+
+- The build also accepts VW's stock 5624 update (`FW=…5624….tar ./build.sh`; see `firmware/README.md`), native screen
+  included. Tested in the emulator only (boot gate, native-screen safety cases, App-Connect, Phones and Settings
+  screens), never on a radio. Like VW's own 5624 update, it writes the same boot loader and kernel again at every flash.
+
 ### Wireless CarPlay
 
 - Car name: one name for Bluetooth, CarPlay and Wi-Fi. The Wi-Fi name is the car name with only A-Z, a-z, 0-9, spaces

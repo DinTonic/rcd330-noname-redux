@@ -34,9 +34,12 @@ FW=$PWD/firmware/5624/std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar ./build.sh
 ```
 
 The package is then `out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar`, for radios already on 5624 (its
-`opt/stdplus.ini` changes only `AP_VER`, 8.8.9.1 -> 8.8.9.2). In the emulator, VW's updater skipped the kernel when
-the radio already had 5624's names and wrote it again over a 5614 one (as VW's own 5624 update does there; the same
-files as 5614's). Whether a real radio also writes its boot loader again is not known: flash VW's 5624 update first.
+`opt/stdplus.ini` changes only `AP_VER`, 8.8.9.1 -> 8.8.9.2). Boot loader and kernel: VW's 5624 update carries the
+same `u-boot.bin`, `kernelImage` and `config.txt` as 5614's. VW's updater writes them again whenever the running
+versions (`uboot_version=` in `/proc/cmdline`, and `uname -r`) differ from the names in the update's `stdplus.ini`.
+5624's names (`uboot_1.5.2`, `uImage_7.7.12`) don't match the files it carries (1.4.1, 5.1.10), so on a radio running
+those, VW's own 5624 update rewrites both, with the same bytes, at every flash; this package does the same, no more.
+`wcp-install.txt` on the stick shows the running versions (`/proc/cmdline`, `/proc/version`).
 
 ## What the build takes from it
 
