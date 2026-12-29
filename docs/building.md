@@ -146,7 +146,7 @@ it by itself, and refuses to put a package with new contents under an old versio
    repository: `lint: … 0 hits`).
 7. **Package** (`scripts/package.py`, `scripts/package_full.py`): your whole update, every original file byte for byte
    and in order, with this project's files as a separate folder and the after-install wrapper. It refuses anything but
-   a whole 5614 6.5" VW PQ update and checks that this project's part on flash stays at or under 6 MiB. The start
+   a whole 5614 6.5" VW PQ update and checks that this project's part on flash stays at or under 6 MiB (8 MiB for 5624). The start
    scripts are shipped without comments, after checking that the shell parses them exactly as the source.
 8. **Rehearsal** (with `--full`): see [testing.md](testing.md#the-boot-gate).
 
@@ -205,7 +205,7 @@ Change the code next to its tests (`src/<part>/` and `src/<part>/test/`). Run wh
 
 | You changed | Run |
 |---|---|
-| `src/wcpd` | `cargo test --release` in `src/wcpd`, inside the build container: `docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -w /work/src/wcpd rcd330-build-native cargo test --release` |
+| `src/wcpd` | `cargo test --release` in `src/wcpd`, inside the build container: `docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -w /work/src/wcpd rcd330-build-native env RUSTC=/usr/lib/rust-1.91/bin/rustc CARGO_TARGET_DIR=/work/build/wcpd-target /usr/lib/rust-1.91/bin/cargo test --release` (the image has no `cargo` on its PATH) |
 | `src/hmiprep` | `src/hmiprep/test/host_test.sh` (the multi build runs it too) |
 | `src/wcp-racecalm` | `sh src/wcp-racecalm/test/run_tests.sh` |
 | `src/plugin` | `sh src/plugin/test/run_host_test.sh`, `run_cm_test.sh` (and `run_cps_test.sh`, which needs `FW=`) |
@@ -248,7 +248,7 @@ restart, never hangs and never loops, and the update menu stays reachable. The s
 | s8 | The native screen: changed file on flash, undo copies, good verdict | Maintainer |
 | s11 | This build installed over the previous release's native state | Maintainer |
 
-The fallback cases (crash, restore, two starts that never drew, damaged undo copies, the rescue card) run when
+The fallback cases (crash, restore, starts that never drew changing nothing, damaged undo copies, the rescue card) run when
 `hmiprep` or the native part of the install changed; the early dongle start case when that changed. Details:
 [testing.md](testing.md#the-boot-gate).
 

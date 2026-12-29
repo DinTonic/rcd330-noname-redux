@@ -59,7 +59,7 @@ not; no git or no `origin/develop` turns both on), and the gate says why; `--nat
 Only when the matching part changed:
 
 - `hmiprep` or the native part of the install: the fallback cases (crash, restore, both undo copies damaged, an
-  interrupted flash job, two starts that never drew, the rescue card).
+  interrupted flash job, starts that never drew changing nothing, the rescue card).
 - The early dongle start: `tests/emulator/fast/early.steps`.
 
 The rehearsal works the same way: `--full` runs three parts only when their code changed since the last passing

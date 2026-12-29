@@ -43,6 +43,10 @@ in a build with the native screen, changes the radio's screen program (the origi
 itself after a bad start). If anything is missing, damaged or short of room, our part is not installed and the radio is a plain
 5614. The stick receives `wcp-install.txt`: what the install found and did. It names your radio: keep it private.
 
+Coming from an older VW version: if the radio ran another boot loader or kernel, the first flash writes them, and the
+updater keeps their copies (about 3 MiB) on flash until the next flash. If that leaves too little room,
+`wcp-install.txt` says so: flash the same package again, and that second flash installs our part.
+
 The version number in the package is one step different from VW's, because the radio refuses an update with the same
 version as the installed one. After the install the radio has yet another version, so both this package (again) and
 your plain VW update are accepted later.

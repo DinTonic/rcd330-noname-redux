@@ -140,6 +140,8 @@ sysreport() {
     state
     echo "-- du -sk"
     for d in /sysupdate/system /sysupdate/backup; do [ -e ${R}$d ] && echo "$(lim "$TBB" du -sk ${R}$d | "$TBB" tail -n 1)" || echo "$d: not there"; done
+    echo "-- ls /sysupdate/system"
+    lim "$TBB" ls -la ${R}/sysupdate/system | "$TBB" head -n 30
     for f in /opt/stdplus.ini /pss1/stdplus.ini; do
         [ -r ${R}$f ] || { echo "-- $f: not there"; continue; }
         echo "-- $f (listed keys only)"
@@ -249,8 +251,8 @@ note() { # the note on the stick (best effort: a read-only or full stick changes
 # (<mark>.held: hmiprep's apply does not see it) and removed at the very end when the changed hmi really is on flash
 # with native on; any other end (install not verified, start line refused, flash job failed, margin) puts it back, so a
 # failed install of another build never erases a mark. A .held left by a cut install goes back first.
-# An hmi-bad written only because the screen never drew (old rule) is set aside like another patch's mark: a start
-# woken with the screen off looks the same.
+# An hmi-bad written only because the screen never drew (older builds) is set aside like another patch's mark: a
+# start woken with the screen off looks the same.
 NATIVE_ON=1; NATIVE_SRC="the default"
 # this package's hmi.patch: its line in our manifest (taken out of the package with the busybox above, checked here
 # against the manifest's SHA-256 built into this script; no second pass over the package)
@@ -334,8 +336,7 @@ else
           ${R}/pss2/wcpui/hmi.undo.new ${R}/pss2/wcpui/hmi-restore ${R}/pss2/wcpui/hmi-restore.new ${R}/pss2/wcpui/hmi-stock 2>/dev/null
 fi
 rm -f ${R}/opt/hmi.wcp-part 2>/dev/null
-# hmiprep's start counter begins again at every install (on every path): a start of the build before
-# (no "dr=" word, or never drawn) must not count towards the new build's "two starts that never drew"
+# hmiprep's start record begins anew at every install (on every path)
 rm -f ${R}/pss2/wcpui/hmi-state ${R}/pss2/wcpui/hmi-state.new 2>/dev/null
 # An earlier version's screen add-on files go on every path, before the free-space
 # check (the updater has just put VW's launch.sh in place, so nothing loads them any more): its libraries and check.sh
@@ -390,6 +391,10 @@ if [ -z "$WHY" ]; then
         say "free on the root file system: $AV KiB; needed: $((PAYLOAD_KB + MARGIN_KB)) KiB (files $PAYLOAD_KB + margin $MARGIN_KB)"
     fi
     [ "$AV" -ge $((PAYLOAD_KB + MARGIN_KB - _old)) ] || WHY="too little room on the root file system"
+    # the updater keeps the boot loader and kernel it wrote (about 3 MiB) until the next flash, which skips them
+    if [ -n "$WHY" ] && { [ -f ${R}/sysupdate/system/kernelImage ] || [ -f ${R}/sysupdate/system/u-boot.bin ]; }; then
+        WHY="$WHY (this flash also wrote the radio's boot loader or kernel, whose copies take about 3 MiB until the next flash: flash the same package again)"
+    fi
 fi
 
 # d. our files into /opt/wcp, every one checked; on any failure all of /opt/wcp goes again
@@ -654,7 +659,7 @@ if [ -n "$VERIFIED" ]; then
     # modification time, inode) goes into /pss2/wcp/verified now, and the first start after this flash already
     # needs no full SHA-256. An older record goes first; no record (a file not stat'able) = the first start checks in full.
     rm -f ${R}/pss2/wcp/verified ${R}/pss2/wcp/verified.new
-    # the hmi start record (run.sh's safe start) begins anew with this flash
+    # the hmi start record (run.sh's log of hmi's graphics) begins anew with this flash
     rm -f ${R}/pss2/wcp/hmi ${R}/pss2/wcp/hmi.new
     if mkdir -p ${R}/pss2/wcp 2>/dev/null && [ -f "$WD/MANIFEST.sha256" ]; then
         _vn=0; _vb=

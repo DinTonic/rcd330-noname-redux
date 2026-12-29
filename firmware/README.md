@@ -42,9 +42,11 @@ is the whole 5624 update. Its `opt/stdplus.ini` differs from VW's in three same-
   again whenever these names differ from the running ones; with VW's names it rewrote them, with the same bytes, at
   every flash. With the real names both are skipped.
 
-Room: a radio has about 4.5 MiB less free flash after the whole 5624 update than after 5614's (26752 KiB measured on a
-car, against 31452). The room check therefore keeps 20 MiB free for the updater's own backup at later updates
-(24 MiB on 5614); the backup takes about 15-17.5 MiB.
+Room: a radio has 29660 KiB free flash after the whole 5624 update (measured on a car; 31452 after 5614's). The first
+flash, still with VW's boot loader and kernel names, showed only 26752: when the names differ, the updater keeps the boot loader and
+kernel it writes in `/sysupdate/system` on flash (4144 KiB there against 1096 KiB with matching names). The room check keeps 20 MiB free for the updater's own backup at later updates
+(24 MiB on 5614); the backup takes about 15-17.5 MiB. Our files may take up to 8 MiB on 5624 (6 MiB on 5614, which
+then limits a feature both get).
 
 ## What the build takes from it
 

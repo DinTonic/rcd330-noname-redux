@@ -20,25 +20,20 @@ radio, and every start with the native screen is judged:
   its first 60 seconds, its buttons stop working after a good start, or the changed file on flash is not the one that
   was written. The native screen is turned off at once; the next start runs the radio's own screen program, rebuilt
   in memory, and writes the radio's own file back onto the flash.
-- **Starts that end early** (you restart with the knobs before the 60-second verdict) count **only if the native
-  screen never appeared** in them. **Two such starts in a row** bring the radio's own screen back, the same way. A
-  knob restart after the screen came up never counts.
+- **Starts that end early** (before the 60-second verdict) change nothing, whether the screen appeared or not: the
+  radio also wakes with its screen off (when the car is unlocked, for example), and such starts look the same. A
+  screen that stays black is handled with a card (below).
 - Flashing the same build again keeps it off; a build with a different native screen tries again.
   `wcp-install.txt` says which.
 - A plain VW flash rewrites the file anyway.
 
-This has run in the emulator (crash, restore, two starts that never drew, damaged undo copy, interrupted flash), not
-in the car.
+This has run in the emulator (crash, restore, damaged undo copy, interrupted flash), not in the car.
 
 ## The screen stays black after the flash
 
-1. **Restart with the two knobs, twice**, letting each start run until the screen should be up (a minute or so).
-   After two starts in a row in which the native screen never appeared, the next start runs the radio's own screen
-   (for that start: flash from its menu, or use the card below). A crash or a stopped screen program turns the native
-   screen off by itself within about a minute.
-2. **Black again on the start after that:** the same again. After three such rounds the native screen is turned off
-   for good (until a build with another native screen).
-3. **Or, with a card:** pull the **dongle out** (with the dongle in, the radio looks at the card only every 20-30
+1. **Wait a minute.** A crash or a stopped screen program turns the native screen off by itself within about a
+   minute; the next start (restart with the two knobs) runs the radio's own screen.
+2. **Still black: use a card.** Pull the **dongle out** (with the dongle in, the radio looks at the card only every 20-30
    seconds, later in the start). Put in an SD card with an empty file **`wcp-nativeui-off`**, restart with the knobs,
    wait a minute, restart with the knobs again.
 
