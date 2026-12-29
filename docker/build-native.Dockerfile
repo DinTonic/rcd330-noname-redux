@@ -33,8 +33,9 @@ RUN pip3 install --break-system-packages --require-hashes --no-deps --only-binar
 # Ubuntu's libnl3 patches touch Makefile.am, so its build reruns automake.
 # The emulator's QEMU (arm target) needs libfdt; its build may not download it.
 # The emulator's glibc-linked guest shims need the ARM C library headers.
+# The flash footprint is counted at its LZO-compressed size (scripts/package_full.py): liblzo2.
 RUN apt-get -o APT::Update::Error-Mode=any update \
- && apt-get install -y --no-install-recommends automake autoconf libtool libfdt-dev \
+ && apt-get install -y --no-install-recommends automake autoconf libtool libfdt-dev liblzo2-2 \
       libc6-dev-armel-cross=2.39-0ubuntu8cross1 \
  && rm -rf /var/lib/apt/lists/*
 

@@ -235,8 +235,46 @@ tmpl = open(os.path.join(here, 'full_after.sh')).read()
 assert tmpl.count('@WCPTEST8_INSTALL_STEPS@') == 1 and tmpl.count('\n@WCPTEST8_INSTALL_STEPS@\n') == 1
 
 
-def entry_kb(m):     # what one entry may take on the radio: data rounded up to 4 KiB, plus 4 KiB (UBIFS compresses)
-    return (0 if m.isdir() else (m.size + 4095) // 4096 * 4) + 4
+# What our files take on the radio's flash (UBIFS, LZO): each 4 KiB block LZO1X-1 compressed (kept raw when that
+# saves under 64 bytes) behind a 48-byte node header, 8-byte aligned, plus an inode and a directory entry per entry.
+# On three car installs this overstated the real use: about 4.3 MiB written (4.1 MiB net, after the earlier native
+# files were replaced) against 4.65 MiB estimated.
+import ctypes, ctypes.util
+_lzo_path = ctypes.util.find_library('lzo2')
+# (the calls are made outside assert: python -O drops asserts)
+if not _lzo_path:
+    sys.exit('no liblzo2 in the build image (docker/build-native.Dockerfile): rebuild the image (docs/building.md)')
+_lzo = ctypes.CDLL(_lzo_path)
+if _lzo.__lzo_init_v2(0x20a0, ctypes.sizeof(ctypes.c_short), ctypes.sizeof(ctypes.c_int), ctypes.sizeof(ctypes.c_long),
+                      4, ctypes.sizeof(ctypes.c_size_t), ctypes.sizeof(ctypes.c_void_p), ctypes.sizeof(ctypes.c_char_p),
+                      ctypes.sizeof(ctypes.c_void_p), -1) != 0:
+    sys.exit('liblzo2 did not start')
+_lzo_wrk = ctypes.create_string_buffer(1 << 17)
+
+
+def _lzo_len(b):
+    out = ctypes.create_string_buffer(len(b) + len(b) // 16 + 64 + 3)
+    n = ctypes.c_size_t(0)
+    if _lzo.lzo1x_1_compress(b, ctypes.c_size_t(len(b)), out, ctypes.byref(n), _lzo_wrk) != 0 or not 0 < n.value <= len(out):
+        sys.exit('LZO compression failed')
+    return n.value
+
+
+def _al8(x):
+    return (x + 7) // 8 * 8
+
+
+def flash_bytes(name, body=None):   # one entry: its data (None: a folder or link) and its name
+    t = _al8(160) + _al8(56 + len(os.path.basename(name.rstrip('/'))) + 1)
+    for i in range(0, len(body or b''), 4096):
+        blk = body[i:i + 4096]
+        c = _lzo_len(blk)
+        t += _al8(48 + (c if c < len(blk) - 64 else len(blk)))
+    return t
+
+
+def entry_bytes(m):
+    return flash_bytes(m.name, blobs[m.name] if m.isfile() else None)
 
 
 # the native screen's files: the after-script links wcp/ui's two files into /opt/wcpui (hard links) and keeps
@@ -247,20 +285,31 @@ def entry_kb(m):     # what one entry may take on the radio: data rounded up to 
 NATIVE = 'opt/wcp/ui/hmi.patch' in blobs
 assert sorted(n for n in blobs if n.startswith('opt/wcp/ui/')) == ['opt/wcp/ui/hmi.patch', 'opt/wcp/ui/hmiprep'][not NATIVE:], \
     'not the native screen files in WCPTEST8'
-# each link counts as an entry (4 KiB), its data only once (in wcp/).
-UI_KB = 4 + sum(4 for n in blobs if n.startswith('opt/wcp/ui/')) + \
-    (len(data('opt/launch.sh')) + 1024 + 4095) // 4096 * 4 + 4
+# each link counts as an entry, its data only once (in wcp/); launch.sh.before as the update file's launch.sh plus
+# 1 KiB for our lines.
+_ui_b = flash_bytes('opt/wcpui') + sum(flash_bytes(n) for n in blobs if n.startswith('opt/wcp/ui/')) + \
+    flash_bytes('launch.sh.before', data('opt/launch.sh') + b'#' * 1024)
+UI_KB = (_ui_b + 1023) // 1024
+PAYLOAD_KB = (sum(entry_bytes(m) for m in wcp) + _ui_b + 1023) // 1024
+# what this build's hmiprep and hmi.patch take, compressed and raw: the after-script deducts the earlier install's
+# (scaled by their raw size there) when only /opt/wcpui still holds them, since replacing them frees that room.
+# Native screen only (without hmi.patch the native steps never replace the earlier one).
+_ui2 = [m for m in wcp if m.name in ('opt/wcp/ui/hmiprep', 'opt/wcp/ui/hmi.patch')]
+UI_OLD_KB = sum(entry_bytes(m) for m in _ui2) // 1024 if NATIVE else 0
+UI_NEW_RAW_B = sum(m.size for m in _ui2) if NATIVE else 0
 fill = {'@WCPTEST8_INSTALL_STEPS@': '# --- WCPTEST8 install steps (from its after_app_update.sh) ---\n' + steps +
                                     '\n# --- end of the WCPTEST8 steps ---',
-        '@PAYLOAD_KB@': str(sum(entry_kb(m) for m in wcp) + UI_KB),
+        '@PAYLOAD_KB@': str(PAYLOAD_KB),
+        '@UI_OLD_KB@': str(UI_OLD_KB),
+        '@UI_NEW_RAW_B@': str(UI_NEW_RAW_B),
         '@BUSYBOX_SHA256@': hashlib.sha256(blobs['opt/wcp/busybox']).hexdigest(),
         '@MANIFEST_SHA256@': hashlib.sha256(man).hexdigest(),
         '@MANIFEST_LINES@': str(len(man.decode().splitlines()))}
 # The flash budget (docs/developing.md): a real radio had 31452 KiB free on its root file system after a whole
 # 5614 update; our files plus the 24 MiB kept free for the updater must fit, with room to spare.
 assert int(fill['@PAYLOAD_KB@']) <= 6144, 'our files take %s KiB on flash: more than the 6 MiB budget' % fill['@PAYLOAD_KB@']
-print('flash footprint: %s KiB (of it the native screen /opt/wcpui: %d KiB); needed with the margin: %d KiB (measured '
-      'free on a real radio: 31452 KiB)' % (fill['@PAYLOAD_KB@'], UI_KB, int(fill['@PAYLOAD_KB@']) + 24576))
+print('flash footprint: %s KiB compressed (of it the native screen /opt/wcpui: %d KiB); needed with the margin: %d KiB '
+      '(measured free on a real radio: 31452 KiB)' % (fill['@PAYLOAD_KB@'], UI_KB, int(fill['@PAYLOAD_KB@']) + 24576))
 # The version (config/version, first line, X.Y.Z or X.Y.Z-beta.N): shown on the Software update page and in the
 # install report. Never raised here; the file's second line records the payload first built under that version, and
 # a different payload gets a loud warning (raise it with scripts/bump-build.sh before such a build is released).

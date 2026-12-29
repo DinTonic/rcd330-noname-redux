@@ -1202,7 +1202,15 @@ uk=$(tar -tvf $PS | awk '$NF ~ /^wcp\/ui\/./ {s+=4} END {print s}')   # hard lin
 _bf=$W/w1/opt/wcpui/launch.sh.before; [ -f $_bf ] || _bf=$W/launch.w   # (no native screen: no copy; build_full.py counts it all the same)
 bk=$(( ($(wc -c < $_bf) + 4095) / 4096 * 4 + 4 ))
 echo "  PAYLOAD_KB $pay (wcp/ $wk KiB, the /opt/wcpui links $uk + launch.sh.before $bk + folder 4 KiB); needed free with the margin $((pay + 24576)) KiB; measured free on the owner's radio 31452 KiB"
-check "footprint: PAYLOAD_KB counts wcp/ (ui/ included) and /opt/wcpui (the hard links, launch.sh.before, the folder); within the 6 MiB budget" '[ $pay -ge $((wk + uk + bk + 4)) ] && [ $pay -le 6144 ] && [ $((pay + 24576)) -le 31452 ]'
+check "footprint: PAYLOAD_KB (compressed) is 70-100 % of the raw count of wcp/ (ui/ included) and /opt/wcpui (the hard links, launch.sh.before, the folder); within the 6 MiB budget" '[ $pay -ge $(( (wk + uk + bk + 4) * 7 / 10 )) ] && [ $pay -le $((wk + uk + bk + 4)) ] && [ $pay -le 6144 ] && [ $((pay + 24576)) -le 31452 ]'
+uold=$(sed -n 's/^UI_OLD_KB=//p' $W/installF.sh)
+uraw=$(tar -tvf $PS | awk '$NF == "wcp/ui/hmiprep" || $NF == "wcp/ui/hmi.patch" {s+=$3} END {print int(s/1024)}')
+unew=$(sed -n 's/^UI_NEW_RAW_B=//p' $W/installF.sh)
+if [ -n "$NATIVE" ]; then
+check "... UI_OLD_KB $uold (hmiprep and hmi.patch, compressed) is 40-80 % of their raw $uraw KiB (UI_NEW_RAW_B $unew)" '[ "$uold" -ge $((uraw * 2 / 5)) ] && [ "$uold" -le $((uraw * 4 / 5)) ] && [ $((unew / 1024)) = "$uraw" ]'
+else
+check "... no native screen: UI_OLD_KB and UI_NEW_RAW_B 0 (nothing deducted)" '[ "$uold" = 0 ] && [ "$unew" = 0 ]'
+fi
 fi
 
 if sec package; then
@@ -1312,7 +1320,7 @@ check "unpacking our files fails half-way (tar status 1): /opt/wcp removed again
 # script measures just below or just above what it needs (our busybox also lands on it here, in <root>/tmp).
 need=$(( $(sed -n 's/^PAYLOAD_KB=//p' $W/f/after.sh) + $(sed -n 's/^MARGIN_KB=//p' $W/f/after.sh) ))
 pay=$(sed -n 's/^PAYLOAD_KB=//p' $W/f/after.sh)
-check "space rule: needs our files (PAYLOAD_KB $pay, at least the files' real size) + MARGIN_KB 24576" '[ "$(sed -n "s/^MARGIN_KB=//p" $W/f/after.sh)" = 24576 ] && [ "$pay" -ge $(( $(tar -tvf $PF | grep " wcp/" | awk "{s+=\$3} END {print int(s/1024)}") )) ]'
+check "space rule: needs our files (PAYLOAD_KB $pay, compressed: at least 70 % of the files' raw size) + MARGIN_KB 24576" '[ "$(sed -n "s/^MARGIN_KB=//p" $W/f/after.sh)" = 24576 ] && [ "$pay" -ge $(( $(tar -tvf $PF | grep " wcp/" | awk "{s+=\$3} END {print int(s/1024)}") * 7 / 10 )) ]'
 if [ -d /small ] && [ "$(df -P -k /small | awk 'NR==2 {print $2}')" -ge $((need + 16384)) ]; then
     avail() { df -P -k /small | awk 'NR==2 {print $4}'; }
     lowroot() { # $1 = root on /small, $2 = KiB the script should find above (+) or below (-) what it needs
@@ -1340,8 +1348,38 @@ if [ -d /small ] && [ "$(df -P -k /small | awk 'NR==2 {print $2}')" -ge $((need 
     env -i PATH=$BBPATH R=/small/r $SH /small/r/script/after_app_update.sh > $W/exact.out 2>&1
     check "exactly 31452 KiB free (the owner's radio after a whole 5614 update): installed, the two lines, mark $MKF, every file whole" 'grep -q "free on the root file system: 31452 KiB; needed: $need KiB" $W/exact.out && [ $need -le 31452 ] && [ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && (cd /small/r/opt/wcp && sha256sum -c --status MANIFEST.sha256)'
     left=$(avail)
-    check "... our files took $((31452 - left)) KiB there (at most PAYLOAD_KB $pay), $left KiB stay free: at least the 24 MiB kept for the updater" '[ $((31452 - left)) -le $pay ] && [ $left -ge 24576 ]'
-    check "flash budget: our files at most 6 MiB (PAYLOAD_KB $pay)" '[ $pay -le 6144 ]'
+    check "... our files took $((31452 - left)) KiB there (uncompressed here; PAYLOAD_KB $pay is compressed), $left KiB stay free: at least the 24 MiB kept for the updater" '[ $left -ge 24576 ]'
+    if [ -n "$NATIVE" ]; then
+    # an earlier install's hmiprep and hmi.patch, held only by /opt/wcpui once step b removed its /opt/wcp: the room
+    # they take counts as free (scaled by their size there)
+    uold=$(sed -n 's/^UI_OLD_KB=//p' $W/f/after.sh); unew=$(sed -n 's/^UI_NEW_RAW_B=//p' $W/f/after.sh)
+    oldinst() { # $1 = bytes kept of each earlier file (0 = whole), $2 = file given a second name ('' = none)
+        mkdir -p /small/r/opt/wcpui; tar -xf $PF -C /small/r/opt wcp/ui/hmiprep wcp/ui/hmi.patch
+        for f in hmiprep hmi.patch; do
+            [ "$1" = 0 ] || { head -c $1 /small/r/opt/wcp/ui/$f > $W/old.$f; cat $W/old.$f > /small/r/opt/wcp/ui/$f; }
+            ln /small/r/opt/wcp/ui/$f /small/r/opt/wcpui/$f
+        done
+        [ -z "$2" ] || ln /small/r/opt/wcpui/$2 /small/r/opt/$2.other
+    }
+    # (as the exact test above: /tmp and the output off /small, the stand-in's notes there first, so the number is exact)
+    i=0; while [ $i -lt 20 ] && grep -qs " /small/" /proc/[0-9]*/maps; do sleep 0.5; i=$((i+1)); done
+    rm -rf /small/* $W/xtmp; fullroot /small/r 0; rm -rf /small/r/tmp; mkdir -p $W/xtmp; ln -s $W/xtmp /small/r/tmp
+    echo ran > /small/r/stock-ran; echo 0 > /small/r/stock-saw-lines; oldinst 0 ''
+    tgt=$((need - uold / 2))
+    dd if=/dev/zero of=/small/fill bs=1024 count=$(( $(avail) - tgt - 64 )) 2>/dev/null
+    i=0; while [ "$(avail)" -gt $tgt ] && [ $i -lt 100 ]; do dd if=/dev/zero of=/small/pad$i bs=1024 count=4 2>/dev/null; i=$((i+1)); done
+    env -i PATH=$BBPATH R=/small/r $SH /small/r/script/after_app_update.sh > $W/uold.out 2>&1
+    check "an earlier install's hmiprep and hmi.patch (its /opt/wcp, links in /opt/wcpui): needed drops by UI_OLD_KB $uold (free between the two numbers): installed, both replaced" 'grep -q "needed: $((need - uold)) KiB (files $pay + margin 24576 - $uold for the earlier hmiprep and hmi.patch this install replaces)" $W/uold.out && [ "$(sed -n "s/.*free on the root file system: \([0-9]*\) KiB.*/\1/p" $W/uold.out | head -n 1)" -lt $need ] && [ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && cmp -s /small/r/opt/wcpui/hmiprep /small/r/opt/wcp/ui/hmiprep && cmp -s /small/r/opt/wcpui/hmi.patch /small/r/opt/wcp/ui/hmi.patch'
+    rm -rf /small/* $W/xtmp; fullroot /small/r 0; oldinst 65536 ''
+    fullrun /small/r
+    exp=$((uold * 131072 / unew))
+    check "... an older, smaller pair (64 KiB each): the deduction scales with their size ($exp KiB)" 'grep -q "needed: $((need - exp)) KiB (files $pay + margin 24576 - $exp for the earlier" /small/r.out && [ $exp -lt $uold ]'
+    for o in hmiprep hmi.patch; do
+        rm -rf /small/*; fullroot /small/r 0; oldinst 0 $o
+        fullrun /small/r
+        check "... not when another name still holds $o (it would not come free): the full number" 'grep -q "needed: $need KiB (files $pay + margin 24576)$" /small/r.out'
+    done
+    fi
     rm -rf /small/*
 else
     bad "too-little-room checks: no /small of at least $((need + 16384)) KiB (docker run --tmpfs /small:size=80m,exec, see the top)"

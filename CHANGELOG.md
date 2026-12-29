@@ -35,6 +35,10 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ### Install, safety and recovery
 
+- Install room check: our files are counted at the size the radio's file system stores them (LZO-compressed; about
+  1.1 MiB less than the raw count and still above the real use measured on three car installs), and an earlier
+  install's native-screen files that this install replaces count as free. The 24 MiB kept for the updater is
+  unchanged. The build image needs liblzo2 (rebuild it).
 - Install: a "bad" mark written only because the screen never drew is set aside, so the native screen comes back.
 
 ### Logs and diagnostics

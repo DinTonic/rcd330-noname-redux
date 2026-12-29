@@ -85,8 +85,8 @@ tar -xOf out/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar wcp/build-info
 ```
 
 `build-info` shows `version` (from `config/version`), `date`, `commit` (your checkout; `+` = tracked files changed,
-`unknown` = not a git checkout) and `github`. The package log also prints `flash footprint: … KiB` (must stay at or
-under 6144 KiB; 1.0.1 is 5808 KiB), `native screen: in this package (ui/hmi.patch)` and the locator's
+`unknown` = not a git checkout) and `github`. The package log also prints `flash footprint: … KiB compressed` (must stay at
+or under 6144 KiB; it needs liblzo2 in the build image), `native screen: in this package (ui/hmi.patch)` and the locator's
 `lint: … 0 hits`. If it says `NO native screen in this build`, the package keeps VW's own screen (the locator's message
 above it says why).
 

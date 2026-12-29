@@ -39,10 +39,13 @@ ST=$?
 read UP1 _r < ${R}/proc/uptime
 echo "WCPFULL: the radio's after_app_update.sh ended with status $ST"
 
-# Space: our files take PAYLOAD_KB on flash (every file rounded up to 4 KiB, plus 4 KiB per entry): the scripts,
-# busybox, the plug-in, fast/ with the start-up programs uncompressed (run.sh links them into RAM) and
-# wifi.tar.gz (the Wi-Fi driver, gzip), compressed (run.sh unpacks it into RAM, never onto flash).
-# The root file system must have PAYLOAD_KB + MARGIN_KB free before they go on.
+# Space: our files take PAYLOAD_KB on flash, counted at the build as the file system stores them (LZO-compressed
+# 4 KiB blocks plus node headers; above the real use measured on the car): the scripts, busybox, the plug-in, fast/
+# with the start-up programs (run.sh links them into RAM) and wifi.tar.gz (the Wi-Fi driver, run.sh unpacks it into
+# RAM, never onto flash). The root file system must have PAYLOAD_KB + MARGIN_KB free before they go on, less what
+# an earlier install's hmiprep and hmi.patch take when only /opt/wcpui still holds them (their /opt/wcp is gone by
+# then): the native steps replace them, which frees it. That is UI_OLD_KB (this build's two, compressed) scaled by
+# their raw size against UI_NEW_RAW_B, never more than UI_OLD_KB.
 # Measured on a real radio after a whole 5614 update: 31452 KiB free.
 # The margin (24 MiB) is for the updater itself at every later update while our files are there: it copies its own
 # programs and libraries to /sysupdate/backup on this same file system before it unpacks anything (about 15 MiB
@@ -50,6 +53,8 @@ echo "WCPFULL: the radio's after_app_update.sh ended with status $ST"
 # /lib is not known), and writes the coding and its flags after this script. The rest is slack for what is not known.
 BUILD=@BUILD@
 PAYLOAD_KB=@PAYLOAD_KB@
+UI_OLD_KB=@UI_OLD_KB@
+UI_NEW_RAW_B=@UI_NEW_RAW_B@
 MARGIN_KB=24576
 BB_SHA=@BUSYBOX_SHA256@
 P_MAN_SHA=@MANIFEST_SHA256@
@@ -370,8 +375,21 @@ if [ -z "$WHY" ]; then
     case "$AV" in ''|*[!0-9]*) WHY="free space could not be read"; AV= ;; esac
 fi
 if [ -z "$WHY" ]; then
-    say "free on the root file system: $AV KiB; needed: $((PAYLOAD_KB + MARGIN_KB)) KiB (files $PAYLOAD_KB + margin $MARGIN_KB)"
-    [ "$AV" -ge $((PAYLOAD_KB + MARGIN_KB)) ] || WHY="too little room on the root file system"
+    _old=0
+    [ "$UI_OLD_KB" -gt 0 ] && [ "$UI_NEW_RAW_B" -gt 0 ] || _old=
+    for _of in ${R}/opt/wcpui/hmiprep ${R}/opt/wcpui/hmi.patch; do
+        [ -n "$_old" ] || break
+        _os=; [ -f "$_of" ] && [ "$($TBB stat -c %h "$_of" 2>/dev/null)" = 1 ] && _os=$($TBB stat -c %s "$_of" 2>/dev/null)
+        case "$_os" in ''|*[!0-9]*) _old= ;; *) _old=$((_old + _os)) ;; esac
+    done
+    if [ -n "$_old" ]; then
+        if [ $_old -ge $UI_NEW_RAW_B ]; then _old=$UI_OLD_KB; else _old=$((UI_OLD_KB * _old / UI_NEW_RAW_B)); fi
+        say "free on the root file system: $AV KiB; needed: $((PAYLOAD_KB + MARGIN_KB - _old)) KiB (files $PAYLOAD_KB + margin $MARGIN_KB - $_old for the earlier hmiprep and hmi.patch this install replaces)"
+    else
+        _old=0
+        say "free on the root file system: $AV KiB; needed: $((PAYLOAD_KB + MARGIN_KB)) KiB (files $PAYLOAD_KB + margin $MARGIN_KB)"
+    fi
+    [ "$AV" -ge $((PAYLOAD_KB + MARGIN_KB - _old)) ] || WHY="too little room on the root file system"
 fi
 
 # d. our files into /opt/wcp, every one checked; on any failure all of /opt/wcp goes again
