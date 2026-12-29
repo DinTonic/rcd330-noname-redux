@@ -5,11 +5,15 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ## [Unreleased]
 
-### VW 5624 (emulator-tested only)
+### VW 5624
 
 - The build also accepts VW's stock 5624 update (`FW=…5624….tar ./build.sh`; see `firmware/README.md`), native screen
-  included. Tested in the emulator only (boot gate, native-screen safety cases, App-Connect, Phones and Settings
-  screens), never on a radio. Like VW's own 5624 update, it writes the same boot loader and kernel again at every flash.
+  included. This project's part is tested in the emulator only (boot gate, native-screen safety cases, App-Connect,
+  Phones and Settings screens). The package installs over 5614 or 5624.
+- 5624 keeps 20 MiB free for VW's later updates (5614: 24 MiB): its own files leave about 4.5 MiB less room, and with
+  24 MiB the first car install had too little room and installed only VW's part.
+- The package names the boot loader and kernel a 5624 radio really runs (1.4.1, 5.1.10), so VW's updater no longer
+  writes the same boot loader and kernel again at every flash.
 
 ### Wireless CarPlay
 
