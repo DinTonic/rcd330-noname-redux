@@ -19,6 +19,7 @@ pub mod bonjour;
 pub mod codec;
 pub mod events;
 pub mod fastcrypto;
+pub mod gaps;
 pub mod hitchlog;
 pub mod info;
 pub mod keepawake;

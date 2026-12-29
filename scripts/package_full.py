@@ -141,13 +141,14 @@ CONF = os.path.join(ROOT, 'config')         # version, pins.env
 # UBOOT_VER and UIMAGE_VER: the updater rewrites u-boot and the kernel whenever the package's names differ from the
 # radio's (it writes the running ones there when its screen opens). 5624's own names (uboot_1.5.2, uImage_7.7.12)
 # match no image it ships: a real 5624 radio runs u-boot 1.4.1 and kernel 5.1.10, 5614's names, so both are skipped.
-# 5624's margin is 20 MiB: its files leave about 4.5 MiB less free than 5614's, and the backup takes about 15-17.5 MiB.
+# 5624's margin is 20 MiB (the backup takes about 15-17.5 MiB). Its free room: 29660 KiB on a car with these names
+# (26752 with VW's: the updater then also keeps u-boot and the kernel in /sysupdate/system, about 3 MiB).
 BASES = {
     '5614': {'pin': 'FIRMWARE_SHA256', 'ap': ('7.4.0.3', '7.4.0.4', '7.4.0.5'), 'ini': [],
              'free': 31452, 'margin': 24576, 'budget': 6144},
     '5624': {'pin': 'FIRMWARE_SHA256_5624', 'ap': ('8.8.9.1', '8.8.9.2', '8.8.9.3'),
              'ini': [('UBOOT_VER', 'uboot_1.5.2', 'uboot_1.4.1'), ('UIMAGE_VER', 'uImage_7.7.12', 'uImage_5.1.10')],
-             'free': 26752, 'margin': 20480, 'budget': 5120},
+             'free': 29660, 'margin': 20480, 'budget': 8192},
 }
 for _b in BASES.values():
     assert _b['budget'] + _b['margin'] <= _b['free']

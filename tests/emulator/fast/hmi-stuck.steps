@@ -4,9 +4,7 @@
 #  - run.sh's watcher marks /pss2/wcp/hmi "stuck" at 18 s;
 #  - carplay_App misses carplayd (cpdelay=5, as the lost race on a real radio) but our safety net does NOT restart it:
 #    no restart of radio programs before hmi's graphics are seen.
-# The next start's reaction (run.sh's safe start: nothing bound, no wireless)
-# needs a second boot with this boot's /pss2, which this kit cannot do: tests/rehearse.sh (safestart, wphones) checks it,
-# and safe-start.steps boots that next start from a seeded record.
+# Nothing follows in the next start (the mark is logged only): tests/rehearse.sh (safestart) checks it.
 profile installed ui=real ramdisk=1 mode=normal hmiup=off cpfix=1 cpwrap=1 cpdelay=5
 mem 1536
 wait log "Freeing init memory" 60

@@ -53,6 +53,9 @@ The settings page's Wi-Fi channel and the `wcp-video.txt` / `wcp-ap.txt` card fi
   ([translator.md](translator.md#logs)).
 - `wcp-screen.txt` / `screen.log`: frames per second as the radio's screen plug-in sees them, for cable and wireless,
   so the two can be compared with the same logging.
+- Gap histograms: `gaps:` / `gapsum:` in `translate.log` and `sgaps` in `screen.log` (cable and wireless, same bins).
+  They split each gap into "the iPhone made no frame", "arrived late" and "ours"
+  ([translator.md](translator.md#gap-lines)).
 - `wcp-load.txt`, `wcp-cpu.txt`, `wcp-irq.txt`, `wcp-threads.txt`: load, per-program CPU, interrupts and scheduling
   during the session.
 

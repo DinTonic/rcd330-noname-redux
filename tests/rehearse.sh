@@ -38,7 +38,7 @@
 #   normal    normal mode (the default; wcp-off), bind every start, with and without the dongle or the card; the
 #             start-path card switches (native screen)
 #   verify    the stat record (/pss2/wcp/verified) never lets a changed or damaged module or program through
-#   safestart the start after hung starts (safe start), no restart while hmi shows nothing; with RNET=1 also the
+#   safestart the starts after hung starts (nothing follows), no restart while hmi shows nothing; with RNET=1 also the
 #             start order, the carplay_App race poller and its safety net (at most two restarts, never on cable),
 #             the watcher's waits
 #   early     the early dongle start (run.sh early): dongle in (one insmod per module, the handler uses its
@@ -64,7 +64,7 @@ FW=${FW:-$(ls /fw/*5614*.tar | head -n1)}
 V=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
 case "$V" in
     5614) APS=7.4.0.3; APP=7.4.0.4; APR=7.4.0.5; EDL=2; FREE=31452; MRG=24576 ;;
-    5624) APS=8.8.9.1; APP=8.8.9.2; APR=8.8.9.3; EDL=6; FREE=26752; MRG=20480 ;;
+    5624) APS=8.8.9.1; APP=8.8.9.2; APR=8.8.9.3; EDL=6; FREE=29660; MRG=20480 ;;
     *) echo "FAIL $FW: not a 5614 or 5624 update"; exit 1 ;;
 esac
 VIPAP=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^VIPAP_VER=\([0-9.]*\).*/\1/p' | head -n 1)
@@ -858,7 +858,7 @@ check "... a byte flipped in the middle of wifi.tar.gz with its size, time and i
 cp -p $W/wifi.keep $W/ra/opt/wcp/wifi.tar.gz; rm -f $W/wifi.keep $W/hostapd.keep $P2/verified
 fi
 if sec safestart; then
-echo "== the start after hung starts (safe start); with RNET=1 also the start order, the race poller and the safety net, the watcher's waits"
+echo "== the starts after hung starts (nothing follows from them); with RNET=1 also the start order, the race poller and the safety net, the watcher's waits"
 rm -f $P2/verified   # (no stat record: the first start here writes it, the later ones use it, also after verify)
 echo normal > $P2/mode
 if [ "$RNET" = 1 ]; then
@@ -872,9 +872,9 @@ nmb e33; rs2 STEP=1 TICK=1 ROUNDS=2 WPOLLS=10 WSTEP=; wait; NF=$(newest); cp $W/
 [ -z "${RDEBUG:-}" ] || { echo "  (debug e33:"; grep "^e33 " $NS | tail -n 8; ls -la $W/ra/tmp $RQD 2>&1 | head -20; echo ")"; }
 check "the watcher keeps looking while it waits (no FIFO): a screen request answered in the wait (ignored: no wireless yet), the dongle plugged in after the first looks is seen and the handler starts; no FIFO in the radio's folders" 'grep -q "^e33 .*request from the screen .test-ping. ignored" $NS && grep -q "^e33 .*test: started" $NS && [ -n "$NF" ] && [ -z "$(find $W/ra -type p 2>/dev/null)" ] && ! left'
 fi
-# the hmi start record and the safe start (WHMIW=1: the watcher's look at /proc/interrupts, off the radio only
+# the hmi start record (WHMIW=1: the watcher's look at /proc/interrupts, off the radio only
 # with it; WHMIT: its "stuck" time, 18 s on the radio). Interrupt lines in the kernel's format (synthetic values).
-echo "-- hmi's graphics, the start record, the safe start"
+echo "-- hmi's graphics, the start record"
 HM=$P2/hmi; IRQ=$W/ra/proc/interrupts; nmdev
 hmw() { i=0; until grep -q "$1" $HM 2>/dev/null || [ $i -ge 100 ]; do sleep 0.1; i=$((i+1)); done; sleep 0.4; }
 irq() { printf '           CPU0       \n 34:        201       GIC  sdma\n 38:  %9s       GIC  imx-ipuv3\n' "$1" > $IRQ; [ -z "${2:-}" ] || printf ' 41:  %9s       GIC\n' "$2" >> $IRQ; printf ' 87:      39755       GIC  i.MX Timer Tick\nErr:          0\n' >> $IRQ; }
@@ -884,23 +884,17 @@ check "hmi's graphics seen (the GPU line 41 with a count): record 'up <boot> up=
 rm -f $W/ra/pss2/app_data/bt_paired_devs_list; irq 30; nmb c02; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1; hmw "^up "
 check "... no GPU line, the display's interrupts at 20 or more (the backup sign): 'up', display interrupts 30; the list 'absent'" 'grep -q "^up c02 up=20.00 display interrupts 30$" $HM && grep -q "^c02 up=20.00 radio.s paired-device list: absent; previous start.s hmi: up (c01 up=20.00 GPU interrupts 270)$" $NS'
 irq 2; nmb c03; echo 1 > $P2/normal-starts; ( rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 WNMOK=25 ) & RSJ=$!; hmw "^stuck "; wfor "waits for hmi.s graphics" $W/ra/tmp/wcp/result.log
-check "... no GPU line and the display at 2 (the hmi start hang) past the 18 s: record 'stuck', said; this start itself is bound; wcpd (VMF, Bluetooth) not started: it waits for hmi's graphics, said" 'grep -q "^stuck c03 up=20.00 no GPU line, display interrupts under 20$" $HM && grep -q "^c03 up=20.00 no sign of hmi.s graphics by 18 s .*marked stuck; one stuck start alone changes nothing: only a second one in a row makes the start after it stock (safe start)" $NS && grep -q "^on" $W/wcpbind-calls && grep -q "wcpd (Bluetooth, the translator) waits for hmi.s graphics (nothing of ours on the radio.s VMF bus before the screen runs)" $W/ra/tmp/wcp/result.log && ! grep -q "^start " $W/wcpd-calls 2>/dev/null'
+check "... no GPU line and the display at 2 (the hmi start hang) past the 18 s: record 'stuck', said; this start itself is bound; wcpd (VMF, Bluetooth) not started: it waits for hmi's graphics, said" 'grep -q "^stuck c03 up=20.00 no GPU line, display interrupts under 20$" $HM && grep -q "^c03 up=20.00 no sign of hmi.s graphics by 18 s .*marked stuck (logged only; the screen may be off)" $NS && grep -q "^on" $W/wcpbind-calls && grep -q "wcpd (Bluetooth, the translator) waits for hmi.s graphics (nothing of ours on the radio.s VMF bus before the screen runs)" $W/ra/tmp/wcp/result.log && ! grep -q "^start " $W/wcpd-calls 2>/dev/null'
 [ -e $P2/normal-starts ] && NMCW=1 || NMCW=; echo "30.00 1.00" > $W/ra/proc/uptime; sleep 1.5
 echo "20.00 1.00" > $W/ra/proc/uptime
 irq 2 5; hmw "^up "; wait $RSJ
 check "... the graphics come later in the same start (a start woken with the screen off, switched on later): taken back to 'up', said; then wcpd starts; nothing of ours left running" 'grep -q "^up c03 up=20.00 GPU interrupts 5$" $HM && grep -q "after the stuck mark: a slow start, taken back" $NS && grep -q "hmi.s graphics seen (GPU interrupts 5): wcpd (Bluetooth, the translator) starts" $W/ra/tmp/wcp/result.log && grep -q "^start " $W/wcpd-calls && ! pgrep -f "$W/ra/opt/wcp/run.sh" > /dev/null'
 irq 2; nmb c04; ( rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 ) & RSJ=$!; hmw "^stuck "; pkill -f "$W/ra/opt/wcp/run.sh" 2>/dev/null; wait $RSJ 2>/dev/null; sleep 0.3
-# one start that went off still 'stuck' is not enough for a safe start: two in a row
-irq 2; nmb c04b; ( rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 ) & RSJ=$!; hmw "^stuck2 "; wfor "^c04b .*marked stuck" $NS; pkill -f "$W/ra/opt/wcp/run.sh" 2>/dev/null; wait $RSJ 2>/dev/null; sleep 0.3
-check "one start went off still 'stuck': the next start is no safe start (bound, no SAFE START); stuck again there: record 'stuck2' (the second in a row), said (the stuck2 text)" 'grep -q "^on" $W/wcpbind-calls && ! grep -q "^c04b .*SAFE START" $NS && grep -q "^stuck2 c04b up=20.00 no GPU line, display interrupts under 20$" $HM && grep -q "^c04b up=20.00 no sign of hmi.s graphics by 18 s .*marked stuck; the second stuck start in a row (stuck2): the next start runs stock (safe start) unless they still come in this start" $NS'
-irq 76 270; nmb c05; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1; hmw "^safe-up "; NF=$(newest)
-check "safe start: the previous two starts went off still 'stuck' (record 'stuck2'): nothing bound (no plug-in, connect_mgr filter or CarPlay start in order), no wireless, no race poller; said in the summary and history; record 'safe-…'" '! grep -q "^on\|^cm\|^cp" $W/wcpbind-calls 2>/dev/null && [ ! -f $W/wcpd-calls ] && ! grep -q insmod $W/stub-calls 2>/dev/null && grep -q "^c05 up=20.00 SAFE START: hmi showed no graphics in the previous start (stuck2 c04b up=20.00 no GPU line, display interrupts under 20): this start runs stock" $NS && grep -q "^c05 up=20.00 safe start (hmi showed no graphics in the previous start, c04b): nothing bound, no wireless in this start" $HI && grep -q "^safe-up c05 " $HM'
-nmb c06; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1; hmw "^up c06"
-check "... the start after a safe start is normal again (bound, wireless), even if the safe start had shown nothing" 'grep -q "^on" $W/wcpbind-calls && grep -q "^start " $W/wcpd-calls && ! grep -q "^c06 .*SAFE START" $NS'
-echo "start c07 up=20.00 watcher pid 1" > $HM; nmb c08; rs2 STEP=1 TICK=1 ROUNDS=2
-check "... a start that went off before 18 s (record still 'start'): no safe start (a short start is not a hang)" 'grep -q "^on" $W/wcpbind-calls && ! grep -q "^c08 .*SAFE START" $NS'
-echo "up c08 up=20.00 GPU interrupts 9" > $HM; nmb c09; rs2 STEP=1 TICK=1 ROUNDS=2
-check "... a drive that went off normally (record 'up'): no safe start" 'grep -q "^on" $W/wcpbind-calls && ! grep -q "^c09 .*SAFE START" $NS'
+# a second start that went off still 'stuck' changes nothing either (no safe start any more: the way back is wcp-rescue)
+irq 2; nmb c04b; ( rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 ) & RSJ=$!; hmw "^stuck c04b"; wfor "^c04b .*marked stuck" $NS; pkill -f "$W/ra/opt/wcp/run.sh" 2>/dev/null; wait $RSJ 2>/dev/null; sleep 0.3
+check "a second start in a row went off still 'stuck': bound as always; record 'stuck' (logged only), said" 'grep -q "^on" $W/wcpbind-calls && grep -q "^stuck c04b up=20.00 no GPU line, display interrupts under 20$" $HM && grep -q "^c04b .*marked stuck (logged only; the screen may be off)$" $NS && ! grep -q "SAFE START\|safe start" $NS'
+irq 76 270; nmb c05; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1; hmw "^up c05"
+check "... the start after two 'stuck' starts in a row is normal: bound, wcpd started, record 'up'" 'grep -q "^on" $W/wcpbind-calls && grep -q "^start " $W/wcpd-calls && grep -q "^up c05 " $HM && ! grep -q "^c05 .*SAFE START" $NS'
 # there is one start order (no wcp-faststart early start at nice 10)
 printf '#!/bin/sh\necho "renice $*" >> %s/renice-calls\n' "$W" > $W/renice-stub; chmod +x $W/renice-stub
 RLW=$W/ra/tmp/wcp/result.log
@@ -916,9 +910,6 @@ check "... then wcpd, then the access point" 'grep -q "^start " $W/wcpd-calls &&
 rm -rf "${U:?}"/*; rm -f $W/renice-calls; irq 2; nmb fa4; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 WRENICE=$W/renice-stub; sleep 0.5
 check "no dongle on USB: no early start, no handler, no renice" '! grep -q "start stamps" $RLW 2>/dev/null && [ ! -s $W/renice-calls ] && [ ! -f $W/wcpd-calls ]'
 fi
-# no early start in a safe start (nothing bound)
-rm -rf "${U:?}"/*; irq 76 270; echo "stuck2 cx up=20.00 x" > $HM; rm -f $W/renice-calls; nmb fa5; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1; sleep 0.5
-check "a safe start: no early start (nothing bound, no handler, no low priority)" '! grep -q "start stamps\|early start" $RLW 2>/dev/null && [ ! -f $W/wcpd-calls ] && ! grep -q "^on" $W/wcpbind-calls 2>/dev/null && [ ! -e $W/ra/tmp/wcp/fs-low ] && [ ! -f $W/renice-calls ]'
 rm -f $HM
 rm -rf $W/ra/proc/45[0-9][0-9] $W/renice-calls; nmdev
 rm -f $HM $IRQ; pkill -f "$W/ra/opt/wcp/run.sh" 2>/dev/null

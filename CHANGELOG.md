@@ -10,8 +10,13 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 - The build also accepts VW's stock 5624 update (`FW=…5624….tar ./build.sh`; see `firmware/README.md`), native screen
   included. This project's part is tested in the emulator only (boot gate, native-screen safety cases, App-Connect,
   Phones and Settings screens). The package installs over 5614 or 5624.
-- 5624 keeps 20 MiB free for VW's later updates (5614: 24 MiB): its own files leave about 4.5 MiB less room, and with
-  24 MiB the first car install had too little room and installed only VW's part.
+- 5624 keeps 20 MiB free for VW's later updates (5614: 24 MiB): with 24 MiB the first car install had too little room
+  and installed only VW's part.
+- 5624: our files may take up to 8 MiB on flash (was 5 MiB): a car had 29660 KiB free after the whole 5624 update
+  with matching boot loader and kernel names (26752 with VW's: the updater then also keeps both on flash).
+- Install: when our part does not fit on a flash that also wrote the radio's boot loader or kernel (a radio coming
+  from an older VW version), `wcp-install.txt` says to flash the same package again; the next flash skips both and
+  has about 3 MiB more room. The note also lists the updater's folder `/sysupdate/system`.
 - The package names the boot loader and kernel a 5624 radio really runs (1.4.1, 5.1.10), so VW's updater no longer
   writes the same boot loader and kernel again at every flash.
 
@@ -29,13 +34,15 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 - Wi-Fi: the access point tells the iPhone to use a shorter backoff (7 to 63 slots) and a 3 ms send window for
   normal data, where its video goes, so a frame goes out in one turn on the air. `wcp-ap.txt` `nowmmvideo` keeps the
   standard rules.
+- Dongle pulled and plugged back in: while it is out, the check looks every second (was every 2 s, and it waited 2 s
+  more once the dongle was back), so wireless starts again about 3 s sooner.
 
 ### On the radio's screen
 
 - Native screen: a start in which the screen never draws (the radio woken with its screen off, e.g. at unlocking) no
   longer turns the native screen off. No drawing 60 s after the start, or no screen program 30 s after it, is no
-  verdict any more. Two never-drawn starts in a row give one start with the radio's own screen (the flash keeps the
-  native one); three such rounds with no native start drawing in between turn it off. Seen in the car on 1.0.0.
+  verdict any more, and starts that end without drawing are never counted (no "two in a row" rule any more: a radio
+  woken with the screen off a few times reverted the screen on 5624). A screen that stays black: `wcp-rescue`.
 - Car name: the keyboard opened from the Car name row sometimes came up as the radio's own Bluetooth-name keyboard (a
   timing race), with the radio's name filled in, and its OK then saved the typed text as the radio's own Bluetooth
   name. The row's keyboard now stays ours until it closes: our name in the field, and its OK never saves the radio's
@@ -50,6 +57,9 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
   install's native-screen files that this install replaces count as free. The 24 MiB kept for the updater is
   unchanged. The build image needs liblzo2 (rebuild it).
 - Install: a "bad" mark written only because the screen never drew is set aside, so the native screen comes back.
+- No more safe start: after two starts in a row in which the screen program showed nothing, the next start ran without
+  our plug-in and without wireless. A radio woken with its screen off (car unlocked) looks the same, so this cost a
+  drive its wireless CarPlay. Such starts are only logged now; the way back from a dark screen is `wcp-rescue`.
 
 ### Logs and diagnostics
 
