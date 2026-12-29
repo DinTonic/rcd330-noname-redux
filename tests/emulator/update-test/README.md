@@ -12,7 +12,7 @@ by hand; they are not in the per-build gate.
     # once
     docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v ~/rcd330:/fw:ro rcd330-build-native \
         tests/emulator/update-test/emu.sh prepare
-    # layer + boot (the layer's patched sysupdate needs the gitignored build/re/update-test/sysupdate-5614-patch.txt,
+    # layer + boot (the layer's patched sysupdate needs the gitignored build/re/update-test/sysupdate-<firmware>-patch.txt,
     # mounted at /re-update-test because build/ is the Docker volume in the container; --native does this itself)
     docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v ~/rcd330:/fw:ro \
         -v "$PWD/build/re/update-test":/re-update-test:ro rcd330-build-native \

@@ -9,7 +9,10 @@
 # dependency such as the firmware tar or tools/*.sh is newer than rootfs.cpio.gz).
 # Works with macOS's bash 3.2.
 
-NATIVE_ID=std_plus_pss-6.5inch_5614_VW_PQ_ROW
+# RCD330_EMU_FW: the update the emulator runs, 5614 (the default) or 5624; each has its own cache folder and states
+case "${RCD330_EMU_FW:=5614}" in 5614|5624) ;; *) echo "RCD330_EMU_FW: 5614 or 5624 (got: $RCD330_EMU_FW)" >&2; exit 1 ;; esac
+export RCD330_EMU_FW
+NATIVE_ID=std_plus_pss-6.5inch_${RCD330_EMU_FW}_VW_PQ_ROW
 NATIVE_DIR=${RCD330_NATIVE_DIR:-$HOME/rcd330-native-emu}
 NATIVE_HOST_CACHE=$NATIVE_DIR/src/rcd330-fw/build/cache/$NATIVE_ID
 # The build volume and image the layer is built in (the ones quick-build.sh uses): RCD330_LAYER_VOL / RCD330_LAYER_IMG.
@@ -51,7 +54,7 @@ native_in_docker() {
     docker run --rm -v "$ROOT":/work -v "$NATIVE_LVOL":/work/build -v "$NATIVE_HOST_CACHE":/native-cache \
         -v "$NATIVE_HOST_CACHE":/work/build/emulator/rcd330-fw/build/cache/$NATIVE_ID:ro -w /work \
         ${re_ph:+-v "$re_ph":/re-phones:ro} ${re_ut:+-v "$re_ut":/re-update-test:ro} \
-        -e NATIVE_CACHE=/native-cache -e UT_WORK="$ut_work" -e P3_PASSES -e P3_DEVPLUG -e WCPUI_VARIANT -e WCPUI_SEED -e WCPUI_NOSOCK -e WCPUI_PHONES -e WCPUI_P3 -e WCPUI_BADICON -e WCPUI_NORMAL -e WCPUI_BUILDINFO -e WCPUI_TMPWCP -e WCPUI_WCPD -e UT_WCPUI -e UT_WCPUI_STANDIN -e UT_RAMDISK -e UT_CARDTEST -e UT_STANDBY -e UT_OPTFS -e UT_CARDDIR -e UT_CARDKB -e UT_CARDMOUNT -e UT_CARDEMPTY -e UT_HISTORY -e UT_STATE "$NATIVE_LIMG" "$@"
+        -e NATIVE_CACHE=/native-cache -e UT_WORK="$ut_work" -e RCD330_EMU_FW -e P3_PASSES -e P3_DEVPLUG -e WCPUI_VARIANT -e WCPUI_SEED -e WCPUI_NOSOCK -e WCPUI_PHONES -e WCPUI_P3 -e WCPUI_BADICON -e WCPUI_NORMAL -e WCPUI_BUILDINFO -e WCPUI_TMPWCP -e WCPUI_WCPD -e UT_WCPUI -e UT_WCPUI_STANDIN -e UT_RAMDISK -e UT_CARDTEST -e UT_STANDBY -e UT_OPTFS -e UT_CARDDIR -e UT_CARDKB -e UT_CARDMOUNT -e UT_CARDEMPTY -e UT_HISTORY -e UT_STATE "$NATIVE_LIMG" "$@"
     touch "$NATIVE_HOST_CACHE/rootfs.cpio.gz"   # newer than every staging dependency, seen from the Mac
     ls -l "$NATIVE_HOST_CACHE/rootfs.base.cpio.gz" "$NATIVE_HOST_CACHE/rootfs.cpio.gz"
 }

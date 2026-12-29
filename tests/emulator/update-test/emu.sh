@@ -94,7 +94,7 @@ if [ "${NATIVE:-0}" = 1 ] && [ -z "${NATIVE_CACHE:-}" ]; then   # Mac side
     esac
     exit 0
 fi
-if [ -n "${NATIVE_CACHE:-}" ]; then ID=std_plus_pss-6.5inch_5614_VW_PQ_ROW; fi   # native: the normal radio's stage
+if [ -n "${NATIVE_CACHE:-}" ]; then ID=$NATIVE_ID; fi   # native: the normal radio's stage (RCD330_EMU_FW's)
 C=$E/build/cache/$ID
 cd "$E"
 

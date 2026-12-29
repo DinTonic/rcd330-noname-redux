@@ -23,6 +23,21 @@ shasum -a 256 firmware/*.tar          # must print the value in config/pins.env
 
 To keep the file somewhere else, run `FW=/path/to/update.tar ./build.sh` (and `FW=… scripts/quick-build.sh`).
 
+## VW's 5624 update (emulator-tested only)
+
+The build also accepts VW's stock 5624 6.5" VW PQ ROW update (`std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar`), pinned as
+`FIRMWARE_SHA256_5624`. It has been built and tested in the emulator only, never on a radio. Keep it in a folder of its
+own (the build takes exactly one `.tar` from `firmware/`) and point `FW` at it:
+
+```bash
+FW=$PWD/firmware/5624/std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar ./build.sh
+```
+
+The package is then `out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar`, for radios already on 5624 (its
+`opt/stdplus.ini` changes only `AP_VER`, 8.8.9.1 -> 8.8.9.2). In the emulator, VW's updater skipped the kernel when
+the radio already had 5624's names and wrote it again over a 5614 one (as VW's own 5624 update does there; the same
+files as 5614's). Whether a real radio also writes its boot loader again is not known: flash VW's 5624 update first.
+
 ## What the build takes from it
 
 - The whole update, unchanged, as the base of the install package (`out/`): that is why a package must never be shared.

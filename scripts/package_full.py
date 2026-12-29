@@ -7,6 +7,8 @@ docs/install.md. WCPTEST8 is only the build intermediate its opt/wcp and install
 Input check first: the update file must be a whole 5614 6.5" VW PQ ROW update (config.txt, opt/stdplus.ini,
 opt/feature_config.ini, the updater's own file pattern), and before that its SHA-256 must be the one pinned in
 config/pins.env (FIRMWARE_SHA256): anything else is refused, also another 5614 variant.
+The second known update is VW's 5624 (FIRMWARE_SHA256_5624; emulator-tested only): the same checks with its own
+values (BASES below), the package named ..._5624_..., its own version mark and AP_VER numbers.
 
 usage: build_full.py <your radio's 5614 update .tar> <WCPTEST8 .tar> [output folder]
        build_full.py --compare <your radio's 5614 update .tar> <WCPFULL .tar>
@@ -131,33 +133,52 @@ here = os.path.join(ROOT, 'src', 'boot')    # full_after.sh
 CONF = os.path.join(ROOT, 'config')         # version, pins.env
 
 
-# The firmware pin (config/pins.env, FIRMWARE_SHA256): the update file must be the one this project is built and tested
-# with, byte for byte. Checked first, before anything is read from the file or written; a missing or malformed pin
-# refuses too (never "no pin = anything goes").
-def pinned_sha():
+# The known updates: the pin key in config/pins.env, AP_VER of the update file, of the package and on the radio after
+# our install (each differs from the others, so the updater's menu takes the plain update, WCPFULL and a reflash), and
+# same-length edits of opt/stdplus.ini besides AP_VER (none so far). UBOOT_VER and UIMAGE_VER stay as VW has them: in
+# the emulator, 5624's updater wrote the kernel when the package's names differed from the radio's own stdplus.ini and
+# skipped it when they matched (emulator only: there the running u-boot's name is not in /proc/cmdline).
+BASES = {
+    '5614': {'pin': 'FIRMWARE_SHA256', 'ap': ('7.4.0.3', '7.4.0.4', '7.4.0.5'), 'ini': [],
+             'free': 'measured free on a real radio: 31452 KiB', 'budget': 6144},
+    # (5624's free room is an estimate: 5614's measured 31452 KiB minus the files 5624 adds, ~1574 KiB in the LZO
+    # model; its budget leaves the margin and ~180 KiB of that estimate's error unused)
+    '5624': {'pin': 'FIRMWARE_SHA256_5624', 'ap': ('8.8.9.1', '8.8.9.2', '8.8.9.3'),
+             'free': 'estimated free on a 5624 radio: ~29878 KiB, not measured', 'budget': 5120, 'ini': []},
+}
+
+
+# The firmware pins (config/pins.env): the update file must be one this project is built and tested with, byte for
+# byte. Checked first, before anything is read from the file or written; a missing or malformed pin refuses too
+# (never "no pin = anything goes").
+def pinned_sha(key):
     pf = os.path.join(CONF, 'pins.env')
     try:
-        vals = [l.split('=', 1)[1].strip() for l in open(pf).read().splitlines() if l.startswith('FIRMWARE_SHA256=')]
+        vals = [l.split('=', 1)[1].strip() for l in open(pf).read().splitlines() if l.startswith(key + '=')]
     except OSError as e:
         sys.exit('build_full.py: REFUSED: cannot read config/pins.env (%s). Nothing was written.' % e)
     if len(vals) != 1 or not re.fullmatch(r'[0-9a-f]{64}', vals[0]):
-        sys.exit('build_full.py: REFUSED: config/pins.env needs exactly one line FIRMWARE_SHA256=<64 hex digits>. '
-                 'Nothing was written.')
+        sys.exit('build_full.py: REFUSED: config/pins.env needs exactly one line %s=<64 hex digits>. '
+                 'Nothing was written.' % key)
     return vals[0]
 
 
-PIN = pinned_sha()
+PINS = {pinned_sha(b['pin']): v for v, b in BASES.items()}
 _h = hashlib.sha256()
 with open(fw, 'rb') as _f:
     for _b in iter(lambda: _f.read(1 << 20), b''):
         _h.update(_b)
 fw_sha = _h.hexdigest()
 print('input: %s\n  sha256 %s' % (fw, fw_sha))
-if fw_sha != PIN:
-    sys.exit('build_full.py: REFUSED: %s is not the pinned 5614 update.\n  its SHA-256:    %s\n  config/pins.env: %s\n'
-             '  This project builds only from that file (docs/install.md). Nothing was written.' % (fw, fw_sha, PIN))
-print('  the pinned 5614 update (config/pins.env)')
-NAME = 'std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar'
+if fw_sha not in PINS:
+    sys.exit('build_full.py: REFUSED: %s is not a pinned update.\n  its SHA-256:    %s\n  config/pins.env: %s\n'
+             '  This project builds only from those files (docs/install.md). Nothing was written.'
+             % (fw, fw_sha, ', '.join('%s %s' % (v, k) for k, v in PINS.items())))
+V = PINS[fw_sha]
+BASE = BASES[V]
+AP_STOCK, AP_PKG, AP_RADIO = BASE['ap']
+print('  the pinned %s update (config/pins.env)' % V)
+NAME = 'std_plus_pss-6.5inch_%s_VW_PQ_ROW_WCPFULL.tar' % V
 
 stock, end, _ = members(fw)
 names = [n for n, _, _ in stock]
@@ -174,8 +195,8 @@ def data(n):
 # (plug-in, message bus, Phones button positions) were worked out on that software only, and the package is only
 # meant for radios already on it (docs/install.md). Anything else is refused before anything is written.
 def refuse(why):
-    sys.exit('build_full.py: REFUSED: %s\n  %s is not the 5614 6.5" VW PQ ROW update this package is built from. '
-             'Nothing was written.' % (why, fw))
+    sys.exit('build_full.py: REFUSED: %s\n  %s is not the %s 6.5" VW PQ ROW update this package is built from. '
+             'Nothing was written.' % (why, fw, V))
 
 
 def ini_value(text, key):     # "KEY = value" lines (any spaces around "="), CRLF or LF; all values found
@@ -194,7 +215,7 @@ items = re.findall(rb'^\[file\]:\[([^\]]*)\]', cfg, re.M)
 if items != [b'opt', b'etc', b'usr', b'mirrorlink', b'lib/firmware']:
     refuse('config.txt lists other folders: %s' % b' '.join(items).decode(errors='replace'))
 std = data('opt/stdplus.ini')
-for key, want in ((b'AP_VER', b'7.4.0.3'), (b'CUSTM_PQ', b'5614'), (b'CUSTM_MQB', b'5614'), (b'PACK_TYPE', b'VW_PQ_PSS')):
+for key, want in ((b'AP_VER', AP_STOCK.encode()), (b'CUSTM_PQ', V.encode()), (b'CUSTM_MQB', V.encode()), (b'PACK_TYPE', b'VW_PQ_PSS')):
     if ini_value(std, key) != [want]:
         refuse('opt/stdplus.ini: %s is %s, expected %s' % (key.decode(), b','.join(ini_value(std, key)).decode(errors='replace')
                                                            or 'missing', want.decode()))
@@ -210,11 +231,19 @@ if any(n.rstrip('/') in ('opt/wcp', 'wcp') or n.startswith(('opt/wcp/', 'wcp/'))
 if 'script/after_app_update.stock.sh' in get:
     refuse('it already has script/after_app_update.stock.sh (a WCPFULL, not the stock update)')
 
-# opt/stdplus.ini: AP_VER 7.4.0.3 -> 7.4.0.4 (one character; the line VIPAP_VER=7.4.0.3 stays)
+# opt/stdplus.ini: AP_VER 7.4.0.3 -> 7.4.0.4 (one character; the line VIPAP_VER=7.4.0.3 stays); plus the base's
+# same-length edits (BASES)
 ini = data('opt/stdplus.ini')
-assert len(re.findall(rb'(?m)^AP_VER=7\.4\.0\.3\r?$', ini)) == 1, 'expected a 5614 update file (AP_VER 7.4.0.3)'
-ini2 = re.sub(rb'(?m)^AP_VER=7\.4\.0\.3(\r?)$', rb'AP_VER=7.4.0.4\1', ini)
-assert len(ini2) == len(ini) and sum(a != b for a, b in zip(ini, ini2)) == 1
+EDITS = [('AP_VER', AP_STOCK, AP_PKG)] + BASE['ini']
+ini2 = ini
+for key, old, new in EDITS:
+    assert len(old) == len(new) and old != new
+    pat = rb'(?m)^' + key.encode() + rb'=' + re.escape(old.encode()) + rb'(\r?)$'
+    assert len(re.findall(pat, ini2)) == 1, 'expected a %s update file (%s=%s)' % (V, key, old)
+    ini2 = re.sub(pat, key.encode() + b'=' + new.encode() + rb'\1', ini2)
+    print('opt/stdplus.ini: %s %s -> %s' % (key, old, new))
+assert len(ini2) == len(ini) and sum(a != b for a, b in zip(ini, ini2)) == sum(
+    sum(a != b for a, b in zip(o, n)) for _, o, n in EDITS)
 
 # WCPTEST8: its opt/wcp members and its own (manifest-checked) install script
 with tarfile.open(p8) as t:
@@ -233,6 +262,11 @@ steps = inst[a:b].rstrip('\n')
 assert 'VERIFIED=1' in steps and 'stdplus' not in steps and inst[b:].count('\n') < 30
 tmpl = open(os.path.join(here, 'full_after.sh')).read()
 assert tmpl.count('@WCPTEST8_INSTALL_STEPS@') == 1 and tmpl.count('\n@WCPTEST8_INSTALL_STEPS@\n') == 1
+# the base's values first (version mark, AP_VER numbers): with 5614's the text is the one every 5614 build had
+for k, v in (('@FW_V@', V), ('@AP_STOCK@', AP_STOCK), ('@AP_PKG@', AP_PKG), ('@AP_RADIO@', AP_RADIO),
+             ('@AP_RADIO_RE@', AP_RADIO.replace('.', '\\.'))):
+    assert k in tmpl, k
+    tmpl = tmpl.replace(k, v)
 
 
 # What our files take on the radio's flash (UBIFS, LZO): each 4 KiB block LZO1X-1 compressed (kept raw when that
@@ -307,9 +341,10 @@ fill = {'@WCPTEST8_INSTALL_STEPS@': '# --- WCPTEST8 install steps (from its afte
         '@MANIFEST_LINES@': str(len(man.decode().splitlines()))}
 # The flash budget (docs/developing.md): a real radio had 31452 KiB free on its root file system after a whole
 # 5614 update; our files plus the 24 MiB kept free for the updater must fit, with room to spare.
-assert int(fill['@PAYLOAD_KB@']) <= 6144, 'our files take %s KiB on flash: more than the 6 MiB budget' % fill['@PAYLOAD_KB@']
+assert int(fill['@PAYLOAD_KB@']) <= BASE['budget'], 'our files take %s KiB on flash: more than the %d KiB budget for %s' % (
+    fill['@PAYLOAD_KB@'], BASE['budget'], V)
 print('flash footprint: %s KiB compressed (of it the native screen /opt/wcpui: %d KiB); needed with the margin: %d KiB '
-      '(measured free on a real radio: 31452 KiB)' % (fill['@PAYLOAD_KB@'], UI_KB, int(fill['@PAYLOAD_KB@']) + 24576))
+      '(%s)' % (fill['@PAYLOAD_KB@'], UI_KB, int(fill['@PAYLOAD_KB@']) + 24576, BASE['free']))
 # The version (config/version, first line, X.Y.Z or X.Y.Z-beta.N): shown on the Software update page and in the
 # install report. Never raised here; the file's second line records the payload first built under that version, and
 # a different payload gets a loud warning (raise it with scripts/bump-build.sh before such a build is released).
@@ -333,16 +368,21 @@ for _n in sorted(blobs):
     if _n not in ('opt/wcp/build-info', 'opt/wcp/MANIFEST.sha256'):
         _ph.update(_n.encode() + blobs[_n])
 PAYLOAD = _ph.hexdigest()
-rec = [l.split()[1] for l in bl[1:] if l.startswith('payload ')]
-if not rec:
-    open(BF, 'w').write('%s\npayload %s\n' % (BUILD, PAYLOAD))
+# (5614 on the line "payload", another update on its own line "payload-<software>")
+PKEY = 'payload' if V == '5614' else 'payload-' + V
+rec = [l.split()[1] for l in bl[1:] if l.startswith(PKEY + ' ')]
+if not rec and V == '5614':
+    open(BF, 'w').write('%s\npayload %s\n' % (BUILD, PAYLOAD) + ''.join(l + '\n' for l in bl[1:] if l.startswith('payload-')))
+    print('version %s: payload %s recorded' % (BUILD, PAYLOAD[:16]))
+elif not rec:
+    open(BF, 'a').write('%s %s\n' % (PKEY, PAYLOAD))
     print('version %s: payload %s recorded' % (BUILD, PAYLOAD[:16]))
 elif rec[0] != PAYLOAD:
     print('!' * 100 + '\nWARNING: the payload differs from the one first built as %s (%s..., now %s...). If this build goes '
           'to a car, run scripts/bump-build.sh first.\n' % (BUILD, rec[0][:16], PAYLOAD[:16]) + '!' * 100)
 else:
     print('version %s (same payload as first built)' % BUILD)
-print('version mark: 5614 (version %s on the Software update page)' % BUILD)
+print('version mark: %s (version %s on the Software update page)' % (V, BUILD))
 after = tmpl
 for k, v in fill.items():
     assert after.count(k) == 1, k

@@ -56,7 +56,8 @@ grep -h "screen counter" "$SR/tmp/devplugin.log"
 echo "== wcpbind: refuses a wrapper that is not exactly the built one (size + SHA-256 baked in at build time)"
 W=$T/lib/libCarPlayPlatformDevice.so
 gcc -O2 -Wall -Wextra -o "$T/wcpbind" "$HERE/../wcpbind.c" -DWCP_STOCK_SIZE=1 -DWCP_STOCK_REV='"test"' \
-    -DWCP_WRAPPER_SIZE="$(stat -c %s "$W")" -DWCP_WRAPPER_SHA256="\"$(sha256sum "$W" | cut -d' ' -f1)\""
+    -DWCP_WRAPPER_SIZE="$(stat -c %s "$W")" -DWCP_WRAPPER_SHA256="\"$(sha256sum "$W" | cut -d' ' -f1)\"" \
+    -DWCP_CM_SIZE=1 -DWCP_CM_SHA256='"test"' -DWCP_CMLIB_SIZE=1 -DWCP_CMLIB_SHA256='"test"'
 export WCP_BIND_LOG=$T/root/tmp/wcpbind.log
 head -c $(( $(stat -c %s "$W") - 100 )) "$W" > "$T/trunc.so"           # as left by a full /opt
 cp "$W" "$T/flip.so"; printf 'X' | dd of="$T/flip.so" bs=1 seek=200 conv=notrunc 2>/dev/null   # same size, one byte off
@@ -69,9 +70,9 @@ if "$T/wcpbind" check "$T/missing.so"; then echo "FAIL: wcpbind accepted a missi
 "$T/wcpbind" on "$T/trunc.so" && { echo "FAIL: wcpbind on accepted trunc.so"; exit 1; }
 grep -q "trunc.so is missing, damaged or not the built wrapper" "$WCP_BIND_LOG" || { echo "FAIL: no refusal logged"; exit 1; }
 # the built wrapper passes that check and is refused only by the next one (this host build's marker names its test
-# path, not /tmp/wcp/stock; and there is no 5614 stock file on this machine)
+# path, not /tmp/wcp/stock; and there is no stock file on this machine)
 "$T/wcpbind" on "$W" && { echo "FAIL: wcpbind on accepted the host wrapper"; exit 1; }
-grep -qE "libCarPlayPlatformDevice.so is (not a wrapper for|not the 5614 stock plug-in)" "$WCP_BIND_LOG" &&
+grep -qE "libCarPlayPlatformDevice.so is (not a wrapper for|not the stock plug-in)" "$WCP_BIND_LOG" &&
     [ "$(grep -c "missing, damaged or not the built wrapper" "$WCP_BIND_LOG")" = 1 ] || { echo "FAIL: built wrapper did not pass the size/hash check"; exit 1; }
 echo "wcpbind checks: OK (built wrapper accepted; truncated, one byte changed, missing refused)"
 echo "== wrapper log (scratch SD file)"; tail -n 14 "$T/root/sd/wcp-plugin.txt"; echo "== RAM log (before plugin.conf named the SD file)"; cat "$T/root/tmp/devplugin.log"
