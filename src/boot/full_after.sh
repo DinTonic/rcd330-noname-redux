@@ -95,7 +95,7 @@ for p in "$M/$PN" "$M"/*/"$PN" "$M"/std_plus_pss-6.5inch*.tar "$M"/*/std_plus_ps
 done
 [ -n "$PKG" ] || { WHY="no package with our files found under /sysupdate/mntPoint (or its busybox is damaged)"; rm -rf "$T"; }
 [ -z "$PKG" ] || say "package $PKG"
-say "WCPFULL version $BUILD (version mark 5614; the version shows on the Software update page when installed)"
+say "WCPFULL version $BUILD (version mark @FW_V@; the version shows on the Software update page when installed)"
 
 # The "== system" part of the note (see the top). Read-only. With our checked busybox each command runs under its
 # "timeout" (3 s, KILL); without it (no package found) only the parts the shell reads itself are collected. The whole
@@ -204,23 +204,23 @@ fi
 # gets the same changes.
 marks() { # $1 = the version mark
     for P in ${R}/opt/stdplus.ini ${R}/pss1/stdplus.ini; do
-        [ -f $P ] && grep -q '^CUSTM_PQ=5614' $P || continue
-        grep -qE "^CUSTM_PQ=$1$CR?\$" $P && grep -qE "^AP_VER=7\.4\.0\.5$CR?\$" $P && continue
+        [ -f $P ] && grep -q '^CUSTM_PQ=@FW_V@' $P || continue
+        grep -qE "^CUSTM_PQ=$1$CR?\$" $P && grep -qE "^AP_VER=@AP_RADIO_RE@$CR?\$" $P && continue
         rm -f $P.new
         cp -p $P $P.new &&
         while IFS= read -r l || [ -n "$l" ]; do
             e=; case "$l" in *"$CR") e=$CR; l=${l%"$CR"} ;; esac    # keep the file's line endings (\r\n or \n)
             case "$l" in
-                CUSTM_PQ=5614|CUSTM_PQ=5614-W*) l=CUSTM_PQ=$1 ;;
-                CUSTM_MQB=5614|CUSTM_MQB=5614-W*) l=CUSTM_MQB=$1 ;;
-                AP_VER=7.4.0.3|AP_VER=7.4.0.4) l=AP_VER=7.4.0.5 ;;
+                CUSTM_PQ=@FW_V@|CUSTM_PQ=@FW_V@-W*) l=CUSTM_PQ=$1 ;;
+                CUSTM_MQB=@FW_V@|CUSTM_MQB=@FW_V@-W*) l=CUSTM_MQB=$1 ;;
+                AP_VER=@AP_STOCK@|AP_VER=@AP_PKG@) l=AP_VER=@AP_RADIO@ ;;
             esac
             printf '%s%s\n' "$l" "$e"
         done < $P > $P.new &&
         [ "$(grep -c '' $P)" = "$(grep -c '' $P.new)" ] &&
         [ "$(grep -v -e '^CUSTM_' -e '^AP_VER=' $P)" = "$(grep -v -e '^CUSTM_' -e '^AP_VER=' $P.new)" ] &&
         grep -qE "^CUSTM_PQ=$1$CR?\$" $P.new &&
-        grep -qE "^AP_VER=7\.4\.0\.5$CR?\$" $P.new &&
+        grep -qE "^AP_VER=@AP_RADIO_RE@$CR?\$" $P.new &&
         { sync; mv $P.new $P; }
         rm -f $P.new
     done
@@ -356,11 +356,11 @@ sync
 [ -z "$NATIVE_ON" ] || say "native screen ON at this install ($NATIVE_SRC): VW's /opt/hmi gets changed on flash after the wireless steps"
 
 if [ "$ST" != 0 ]; then
-    say "the radio's after_app_update.sh ended with status $ST: wireless steps skipped (launch.sh and the version mark left as the update file has them; AP_VER 7.4.0.5)"
+    say "the radio's after_app_update.sh ended with status $ST: wireless steps skipped (launch.sh and the version mark left as the update file has them; AP_VER @AP_RADIO@)"
     n_held_end keep
     note
     rm -rf "$T"
-    marks 5614
+    marks @FW_V@
     exit $ST
 fi
 
@@ -592,7 +592,7 @@ native_steps() {
         case "$_naf" in ''|*[!0-9]*) _naf=0 ;; esac
         if [ "$_naf" -ge $MARGIN_KB ]; then
             N_DONE=1
-            say "native screen ON: VW's /opt/hmi is CHANGED on flash (undo kept twice); the first start after this flash already runs it. Way back: a bad start turns it off and the start after it puts VW's hmi back by itself (hmi-bad: a reflash of this build keeps it off, a WCPFULL with another hmi.patch tries again); card wcp-nativeui-off (from the next start, the same rule); the rescue card wcp-rescue; or flash VW's 5614 update"
+            say "native screen ON: VW's /opt/hmi is CHANGED on flash (undo kept twice); the first start after this flash already runs it. Way back: a bad start turns it off and the start after it puts VW's hmi back by itself (hmi-bad: a reflash of this build keeps it off, a WCPFULL with another hmi.patch tries again); card wcp-nativeui-off (from the next start, the same rule); the rescue card wcp-rescue; or flash VW's @FW_V@ update"
             return 0
         fi
         rm -f "$US/nativeui"; sync
@@ -621,7 +621,7 @@ elif [ ! -e "$WD" ]; then
     wcp_steps > /dev/null 2>&1
 fi
 if [ -n "$VERIFIED" ]; then
-    say "installed: /opt/wcp and the two launch.sh lines; version mark 5614 (version $BUILD on the Software update page)"
+    say "installed: /opt/wcp and the two launch.sh lines; version mark @FW_V@ (version $BUILD on the Software update page)"
     # normal mode never turns itself off; the fail-safe counter of an earlier version is removed
     if [ -f ${R}/pss2/wcp/normal-starts ]; then
         rm -f ${R}/pss2/wcp/normal-starts && say "normal mode's old fail-safe counter removed (normal mode never turns itself off)"
@@ -671,7 +671,7 @@ if [ -n "$VERIFIED" ]; then
     fi
 else
     [ -n "$WHY" ] || WHY="the install steps did not confirm the files"
-    say "NOT installed: $WHY. The radio stays a plain 5614 (version mark 5614, launch.sh the update file's own)."
+    say "NOT installed: $WHY. The radio stays a plain @FW_V@ (version mark @FW_V@, launch.sh the update file's own)."
 fi
 
 if [ -n "$VERIFIED" ]; then
@@ -695,7 +695,7 @@ fi
 n_held_end
 note
 # Version mark and AP_VER (marks(), above)
-V=5614     # always plain: our build shows on System information's build row
+V=@FW_V@     # always plain: our build shows on System information's build row
 marks $V
 sync
 exit 0

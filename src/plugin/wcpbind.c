@@ -8,8 +8,8 @@
  *          (too late for this boot: stock stays, which is safe);
  *       2. checks that the wrapper is exactly the file built with this program (size and SHA-256, baked
  *          in at build time: a truncated or damaged copy is refused), carries its marker and expects the
- *          stock file at ALIAS, and that the stock file is the 5614 one (size and revision string, also
- *          baked in at build time, read from VW's update file by src/plugin/build.sh);
+ *          stock file at ALIAS, and that the stock file is the one of the update it was built from (size and
+ *          revision string, baked in at build time from VW's update file by src/plugin/build.sh);
  *       3. bind-mounts the stock file to ALIAS (in /tmp, RAM only) and checks it reads back identical;
  *       4. bind-mounts the wrapper over the stock path and checks it reads back as the built wrapper,
  *          byte for byte; on any failure it undoes step 3 and the radio stays stock.
@@ -17,8 +17,8 @@
  *   wcpbind status         prints the mounts and which processes map which file
  *   wcpbind cm             the dongle filter for connect_mgr (src/plugin/wcpcm.c; test boot only, after "on"):
  *       1. refuses in update mode, if connect_mgr already runs (too late: stock stays), or if
- *          /opt/connect_mgr is not the 5614 stock program (size and SHA-256, baked in at build time from the
- *          VW's update file) or wcpcm.so is not the built one (size and SHA-256);
+ *          /opt/connect_mgr is not the stock program (size and SHA-256, baked in at build time from VW's
+ *          update file) or wcpcm.so is not the built one (size and SHA-256);
  *       2. copies the stock program to CM_COPY (RAM) and checks the copy byte for byte;
  *       3. writes a 5-line start script (CM_WRAP, RAM) that starts that copy with wcpcm.so preloaded;
  *       4. bind-mounts the start script over /opt/connect_mgr and checks it reads back; on any failure the
@@ -68,7 +68,7 @@
 #define LOG_MAX (1024 * 1024)
 #define MARKER "WCPDEV-WRAPPER-1 " ALIAS
 /* Given by src/plugin/build.sh, never written here (nothing from the radio's files in the repository):
- *   WCP_STOCK_SIZE, WCP_STOCK_REV       the 5614 stock plug-in's file size and the revision string it carries,
+ *   WCP_STOCK_SIZE, WCP_STOCK_REV       the stock plug-in's file size and the revision string it carries,
  *                                       read from VW's update file at build time;
  *   WCP_WRAPPER_SIZE, WCP_WRAPPER_SHA256  the wcpdev.so built in the same run (after strip), lower-case hex. */
 #if !defined(WCP_STOCK_SIZE) || !defined(WCP_STOCK_REV) || !defined(WCP_WRAPPER_SIZE) || !defined(WCP_WRAPPER_SHA256)
@@ -387,7 +387,7 @@ static int cmd_on(const char *wrapper)
     /* the stock file must be the one this wrapper was written for */
     na = slurp(STOCK, a);
     if (na != (long)(WCP_STOCK_SIZE) || !contains(a, na, WCP_STOCK_REV) || contains(a, na, "WCPDEV-WRAPPER")) {
-        say("%s is not the 5614 stock plug-in (size %ld): nothing done", STOCK, na);
+        say("%s is not the stock plug-in (size %ld): nothing done", STOCK, na);
         return 1;
     }
     /* 1: the stock file, reachable under ALIAS (RAM only) */
@@ -520,7 +520,7 @@ static int cmd_cm(void)
     if (na == (long)(WCP_CM_SIZE))
         sha256_hex((const unsigned char *)a, (unsigned long)na, hex);
     if (na != (long)(WCP_CM_SIZE) || strcmp(hex, WCP_CM_SHA256)) {
-        say("cm: %s is not the 5614 stock program (size %ld): nothing done", CM, na);
+        say("cm: %s is not the stock program (size %ld): nothing done", CM, na);
         return 1;
     }
     nl = slurp(CM_LIB, l);

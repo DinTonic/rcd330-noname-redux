@@ -94,6 +94,10 @@
 #if !defined(HMI_SIZE) || !defined(HMI_SHA256)
 #error "build with src/hmiprep/build.sh: HMI_SIZE, HMI_SHA256 (the 5614 hmi, from the owner's update file)"
 #endif
+/* the update's software the hmi comes from (5614 or 5624), named in the messages */
+#ifndef HMI_FW
+#define HMI_FW "5614"
+#endif
 
 /* ---- paths (under g_root: the test build always, the radio build only for "apply" with HMIPREP_ROOT) ---- */
 #define P_STOCK "/opt/hmi"
@@ -563,7 +567,7 @@ static int undo_check(const char *t, size_t n, long *changed, char *why, size_t 
     sha_buf((const uint8_t *)t, e - t, d); tohex(d, h);
     if (strncmp(e + 4, h, 64)) { snprintf(why, wn, "its SHA-256 line does not match (damaged)"); return -1; }
     long s = 0, c = 0;
-    if (sscanf(t, "hmiundo 1 %ld %ld", &s, &c) != 2 || s != HMI_SIZE || c < HMI_SIZE) { snprintf(why, wn, "not for the 5614 hmi"); return -1; }
+    if (sscanf(t, "hmiundo 1 %ld %ld", &s, &c) != 2 || s != HMI_SIZE || c < HMI_SIZE) { snprintf(why, wn, "not for the " HMI_FW " hmi"); return -1; }
     if (changed) *changed = c;
     return 0;
 }
@@ -616,7 +620,7 @@ static uint8_t *undo_rebuild(const uint8_t *img, long imgn, int *which, char *wh
         memcpy(b, img, imgn);
         int bad = undo_apply(t, tn, b, imgn, r[i], sizeof r[i]);
         free(t);
-        if (!bad && !sha_hex_is(b, HMI_SIZE, HMI_SHA256)) { bad = 1; snprintf(r[i], sizeof r[i], "VW's bytes rebuilt from it are not the 5614 file (SHA-256)"); }
+        if (!bad && !sha_hex_is(b, HMI_SIZE, HMI_SHA256)) { bad = 1; snprintf(r[i], sizeof r[i], "VW's bytes rebuilt from it are not the " HMI_FW " file (SHA-256)"); }
         if (!bad) { uint8_t *nb = realloc(b, HMI_SIZE); *which = i + 1; return nb ? nb : b; }
         free(b);
     }
@@ -991,7 +995,7 @@ static int apply_run(const char *ctx, int install, char *res, size_t rn)
     int which = 0;
     say("apply (%s): flash %s%s, wanted: %s%s%s; free %ld KiB", ctx, fname[f.cls], f.cls == F_PATCHED ? (f.ident ? " (the recorded file)" : " (NOT the recorded file)") : "",
         want ? "the changed hmi" : "VW's hmi", want ? "" : ": ", want ? "" : w2, fb0);
-    if (f.cls == F_NONE || f.cls == F_UNKNOWN) { snprintf(res, rn, "/opt/hmi is %s (%lld bytes): neither VW's 5614 file nor ours, nothing done", f.cls == F_NONE ? "missing" : "unknown", (long long)f.st.st_size); rc = 4; goto out; }
+    if (f.cls == F_NONE || f.cls == F_UNKNOWN) { snprintf(res, rn, "/opt/hmi is %s (%lld bytes): neither VW's " HMI_FW " file nor ours, nothing done", f.cls == F_NONE ? "missing" : "unknown", (long long)f.st.st_size); rc = 4; goto out; }
     if (want) {
         g_opt_off = -1;
         if (patch_load(why, sizeof why)) { snprintf(res, rn, "hmi.patch refused: %s", why); rc = 4; goto out; }
@@ -1021,11 +1025,11 @@ static int apply_run(const char *ctx, int install, char *res, size_t rn)
     cur = read_all(P(P_STOCK), &curn, (long)HMI_SIZE + (8L << 20), why, sizeof why);
     if (!cur) { snprintf(res, rn, "read /opt/hmi: %s", why); goto out; }
     if (f.cls == F_STOCK) {
-        if (!sha_hex_is(cur, curn, HMI_SHA256)) { snprintf(res, rn, "/opt/hmi has the 5614 size but not its SHA-256: not VW's known file, nothing done"); rc = 4; goto out; }
+        if (!sha_hex_is(cur, curn, HMI_SHA256)) { snprintf(res, rn, "/opt/hmi has the " HMI_FW " size but not its SHA-256: not VW's known file, nothing done"); rc = 4; goto out; }
         stock = cur; cur = 0;
     } else {
         stock = undo_rebuild(cur, curn, &which, why, sizeof why);
-        if (!stock) { snprintf(res, rn, "restore impossible: VW's bytes cannot be rebuilt: %s. Flash VW's 5614 update (card wcp-rescue if the screen stays black)", why); goto out; }
+        if (!stock) { snprintf(res, rn, "restore impossible: VW's bytes cannot be rebuilt: %s. Flash VW's " HMI_FW " update (card wcp-rescue if the screen stays black)", why); goto out; }
     }
     ms_r = now_ms() - a;
     if (act == 1) {
@@ -1135,10 +1139,10 @@ static int plan(struct flash *f, char *why, size_t wn)
     flash_look(f);
     if (in_update_mode()) { snprintf(why, wn, "update mode"); return f->cls == F_PATCHED ? PL_RESTORE : PL_STOCK; }
     if (f->cls == F_STOCK) {
-        snprintf(why, wn, "%s", f->have_rec ? "/opt/hmi is VW's 5614 size: VW's file (the record is stale: a VW flash or a finished restore)" : "VW's file on flash");
+        snprintf(why, wn, "%s", f->have_rec ? "/opt/hmi is VW's " HMI_FW " size: VW's file (the record is stale: a VW flash or a finished restore)" : "VW's file on flash");
         return PL_STOCK;
     }
-    if (f->cls != F_PATCHED) { snprintf(why, wn, "/opt/hmi is %s (%lld bytes): neither VW's 5614 file nor the changed one", f->cls == F_NONE ? "missing" : "of an unknown size", (long long)f->st.st_size); return PL_UNKNOWN; }
+    if (f->cls != F_PATCHED) { snprintf(why, wn, "/opt/hmi is %s (%lld bytes): neither VW's " HMI_FW " file nor the changed one", f->cls == F_NONE ? "missing" : "of an unknown size", (long long)f->st.st_size); return PL_UNKNOWN; }
     if (!want_native(w, sizeof w)) { snprintf(why, wn, "%s", w); return PL_RESTORE; }
     if (!f->ident) { snprintf(why, wn, "/opt/hmi is not the file the record describes (inode/mtime)"); return PL_RESTORE; }
     if (strcmp(f->r.var, want_var(&f->r))) say("Phones list setting changed (%s): the other variant takes effect at the next flash", f->r.opt);
@@ -1406,7 +1410,7 @@ static int child_go(int wfd, pid_t parent, long long t0, int limit, int pl, stru
     else if (ans == 'F') {
         if (g_once) hist("start: VW's hmi could not be made in RAM for this start (%s): the changed hmi (patched) runs; the next start is native as usual", why);
         else if (rr == -2) hist("start: the changed hmi (patched) from flash although VW's is wanted (%s): %s; it runs; the next start tries again", pwhy, why);
-        else hist("start: restore impossible: %s (%s). The changed hmi (patched) runs; the restore stays pending and is tried again at every start. Flash VW's 5614 update (card wcp-rescue if the screen stays black)", why, pwhy);
+        else hist("start: restore impossible: %s (%s). The changed hmi (patched) runs; the restore stays pending and is tried again at every start. Flash VW's " HMI_FW " update (card wcp-rescue if the screen stays black)", why, pwhy);
     }
     else hist("start: VW's hmi: %s (decided in %lld ms)", why, el);
     /* the watcher: detached; SIGTERM (shutdown) ends it */

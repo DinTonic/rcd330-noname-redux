@@ -18,8 +18,13 @@ guard ALPHA_API, 9
 idx = INFO_TAG & 0xffff
 check INFO_TAG & 0x40000000 and not (INFO_TAG >> 24) & 0xf
 check idx <= literal(ALPHA_IMPL + 0x1c)
-check shape('alpha', [(ALPHA_API + 24, 1), (ALPHA_IMPL + 0x54, 1), (EMIT + 0x28, 1)])
-galpha = lambda i: literal(ALPHA_IMPL + 0x44) + ((i + add_imm(ALPHA_IMPL + 0x48) + add_imm(ALPHA_IMPL + 0x4c)) << 4) - low12(ALPHA_IMPL + 0x54)
+# the group branch (after the first beq past the bound): its address sum for index i, read by the byte load and
+# written by the store of the new alpha (r1) at the same place
+ga = lin(min([x for x in fwords(ALPHA_IMPL) if x > ALPHA_IMPL + 0x1c and bcond(x, 0)]) + 4, 24, 0)
+ga_ld = one([x for x in ga if x[1] == 'ldrb'][:1], 'the group branch\'s first byte load')
+check [x[3:] for x in ga if x[1] == 'strb' and x[2] == 1] == [ga_ld[3:]] and ga_ld[4] == ALPHA_STRIDE
+check shape('alpha', [(ALPHA_API + 24, 1), (ga_ld[0], 1), (EMIT + 0x28, 1)])
+galpha = lambda i: (ga_ld[3] + ga_ld[4] * i) & 0xffffffff
 INFO_ALPHA = galpha(idx)
 check in_rw(INFO_ALPHA)
 guard ALPHA_IMPL, 36
@@ -70,11 +75,12 @@ SET_TEXT_LIT = SET_TEXT_LIT
 SET_TEXT_ID = SET_TEXT_ID
 SET_BRANCH = SET_BRANCH
 nguard SET_TEXT_LIT, 16
-nguard SET_TEXT_ID, 13
+tid_api = one(bls_in(fwords(SET_TEXT_ID), apis_of[SET_TEXT_ID][0]), 'the text-by-id wrapper\'s API call')
+nguard SET_TEXT_ID, (tid_api - SET_TEXT_ID) // 4 + 1
 nguard SET_BRANCH, 11
-check call(SET_TEXT_ID + 0x28) and call(SET_BRANCH + 0xc)
+check call(tid_api - 8) == lock_fn and call(SET_BRANCH + 0xc)
 TEXT_IDS = TEXT_IDS
-check literal(SET_TEXT_ID + 0x1c) == TEXT_IDS and in_rw(TEXT_IDS)
+check literal(tid_api - 0x14) == TEXT_IDS and in_rw(TEXT_IDS)
 nguard text_impl, 42
 TEXT_BUF = TEXT_BUF
 nguard TEXT_BUF_AT, 1

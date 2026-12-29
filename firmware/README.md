@@ -23,6 +23,24 @@ shasum -a 256 firmware/*.tar          # must print the value in config/pins.env
 
 To keep the file somewhere else, run `FW=/path/to/update.tar ./build.sh` (and `FW=… scripts/quick-build.sh`).
 
+## VW's 5624 update (emulator-tested only)
+
+The build also accepts VW's stock 5624 6.5" VW PQ ROW update (`std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar`), pinned as
+`FIRMWARE_SHA256_5624`. It has been built and tested in the emulator only, never on a radio. Keep it in a folder of its
+own (the build takes exactly one `.tar` from `firmware/`) and point `FW` at it:
+
+```bash
+FW=$PWD/firmware/5624/std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar ./build.sh
+```
+
+The package is then `out/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar`, for radios already on 5624 (its
+`opt/stdplus.ini` changes only `AP_VER`, 8.8.9.1 -> 8.8.9.2). Boot loader and kernel: VW's 5624 update carries the
+same `u-boot.bin`, `kernelImage` and `config.txt` as 5614's. VW's updater writes them again whenever the running
+versions (`uboot_version=` in `/proc/cmdline`, and `uname -r`) differ from the names in the update's `stdplus.ini`.
+5624's names (`uboot_1.5.2`, `uImage_7.7.12`) don't match the files it carries (1.4.1, 5.1.10), so on a radio running
+those, VW's own 5624 update rewrites both, with the same bytes, at every flash; this package does the same, no more.
+`wcp-install.txt` on the stick shows the running versions (`/proc/cmdline`, `/proc/version`).
+
 ## What the build takes from it
 
 - The whole update, unchanged, as the base of the install package (`out/`): that is why a package must never be shared.

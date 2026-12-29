@@ -1,9 +1,9 @@
 #!/bin/bash
 # make-patch <VW's hmi> <hmi.patch to write>: the native screen's patch, made at build time from YOUR OWN copy of the
-# radio's hmi program (taken from VW's 5614 update by src/hmiprep/build.sh, which calls this as its locator).
+# radio's hmi program (taken from VW's update by src/hmiprep/build.sh, which calls this as its locator).
 #
 #   1. locate.py finds every position the native screen needs (rules.loc, derive.loc; our scene data in screens.loc).
-#      Every rule must hit exactly once, and the result must hash to locator.pin (the known 5614 hmi), or nothing is made.
+#      Every rule must hit exactly once, and the result must hash to a line of locator.pin (a known hmi), or nothing is made.
 #      lint.py then checks that no located value or stock word is in any file of this repository, or nothing is made.
 #   2. the generators (gen/) make the scene parts, the guards and the link's headers from that output; code shapes are
 #      checked by digest (shapesum.py, shapes.txt).

@@ -117,8 +117,11 @@ hide_calls = callees(one([a for f, a in hide], 'hide API'))
 NP_SHOW = one([f for f, apis in lw if len(apis) == 1 and first_callee(apis[0]) in hide_calls and first_callee(apis[0]) == hide_calls[1]], 'wrapper whose engine call is the one hide calls between its two others (show)')
 
 # ======== live arrays: the word each setter compares before it stores (no stock getter) ========
-# pattern: two adjacent literal loads (base, offset), then a halfword load through both within 4 instructions
-def_live = lambda impl: one([(lit(l1) + lit(l2)) & 0xffffffff for l1 in litloads(impl) for l2 in [l1 + 4] if l2 in litloads(impl) and any(w(x) & 0x0ff00ff0 == 0x019000b0 for x in range(l2 + 4, l2 + 20, 4))], 'base + offset before the halfword load')
+# pattern A: two adjacent literal loads (base, offset), then a halfword load through both within 4 instructions;
+# pattern B: one literal load (base), "add rB, rB, rI, lsl #1", an immediate add/sub on rB, then ldrh [rB] (no offset)
+live_a = lambda impl: [(lit(l1) + lit(l2)) & 0xffffffff for l1 in litloads(impl) for l2 in [l1 + 4] if l2 in litloads(impl) and any(w(x) & 0x0ff00ff0 == 0x019000b0 for x in range(l2 + 4, l2 + 20, 4))]
+live_b = lambda impl: [(lit(l) + (addi(y) if addi(y) is not None else -subi(y))) & 0xffffffff for l in litloads(impl) for rb in [(w(l) >> 12) & 15] for x in range(l + 4, l + 16, 4) if w(x) & 0x0ffffff0 == 0x00800000 | 1 << 7 | rb << 16 | rb << 12 for y in [x + 4] if (addi(y) is not None or subi(y) is not None) and (w(y) >> 16) & 15 == rb and (w(y) >> 12) & 15 == rb and mld(y + 4) and mld(y + 4)[0] == 'ldrh' and mld(y + 4)[2:] == (rb, 0)]
+def_live = lambda impl: one(live_a(impl) + live_b(impl), 'base + offset before the halfword load')
 bound_of = lambda impl: one([lit(l) for l in litloads(impl) if any(w(x) & 0x0ff0f000 == 0x01500000 and (w(x) & 0xf) == (w(l) >> 12 & 0xf) for x in range(l + 4, l + 12, 4))], 'index bound literal compared right after its load')
 br_impl = first_callee(callees(SET_BRANCH)[1])
 st_impl = first_callee(callees(NP_STATE)[1])
@@ -265,7 +268,7 @@ LOCK_FN = lock_fn
 DRAW_CALLER = one(callers(DRAW_WRAP, None), 'the render wrapper has one caller')
 # bounds the scene-walk checks use (check-only: they change no output): layout ids (the text-by-id wrapper's compare),
 # group flag records (up to the clip table), dynamic groups (the alpha engine's bound); pictures: up to the next table
-TL_MAX = cmpi(one([a for a in fwords(SET_TEXT_ID) if cmpi(a)], 'the text-by-id wrapper compares its layout once'))
+TL_MAX = one([cmpi(a) for a in fwords(SET_TEXT_ID) if cmpi(a)] + [lit(l) for l in litloads(SET_TEXT_ID) if any(w(x) & 0x0ff0f000 == 0x01500000 and (w(x) & 0xf) == (w(l) >> 12 & 0xf) for x in range(l + 4, l + 12, 4))], 'the text-by-id wrapper compares its layout once (immediate, or a literal right after its load)')
 NGRP_FLAGS = (CLIP - GRP_FLAGS) // 4
 TEXN = (min([v for v in gt if v > TEX]) - TEX) // 24
 check len([v for v in gt if v > TEX]) == 3   # (the next table: the lowest of three)

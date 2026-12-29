@@ -129,9 +129,21 @@ def sh_parse(text):   # bash's normalised parse (comments and layout gone, strin
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert r.returncode == 0 and r.stdout, 'bash could not parse the script: %s' % r.stderr.decode()[:300]
     return r.stdout
+# The update file's software (CUSTM_PQ of its stdplus.ini: 5614 or 5624; scripts/package_full.py checks the file itself)
+_fwt = tarfile.open(fw)
+orig = _fwt.extractfile('opt/stdplus.ini').read()
+_v = re.findall(rb'(?m)^CUSTM_PQ=([0-9]{4})\r?$', orig)
+assert len(_v) == 1 and _v[0] in (b'5614', b'5624'), 'expected a 5614 or 5624 update file (CUSTM_PQ)'
+V = _v[0].decode()
+# the rescue card's package name when no stick is in (run.sh): this update's WCPFULL
+RESCUE = ('RESCUE_PACK=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar\n',
+          'RESCUE_PACK=std_plus_pss-6.5inch_%s_VW_PQ_ROW_WCPFULL.tar\n' % V)
 SHIPPED = {}
 for _n in OURS:
     _t = open(os.path.join(here, _n)).read()
+    if _n == 'run.sh':
+        assert _t.count(RESCUE[0]) == 1, 'run.sh: no single ' + RESCUE[0].strip()
+        _t = _t.replace(RESCUE[0], RESCUE[1])
     _s = strip_sh(_t, _n)
     assert _s.startswith('#!/bin/sh\n') and _s.endswith('\n'), _n + ': shebang or last newline lost'
     assert sh_parse(_s) == sh_parse(_t), _n + ': the shipped (comment-free) text parses differently from the repo text'
@@ -153,11 +165,28 @@ _w = open(src('wcpd'), 'rb').read()
 # The marker is "FFmpeg libavcodec %u.%u.%u decoders" (FFmpeg is built without the
 # fixed-point decoder, flash space; the rehearsal runs the real wcpd's --codec-bench to see that only the float one is in)
 assert b'FFmpeg libavcodec %u.%u.%u decoders ' in _w and b'libopus ' in _w, src('wcpd') + ': no audio decoders in it'
-orig = tarfile.open(fw).extractfile('opt/stdplus.ini').read()
-assert orig.count(b'AP_VER=7.4.0.3') == 2, 'expected a 5614 update file (AP_VER 7.4.0.3)'
 # The package's stdplus.ini is never installed, so the radio keeps 7.4.0.3 and 7.4.9.9
 # still differs from it (the updater only needs a different version).
-INI = orig.replace(b'AP_VER=7.4.0.3', b'AP_VER=7.4.9.9', 1)
+_ap = {'5614': (b'AP_VER=7.4.0.3', 2, b'AP_VER=7.4.9.9'), '5624': (b'AP_VER=8.8.9.1', 1, b'AP_VER=8.8.9.9')}[V]
+assert orig.count(_ap[0]) == _ap[1], 'expected a %s update file (%s)' % (V, _ap[0].decode())
+INI = orig.replace(_ap[0], _ap[2], 1)
+# the native screen's files were built for this update's hmi (not a stale build for another update): hmiprep carries
+# its SHA-256, and every byte line of hmi.patch inside the file matches its bytes
+_hmi = _fwt.extractfile('opt/hmi').read()
+_hsha = hashlib.sha256(_hmi).hexdigest().encode()
+assert _hsha in open(UISRC['hmiprep'], 'rb').read(), '%s: not built for this update\'s opt/hmi (%s): run the hmiprep and multi stages with this FW' % (UISRC['hmiprep'], V)
+if NATIVE:
+    _nb = 0
+    for _l in open(UISRC['hmi.patch'], 'rb').read().decode().splitlines():
+        _w = _l.split()
+        if len(_w) == 3 and re.fullmatch(r'[0-9a-f]+', _w[0]) and re.fullmatch(r'[0-9a-f]{64}', _w[1]):
+            _o = int(_w[0], 16); _ln = len(_w[2]) // 2
+            if _o + _ln <= len(_hmi):
+                assert hashlib.sha256(_hmi[_o:_o + _ln]).hexdigest() == _w[1], \
+                    '%s: not made for this update\'s opt/hmi (%s; line at %x): run the hmiprep stage with this FW' % (UISRC['hmi.patch'], V, _o)
+                _nb += 1
+    assert _nb > 0, UISRC['hmi.patch'] + ': no byte line inside the file'
+del _hmi
 CONFIG = b'kernel_update:0\nbootloader_update:0\nvip_update:0\nbt_update:0\nmiddleware_update:1\n[file]:[opt/wcp]\n'
 BEFORE = b'#!/bin/sh\necho before: nothing to do\n'
 # The plug-in's settings: logs in RAM (/tmp/wcp/devplugin.log, run.sh copies it to the card), every event logged.
@@ -227,5 +256,5 @@ INSTALL = script('after_install.sh')
 for k, v in ((b'@MANIFEST_SHA256@', hashlib.sha256(MANIFEST).hexdigest().encode()), (b'@MANIFEST_LINES@', b'%d' % len(P8))):
     assert INSTALL.count(k) == 1, k
     INSTALL = INSTALL.replace(k, v)
-build('std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPTEST8.tar', INSTALL, P8 + [('opt/wcp/MANIFEST.sha256', MANIFEST)],
+build('std_plus_pss-6.5inch_%s_VW_PQ_ROW_WCPTEST8.tar' % V, INSTALL, P8 + [('opt/wcp/MANIFEST.sha256', MANIFEST)],
       ['opt/wcp/plugin', 'opt/wcp/fast', 'opt/wcp/ui'])

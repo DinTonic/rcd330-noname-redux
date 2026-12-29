@@ -32,12 +32,14 @@ mkdir -p "$OUT"
 HP=$ROOT/src/hmiprep RC=$ROOT/src/wcp-racecalm BT=$ROOT/src/rtk-btfw EJ=$ROOT/src/wcp-eject
 
 # what the tools need from the update file (only into $TMP)
-tar -xf "$FW" -C "$TMP" opt/hmi usr/bin/race_daemon || fail "no opt/hmi or usr/bin/race_daemon in $FW"
+tar -xf "$FW" -C "$TMP" opt/hmi opt/stdplus.ini usr/bin/race_daemon || fail "no opt/hmi or usr/bin/race_daemon in $FW"
 SIZE=$(stat -c %s "$TMP/opt/hmi"); HSHA=$(sha256sum "$TMP/opt/hmi" | cut -d' ' -f1)
+HFW=$(sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' "$TMP/opt/stdplus.ini" | head -n 1)   # named in hmiprep's messages
+case "$HFW" in 5614|5624) ;; *) fail "$FW: not a 5614 or 5624 update" ;; esac
 WSHA=$(sha256sum "$TMP/usr/bin/race_daemon" | cut -d' ' -f1)
 python3 -I "$RC/sites.py" "$TMP/usr/bin/race_daemon" /usr/bin/race_daemon "$TMP/racecalm_sites.h"
 rm -rf "$TMP/opt" "$TMP/usr"
-DEFS="-DHMI_SIZE=$SIZE -DHMI_SHA256=\"$HSHA\""
+DEFS="-DHMI_SIZE=$SIZE -DHMI_SHA256=\"$HSHA\" -DHMI_FW=\"$HFW\""
 
 # one partly linked object per tool, <tool>_main the only global symbol it keeps
 tool() { # $1 cc, $2 tool, $3 flags (one string), rest: sources
