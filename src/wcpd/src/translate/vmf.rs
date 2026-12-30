@@ -67,7 +67,6 @@
 //!   `err ...`.
 use super::radio::{Guard, RadioControl};
 use std::collections::VecDeque;
-use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::os::unix::process::CommandExt;
@@ -160,84 +159,10 @@ pub const IPOD_NAME_TYPE: u8 = 3;
 /// Re-sending our name after a foreign 201:3: not more often than this, and at most NAME_RESENDS per session.
 const NAME_RESEND_GAP: Duration = Duration::from_secs(2);
 const NAME_RESENDS: u32 = 5;
-const HEARTBEAT: (u8, u8) = (129, 19);
 
-// ---------- the VMF log (for car runs: on the SD card, size-capped, synced often) ----------
-
-/// Everything the radio side sends and hears on VMF, with the uptime: every send, every spied message (heartbeats
-/// included), cable detection, the serial, timeouts, errors and the helper's stderr. Written straight to the file
-/// (no buffer) and synced at least every 2 s and after every send or error, so it survives the ignition going
-/// off. At `max` bytes the file moves to `<file>.1` (one old file kept, so at most twice `max` on the card).
-struct VmfLog {
-    path: PathBuf,
-    f: File,
-    size: u64,
-    max: u64,
-    synced: Instant,
-}
-
-impl VmfLog {
-    fn open(path: &Path, max: u64) -> std::io::Result<VmfLog> {
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let f = OpenOptions::new().create(true).append(true).open(path)?;
-        let size = f.metadata().map(|m| m.len()).unwrap_or(0);
-        Ok(VmfLog { path: path.to_path_buf(), f, size, max: max.max(4096), synced: Instant::now() })
-    }
-
-    fn write(&mut self, line: &str, important: bool) {
-        if self.size + line.len() as u64 > self.max {
-            let old = PathBuf::from(format!("{}.1", self.path.display()));
-            let _ = self.f.sync_all();
-            let _ = std::fs::rename(&self.path, &old);
-            match OpenOptions::new().create(true).write(true).truncate(true).open(&self.path) {
-                Ok(f) => {
-                    self.f = f;
-                    self.size = 0;
-                }
-                Err(_) => return,
-            }
-        }
-        if self.f.write_all(line.as_bytes()).is_ok() {
-            self.size += line.len() as u64;
-        }
-        if important || self.synced.elapsed() >= Duration::from_secs(2) {
-            let _ = self.f.sync_data();
-            self.synced = Instant::now();
-        }
-    }
-}
-
-static VLOG: Mutex<Option<VmfLog>> = Mutex::new(None);
-
-/// Open the VMF log at `want` (the card), else at `fallback` (/tmp). Returns where it went.
-fn open_log(want: &Path, fallback: &Path, max: u64) -> Option<PathBuf> {
-    let mut g = VLOG.lock().unwrap_or_else(|e| e.into_inner());
-    if g.as_ref().is_some_and(|l| l.path == want) {
-        return Some(want.to_path_buf());
-    }
-    for p in [want, fallback] {
-        if let Ok(l) = VmfLog::open(p, max) {
-            *g = Some(l);
-            return Some(p.to_path_buf());
-        }
-    }
-    None
-}
-
-fn vmf_file(m: &str, important: bool) {
-    let up = std::fs::read_to_string("/proc/uptime").unwrap_or_default();
-    let up = up.split_whitespace().next().unwrap_or("?").to_string();
-    if let Some(l) = VLOG.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        l.write(&format!("[{up}] {m}\n"), important);
-    }
-}
-
-/// To the translator's log and the VMF log (synced at once).
+/// To the translator's log.
 fn say(m: &str) {
     super::log(m);
-    vmf_file(m, true);
 }
 
 // ---------- messages ----------
@@ -639,11 +564,6 @@ pub struct Settings {
     pub close_wait: Duration,
     /// WCP_VMF_CABLE_TYPES: 200:1 device types from connect_mgr that mean "a real USB device is in" (1 iOS, 2 Android).
     pub cable_types: Vec<u8>,
-    /// The VMF log: WCP_VMF_LOG, else `<WCP_CARD_DIR>/wcp-vmf.txt` when that folder exists (the SD card), else
-    /// /tmp/run/wcp/vmf.log. If the card cannot be written, /tmp/run/wcp/vmf.log.
-    pub log: PathBuf,
-    /// WCP_VMF_LOG_MAX: bytes per VMF log file before it moves to `.1` (default 1 MiB, so at most 2 MiB).
-    pub log_max: u64,
     /// WCP_VMF_IOS: the HMI-only iOS add (`send_hmi_only`): unset, empty or `1` = on (the default), with `/proc` and
     /// `/tmp` of the radio; `0` = off (type-0 flow and the translator's App key only); a folder = its `proc/` and
     /// `tmp/` (tests).
@@ -656,32 +576,8 @@ pub struct Settings {
     pub plist: PathBuf,
     /// WCP_VMF_IDS: which of our serials (`serial_gen`) each phone uses now; default `radio-ids` next to the phones file.
     pub ids_file: PathBuf,
-    /// WCP_BTSPY: the radio's own Bluetooth program's groups, spied (read only) by a second helper (`BtHelper`).
-    /// Unset, empty, `1` or `on` = BT_GROUPS; `0` or `off` = none (only the helper's main groups); a list of
-    /// group numbers = those (any of SPY_GROUPS left out: already spied).
-    pub bt_groups: Vec<u8>,
-    /// WCP_BTSPY_HELPER: the second helper's program (tests); default the same program as WCP_VMF_HELPER.
-    pub bt_helper: String,
 }
 
-/// WCP_BTSPY's value as a group list (Settings::bt_groups).
-pub fn bt_groups_from(v: Option<&str>) -> Vec<u8> {
-    match v.map(str::trim) {
-        None | Some("") | Some("1") | Some("on") => BT_GROUPS.to_vec(),
-        Some("0") | Some("off") => Vec::new(),
-        Some(l) => {
-            let mut g: Vec<u8> = Vec::new();
-            for x in l.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|t| t.parse::<u8>().ok()) {
-                if !SPY_GROUPS.contains(&x) && !g.contains(&x) {
-                    g.push(x);
-                }
-            }
-            g
-        }
-    }
-}
-
-pub const TMP_LOG: &str = "/tmp/run/wcp/vmf.log";
 /// The HMI's App-Connect phone list (written by the HMI only; wcpd only reads it).
 pub const PLIST: &str = "/pss1/HMI_SYSTEM_APP_CONNECTION_PLIST_PSS_BLK.pss";
 
@@ -724,11 +620,6 @@ impl Settings {
             cable_types: get("WCP_VMF_CABLE_TYPES")
                 .map(|v| v.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|t| t.parse().ok()).collect())
                 .unwrap_or_else(|| vec![1, 2]),
-            log: get("WCP_VMF_LOG").map(PathBuf::from).unwrap_or_else(|| match get("WCP_CARD_DIR").map(PathBuf::from) {
-                Some(d) if d.is_dir() => d.join("wcp-vmf.txt"),
-                _ => PathBuf::from(TMP_LOG),
-            }),
-            log_max: get("WCP_VMF_LOG_MAX").and_then(|v| v.trim().parse().ok()).unwrap_or(1 << 20),
             ios_root: match get("WCP_VMF_IOS").map(|v| v.trim().to_string()).as_deref() {
                 Some("0") | Some("off") => None,
                 None | Some("") | Some("1") | Some("on") => Some(PathBuf::from("/")),
@@ -736,8 +627,6 @@ impl Settings {
             },
             plist: PathBuf::from(get("WCP_VMF_PLIST").unwrap_or_else(|| PLIST.into())),
             name42: !matches!(get("WCP_NAME42").map(|v| v.trim().to_string()).as_deref(), Some("0") | Some("off")),
-            bt_groups: bt_groups_from(get("WCP_BTSPY").as_deref()),
-            bt_helper: get("WCP_BTSPY_HELPER").or_else(|| get("WCP_VMF_HELPER")).unwrap_or_else(|| "/opt/wcp/wcp-vmf".into()),
         }
     }
 }
@@ -746,7 +635,7 @@ impl Settings {
 
 /// Group 113 other than the key reports (113:11): the HMI -> diagnostics, meaning unknown. Seen on a real radio
 /// (two sessions): 113:12 goes `[0,0,0,0]`, then `[1,0,0,0]` ~0.4 s later, every ~15-18 s, in step with the radio's own Bluetooth
-/// processor bursts and the audio crackle. Every message still goes to the VMF log; each
+/// processor bursts and the audio crackle. Each
 /// change of value (and the first one seen) also to the translator's log, with how long the old value lasted; a
 /// summary per sub (changes, and per value how often, how far apart and how long it lasted) every G113_EVERY, at each
 /// session end and when wcpd stops.
@@ -759,7 +648,7 @@ struct G113 {
     /// per sub and value: when it last began
     began: std::collections::BTreeMap<(u8, Vec<u8>), Duration>,
     summary_at: Duration,
-    /// change lines given to the translator's log per sub (at most G113_LINES; the VMF log keeps every message)
+    /// change lines given to the translator's log per sub (at most G113_LINES; the rest only in the summaries)
     lines: std::collections::BTreeMap<u8, u32>,
 }
 struct G113Msg {
@@ -772,7 +661,7 @@ struct G113Msg {
 }
 const G113_KEEP: usize = 4000;
 /// per sub, so that a fast-changing unknown one cannot flood the translator's log (as 129:12 can)
-const G113_LINES: u32 = 300;
+const G113_LINES: u32 = 20;
 const G113_EVERY: Duration = Duration::from_secs(120);
 
 fn secs(d: Duration) -> String {
@@ -811,7 +700,7 @@ impl G113 {
         *n += 1;
         match *n {
             n if n < G113_LINES => Some(format!("vmf <- {} (113 change: {was}{again})", Msg::new(113, sub, data).describe())),
-            n if n == G113_LINES => Some(format!("vmf <- {} (113 change: {was}{again}); 113:{sub} changed {G113_LINES} times: from now on its changes only in the VMF log and the summaries", Msg::new(113, sub, data).describe())),
+            n if n == G113_LINES => Some(format!("vmf <- {} (113 change: {was}{again}); 113:{sub} changed {G113_LINES} times: from now on its changes only in the summaries", Msg::new(113, sub, data).describe())),
             _ => None,
         }
     }
@@ -864,480 +753,6 @@ impl G113 {
     }
 }
 
-// ---------- the radio's own Bluetooth program on VMF ----------
-
-/// Groups of the radio's own Bluetooth program (`bt`) the helper also spies on, to see what `bt` does when it
-/// takes 15-25 % of the processor every ~15 s (seen on a real radio, only after a normal key-off: CPU at 100 %, CarPlay audio
-/// crackles, 113:12 toggling at the same time). Spying is read only: VMF hands a copy of every message of a group to
-/// each client that registered it, so `bt`, the HMI and `media` still get all of theirs (the same as for group 113,
-/// one of `bt`'s own, spied as well). 31 = bt -> HMI, 55 = bt -> media (Bluetooth serial link state and data, the
-/// radio's address, phone details); `bt` listens on 30, 33, 34 (HMI -> bt), 35, 36 (media -> bt), 68, 74, 161, 204
-/// (and 113, already spied; and 12, the power state, which the standby watcher logs). Nothing is ever sent to these.
-/// (the radio's Bluetooth start loop) also 32 = bt -> HMI notifications (32:23 "BT init" after the name step
-/// 31:67, or 32:21/32:22/32:131 off/reset) and 11 (bt's 11:2 answers to pwr_agent's 33:217, 11:4 module errors).
-pub const BT_GROUPS: [u8; 13] = [31, 55, 30, 33, 34, 35, 36, 68, 74, 161, 204, 32, 11];
-/// Busy ids of those groups (seen on a real radio: 11:2 ~1550 times in ~200 s, often several at once): the helper prints
-/// their first 10 as usual, then only counts them and prints one `cnt` line at most every 5 s (src/wcp-vmf/wcp-vmf.c),
-/// so wcpd is not woken for each one. The counts still go into the summaries.
-pub const BT_QUIET: [(u8, u8); 1] = [(11, 2)];
-/// The first this many messages of each group:id are logged, after that only a new value.
-const BT_FIRST: u32 = 5;
-/// At most this many lines a minute, and this many a minute for one group:id (so that one chatty id, e.g. one that
-/// comes every second, cannot take every line); the rest is counted ("N more not logged") and in the summaries.
-const BT_LINES_PER_MIN: u32 = 30;
-const BT_ID_LINES_PER_MIN: u32 = 10;
-/// Payload bytes shown in a line (an address or a name may sit past the 16 bytes of `Msg::describe`).
-const BT_SHOW: usize = 64;
-/// Messages of group 55 (bt -> media) and 36 (media -> bt) of an unknown id longer than this are taken as data from or
-/// to a phone: only their length is logged, never the bytes, and they are not compared.
-const BT_DATA_LEN: usize = 64;
-const BT_EVERY: Duration = Duration::from_secs(120);
-/// Gaps between messages of one group:id kept for "every median" in the summaries.
-const BT_GAPS: usize = 32;
-
-/// A Bluetooth serial-link data message (a phone's bytes): 55:134 (from a phone), 36:2 sub 0x32 (to a phone), and
-/// anything longer than BT_DATA_LEN in groups 55 and 36 except the ids known to carry no such data (BT_NOT_DATA: the
-/// link state, the addresses, the phone's connection details, ...; shown as they are).
-fn bt_data(grp: u8, sub: u8, first: Option<u8>, len: usize) -> bool {
-    matches!((grp, sub, first), (55, 134, _) | (36, 2, Some(0x32)))
-        || (matches!(grp, 55 | 36) && len > BT_DATA_LEN && !BT_NOT_DATA.contains(&(grp, sub)))
-}
-const BT_NOT_DATA: [(u8, u8); 6] = [(55, 127), (55, 128), (55, 137), (55, 140), (55, 147), (55, 67)];
-
-/// What a group:id of `bt` means, where known (plain words; most are not known).
-fn bt_label(grp: u8, sub: u8, first: Option<u8>) -> &'static str {
-    match (grp, sub) {
-        (55, 137) => "bt -> media: phone serial link state (last byte 1 up, 0 down)",
-        (55, 134) => "bt -> media: serial link data from a phone",
-        (55, 127) => "bt -> media: the radio's own Bluetooth address",
-        (55, 128) => "bt -> media: one-byte info",
-        (55, 147) => "bt -> media: phone connection details",
-        (55, 140) => "bt -> media: serial link send confirmation",
-        (55, 67) => "bt -> media (also sent to the HMI)",
-        (36, 2) => match first {
-            Some(0x32) => "media -> bt: serial link data to a phone",
-            Some(0x33) => "media -> bt: iPod authentication result",
-            Some(0x17) => "media -> bt: iPod removed",
-            _ => "media -> bt",
-        },
-        (34, 137) => "HMI -> bt: CarPlay connection [on, hands-free device, audio device]",
-        (34, 150) => "HMI -> bt: CarPlay session on/off",
-        (34, 9) => "HMI -> bt: disconnect [device, service, reason]",
-        (34, 147) => "HMI -> bt: CarLife connection",
-        (34, 148) => "HMI -> bt: Android Auto connection",
-        (68, 4) => "-> bt: project info (region)",
-        (31, _) => "bt -> HMI",
-        (55, _) => "bt -> media",
-        (34, _) => "HMI -> bt",
-        (36, _) => "media -> bt",
-        _ => "-> bt",
-    }
-}
-
-/// Runs of 4 or more printable ASCII characters in `d` (a name, a version), at most 2, each cut at 32.
-fn bt_texts(d: &[u8]) -> Vec<String> {
-    let mut out = Vec::new();
-    for run in d.split(|b| !(0x20..0x7f).contains(b)) {
-        if run.len() >= 4 && out.len() < 2 {
-            out.push(String::from_utf8_lossy(&run[..run.len().min(32)]).into_owned());
-        }
-    }
-    out
-}
-
-#[derive(Default)]
-struct BtId {
-    n: u64,
-    /// payload bytes (the helper's length), all messages
-    bytes: u64,
-    /// lines it was given (BT_FIRST), new values seen
-    shown: u32,
-    changes: u64,
-    /// its last payload (not kept for data messages)
-    last: Option<Vec<u8>>,
-    last_t: Option<Duration>,
-    gaps: VecDeque<Duration>,
-    /// count at the last periodic summary
-    n_prev: u64,
-    /// of `n`, counted by the helper (`cnt` lines), not seen one by one
-    counted: u64,
-    /// lines in the minute that began at `min_at`
-    min_at: Duration,
-    min_lines: u32,
-}
-
-/// Counts per group:id of `bt`'s groups, and the few lines worth logging (BT_FIRST, new values, the caps).
-#[derive(Default)]
-pub(crate) struct BtSpy {
-    ids: std::collections::BTreeMap<(u8, u8), BtId>,
-    /// the current minute (from the bus clock), lines in it and lines left out of it
-    minute: Duration,
-    lines: u32,
-    dropped: u32,
-    summary_at: Duration,
-}
-
-/// Counts per group:id at some moment (the start of a session): (messages, bytes).
-pub(crate) type BtCounts = std::collections::BTreeMap<(u8, u8), (u64, u64)>;
-
-impl BtSpy {
-    /// One message: `len` from the helper, `payload` as printed (empty for data messages: never parsed), `first` its
-    /// first byte. Returns the lines for the VMF log (none, the message's, and before it "N more not logged" when a
-    /// minute with left-out lines has ended).
-    fn note(&mut self, grp: u8, sub: u8, len: usize, first: Option<u8>, payload: &[u8], t: Duration) -> Vec<String> {
-        let mut out = Vec::new();
-        if t.saturating_sub(self.minute) >= Duration::from_secs(60) {
-            if let Some(l) = self.flush() {
-                out.push(l);
-            }
-            self.minute = t;
-            self.lines = 0;
-        }
-        let data = bt_data(grp, sub, first, len);
-        let minute = self.minute;
-        let e = self.ids.entry((grp, sub)).or_default();
-        e.n += 1;
-        e.bytes += len as u64;
-        let gap = e.last_t.map(|p| t.saturating_sub(p));
-        if let Some(g) = gap {
-            e.gaps.push_back(g);
-            if e.gaps.len() > BT_GAPS {
-                e.gaps.pop_front();
-            }
-        }
-        e.last_t = Some(t);
-        let new_value = !data && e.last.as_deref() != Some(payload);
-        if new_value {
-            if e.last.is_some() {
-                e.changes += 1;
-            }
-            e.last = Some(payload.to_vec());
-        }
-        let first_ones = e.shown < BT_FIRST;
-        if !first_ones && !new_value {
-            return out;
-        }
-        let why = if first_ones { "first ones" } else { "new value" };
-        if e.min_at != minute {
-            e.min_at = minute;
-            e.min_lines = 0;
-        }
-        if self.lines >= BT_LINES_PER_MIN || e.min_lines >= BT_ID_LINES_PER_MIN {
-            self.dropped += 1;
-            return out;
-        }
-        self.lines += 1;
-        e.min_lines += 1;
-        if first_ones {
-            e.shown += 1;
-        }
-        let body = if data {
-            match (grp, sub, first) {
-                (36, 2, Some(f)) => format!("sub {f}, {len} bytes (data, not shown)"),
-                _ => format!("{len} bytes (data, not shown)"),
-            }
-        } else {
-            let shown: Vec<String> = payload.iter().take(BT_SHOW).map(|b| b.to_string()).collect();
-            let more = if len > shown.len() { format!(",... {len} bytes") } else { String::new() };
-            let texts: String = bt_texts(&payload[..payload.len().min(BT_SHOW)]).iter().map(|x| format!(" text {x:?}")).collect();
-            format!("[{}{more}]{texts}", shown.join(","))
-        };
-        let after = gap.map(|g| format!(", {} after the one before", secs(g))).unwrap_or_default();
-        out.push(format!("vmf bt <- {grp}:{sub} {body} {} (no. {}, {why}{after})", bt_label(grp, sub, first), e.n));
-        out
-    }
-
-    /// The "N more not logged" line for the minute that ends now, if lines were left out.
-    fn flush(&mut self) -> Option<String> {
-        let n = std::mem::take(&mut self.dropped);
-        (n > 0).then(|| format!("vmf bt: {n} more line(s) not logged in the minute from {} (at most {BT_LINES_PER_MIN} a minute, {BT_ID_LINES_PER_MIN} per group:id; all counted in the summaries)", secs(self.minute)))
-    }
-
-    /// The periodic summary when one is due at `t` (every BT_EVERY), with the counts since the last one.
-    fn due(&mut self, t: Duration) -> Option<String> {
-        if t.saturating_sub(self.summary_at) < BT_EVERY {
-            return None;
-        }
-        let since = t.saturating_sub(self.summary_at);
-        self.summary_at = t;
-        let l = self.summary(None, &format!("since wcpd started (+N: the last {:.0} s)", since.as_secs_f64()), true);
-        for e in self.ids.values_mut() {
-            e.n_prev = e.n;
-        }
-        l
-    }
-
-    /// A `cnt` line of the helper: `n` messages of a busy id it only counted since its last one, `bytes`
-    /// their payload bytes, `new` how many differed from the one before, `last` the last one's payload.
-    fn note_count(&mut self, grp: u8, sub: u8, n: u64, bytes: u64, new: u64, last: Vec<u8>, t: Duration) {
-        let e = self.ids.entry((grp, sub)).or_default();
-        e.n += n;
-        e.bytes += bytes;
-        e.counted += n;
-        if !bt_data(grp, sub, last.first().copied(), last.len()) {
-            if e.last.is_some() {
-                e.changes += new;
-            }
-            e.last = Some(last);
-        }
-        e.last_t = Some(t);
-    }
-
-    fn counts(&self) -> BtCounts {
-        self.ids.iter().map(|(k, e)| (*k, (e.n, e.bytes))).collect()
-    }
-
-    /// "vmf bt: summary <what>: N messages; 31:9 12x (+3) 2 new values, every median 15.0 s; 55:134 4x 812 bytes; ..."
-    /// Counts since `from` (a session start) or since wcpd started; None without any message.
-    fn summary(&self, from: Option<&BtCounts>, what: &str, recent: bool) -> Option<String> {
-        let mut parts = Vec::new();
-        let mut total = 0;
-        for ((g, s), e) in &self.ids {
-            let (n0, b0) = from.and_then(|f| f.get(&(*g, *s)).copied()).unwrap_or((0, 0));
-            let n = e.n - n0;
-            if n == 0 {
-                continue;
-            }
-            total += n;
-            let mut p = format!("{g}:{s} {n}x");
-            if recent {
-                p += &format!(" (+{})", e.n - e.n_prev);
-            }
-            if e.last.is_none() {
-                p += &format!(" {} bytes", e.bytes - b0);
-            } else if e.changes > 0 && from.is_none() {
-                p += &format!(" {} new values", e.changes);
-            }
-            if e.counted > 0 && from.is_none() {
-                p += &format!(" ({} counted by the helper)", e.counted);
-            }
-            let mut gaps: Vec<Duration> = e.gaps.iter().copied().collect();
-            if gaps.len() >= 2 {
-                p += &format!(", every median {}", secs(median(&mut gaps).unwrap_or_default()));
-            }
-            parts.push(p);
-        }
-        (total > 0).then(|| format!("vmf bt: summary {what}: {total} messages; {}", parts.join("; ")))
-    }
-}
-
-/// The second helper: `wcp-vmf` started with the Bluetooth program's groups only (its own VMF connections and
-/// registration), read by its own thread into a BtSpy. Nothing of it reaches the main helper's bus (`Bus`: the start
-/// sequence's messages, its wake-ups, the cable check), and nothing is ever sent through it. Whatever goes wrong with
-/// it (cannot start, `register=` not 0, it ends, it stays silent, it reports errors) gives a "bt spy: ..." line and at
-/// most switches it off; it is never restarted. Stopped with the translator (`stop`).
-pub(crate) struct BtHelper {
-    spy: Mutex<BtSpy>,
-    t0: Instant,
-    child: Mutex<Option<Child>>,
-    /// its stdin, kept open (the helper ends when it closes)
-    input: Mutex<Option<std::process::ChildStdin>>,
-    alive: AtomicBool,
-    stopped: AtomicBool,
-    /// when the last message came (bus clock), for the "no message" note
-    last: Mutex<Option<Duration>>,
-    /// other lines from it (errors) given to the VMF log, at most BT_OTHER_LINES
-    other: std::sync::atomic::AtomicU32,
-}
-
-static BT_HELPER: OnceLock<Arc<BtHelper>> = OnceLock::new();
-const BT_OTHER_LINES: u32 = 20;
-
-impl BtHelper {
-    fn new() -> BtHelper {
-        BtHelper {
-            spy: Mutex::new(BtSpy::default()),
-            t0: Instant::now(),
-            child: Mutex::new(None),
-            input: Mutex::new(None),
-            alive: AtomicBool::new(false),
-            stopped: AtomicBool::new(false),
-            last: Mutex::new(None),
-            other: std::sync::atomic::AtomicU32::new(0),
-        }
-    }
-
-    fn clock(&self) -> Duration {
-        self.t0.elapsed()
-    }
-
-    /// Start `program` with `groups`, its reader and its summary timer. A failure is a log line ("off").
-    fn start(program: &str, groups: &[u8]) -> Arc<BtHelper> {
-        let me = Arc::new(BtHelper::new());
-        let spawned = Command::new(program)
-            .args(groups.iter().map(|g| g.to_string()))
-            .args(BT_QUIET.iter().filter(|(g, _)| groups.contains(g)).map(|(g, s)| format!("q{g}:{s}")))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn();
-        let mut c = match spawned {
-            Ok(c) => c,
-            Err(e) => {
-                say(&format!("bt spy: cannot start the second helper {program}: {e}; bt spy off"));
-                return me;
-            }
-        };
-        let (Some(stdin), Some(stdout), Some(stderr)) = (c.stdin.take(), c.stdout.take(), c.stderr.take()) else {
-            let _ = c.kill();
-            let _ = c.wait();
-            say("bt spy: the second helper has no pipes; bt spy off");
-            return me;
-        };
-        say(&format!("bt spy: second helper {program} started (pid {}), spying read only on the radio's Bluetooth program's groups {groups:?}: counts per group:id, a few lines in the VMF log (wcp-nobtspy / WCP_BTSPY=0: off)", c.id()));
-        *me.input.lock().unwrap_or_else(|e| e.into_inner()) = Some(stdin);
-        *me.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
-        me.alive.store(true, Ordering::SeqCst);
-        let m = me.clone();
-        crate::thr::spawn("vmf-err", move || {
-            for l in BufReader::new(stderr).lines().map_while(Result::ok) {
-                m.other_line(&format!("bt spy: helper stderr: {l}"));
-            }
-        });
-        let m = me.clone();
-        crate::thr::spawn("vmf-out", move || {
-            for l in BufReader::new(stdout).lines().map_while(Result::ok) {
-                m.line(&l);
-            }
-            m.ended();
-        });
-        let m = me.clone();
-        crate::thr::spawn("vmf-timer", move || m.timer());
-        me
-    }
-
-    /// One line from the second helper.
-    fn line(&self, line: &str) {
-        let line = line.trim_end();
-        if line.starts_with("ready") {
-            say(&format!("bt spy: helper {line}"));
-            let reg = line.split_whitespace().find_map(|w| w.strip_prefix("register=")).and_then(|v| v.parse::<i64>().ok());
-            if reg != Some(0) {
-                say(&format!("bt spy: the second helper's VMF registration answered {}; bt spy off", reg.map_or("nothing".to_string(), |r| r.to_string())));
-                self.off();
-            }
-        } else if let Some((g, s, len, hex)) = bt_head(line) {
-            self.message(g, s, len, hex);
-        } else if let Some((g, s, n, bytes, new, last)) = bt_count(line) {
-            let t = self.clock();
-            *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
-            self.spy.lock().unwrap_or_else(|e| e.into_inner()).note_count(g, s, n, bytes, new, last, t);
-        } else if !line.is_empty() {
-            self.other_line(&format!("bt spy: helper: {line}"));
-        }
-    }
-
-    /// A line that is not a message (errors such as a failed receive): to the VMF log, the first BT_OTHER_LINES only.
-    fn other_line(&self, l: &str) {
-        let n = self.other.fetch_add(1, Ordering::Relaxed) + 1;
-        if n < BT_OTHER_LINES {
-            vmf_file(l, true);
-        } else if n == BT_OTHER_LINES {
-            vmf_file(&format!("{l} (the second helper's other lines are not logged from now on)"), true);
-        }
-    }
-
-    /// One message (`msg <grp> <sub> <len> <hex>...` already split): a counter, and a line in the VMF log only when
-    /// BtSpy says so. The bytes of a data message are not even parsed.
-    fn message(&self, grp: u8, sub: u8, len: usize, hex: &str) {
-        let mut w = hex.split_whitespace();
-        let first = w.next().and_then(|h| u8::from_str_radix(h, 16).ok());
-        let payload: Vec<u8> = if bt_data(grp, sub, first, len) {
-            Vec::new()
-        } else {
-            first.into_iter().chain(w.filter_map(|h| u8::from_str_radix(h, 16).ok())).collect()
-        };
-        let t = self.clock();
-        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
-        let lines = self.spy.lock().unwrap_or_else(|e| e.into_inner()).note(grp, sub, len, first, &payload, t);
-        for l in lines {
-            vmf_file(&l, false);
-        }
-    }
-
-    /// Every BT_EVERY while it runs: the summary, or a note that nothing came (quiet, or its receive is stuck).
-    fn timer(&self) {
-        let mut next = BT_EVERY;
-        while self.alive.load(Ordering::SeqCst) && !self.stopped.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(500));
-            let t = self.clock();
-            if t < next {
-                continue;
-            }
-            next = t + BT_EVERY;
-            self.tick(t);
-        }
-    }
-
-    fn tick(&self, t: Duration) {
-        let quiet = self.last.lock().unwrap_or_else(|e| e.into_inner()).map_or(true, |l| t.saturating_sub(l) >= BT_EVERY);
-        let l = self.spy.lock().unwrap_or_else(|e| e.into_inner()).due(t);
-        if let Some(l) = l {
-            say(&l);
-        }
-        if quiet {
-            vmf_file(&format!("bt spy: no message from the second helper in the last {} s (the groups are quiet, or its receive is stuck)", BT_EVERY.as_secs()), false);
-        }
-    }
-
-    /// Its stdout ended: it has stopped (by itself, or by `stop`/`off`).
-    fn ended(&self) {
-        self.alive.store(false, Ordering::SeqCst);
-        *self.input.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        if let Some(mut c) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let st = c.wait().map(|s| s.to_string()).unwrap_or_default();
-            if !self.stopped.load(Ordering::SeqCst) {
-                say(&format!("bt spy: the second helper ended ({st}); bt spy off (the main helper is not affected)"));
-            }
-        }
-    }
-
-    /// Switch it off now (kill: nothing of ours is in flight through it).
-    fn off(&self) {
-        self.stopped.store(true, Ordering::SeqCst);
-        *self.input.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        if let Some(c) = self.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            let _ = c.kill();
-        }
-    }
-
-    /// The counts now (a session's start).
-    fn counts(&self) -> BtCounts {
-        self.spy.lock().unwrap_or_else(|e| e.into_inner()).counts()
-    }
-
-    /// The summary since `from` (None: since wcpd started), after any left-out lines' count.
-    fn summary(&self, from: Option<&BtCounts>, what: &str) -> Vec<String> {
-        let mut b = self.spy.lock().unwrap_or_else(|e| e.into_inner());
-        b.flush().into_iter().chain(b.summary(from, what, false)).collect()
-    }
-
-    /// The translator stops: the summary, then `quit` (its stdin closes too), at most 1 s, then killed.
-    fn stop(&self) {
-        for l in self.summary(None, "since wcpd started (wcpd stops)") {
-            say(&l);
-        }
-        let running = self.alive.load(Ordering::SeqCst);
-        self.stopped.store(true, Ordering::SeqCst);
-        if let Some(mut w) = self.input.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = w.write_all(b"quit\n").and_then(|_| w.flush());
-        }
-        let t = Instant::now();
-        while self.alive.load(Ordering::SeqCst) && t.elapsed() < Duration::from_secs(1) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        if self.alive.load(Ordering::SeqCst) {
-            if let Some(c) = self.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                let _ = c.kill();
-            }
-        }
-        if running {
-            say(&format!("bt spy: stopping: second helper {}", if self.alive.load(Ordering::SeqCst) { "killed" } else { "ended" }));
-        }
-    }
-}
-
 // ---------- the helper and what it hears ----------
 
 struct Seen {
@@ -1370,28 +785,6 @@ pub struct Bus {
 }
 
 static BUS: OnceLock<Arc<Bus>> = OnceLock::new();
-
-/// `msg <grp> <sub> <len> <hex>...` split without reading the bytes: (group, id, length, the hex part).
-/// `cnt G S N BYTES NEW HH ...` (the helper's counted busy ids)
-fn bt_count(line: &str) -> Option<(u8, u8, u64, u64, u64, Vec<u8>)> {
-    let mut it = line.strip_prefix("cnt ")?.split_whitespace();
-    let g = it.next()?.parse().ok()?;
-    let s = it.next()?.parse().ok()?;
-    let n = it.next()?.parse().ok()?;
-    let bytes = it.next()?.parse().ok()?;
-    let new = it.next()?.parse().ok()?;
-    let last: Option<Vec<u8>> = it.map(|h| u8::from_str_radix(h, 16).ok()).collect();
-    Some((g, s, n, bytes, new, last?))
-}
-
-fn bt_head(line: &str) -> Option<(u8, u8, usize, &str)> {
-    let r = line.strip_prefix("msg ")?;
-    let mut it = r.splitn(4, ' ');
-    let g = it.next()?.parse().ok()?;
-    let s = it.next()?.parse().ok()?;
-    let len = it.next()?.trim_end().parse().ok()?;
-    Some((g, s, len, it.next().unwrap_or("")))
-}
 
 /// connect_mgr reports a real USB device (Guard::check, every 0.5 s). Only with WCP_RADIO_HOOK=vmf.
 pub fn cable_now() -> Option<String> {
@@ -1513,7 +906,7 @@ impl Bus {
             // group 113 carries more than keys (HMI -> diagnostics): its key reports go to the translator's log, its
             // other messages when their value changes (G113)
             // 129:12 comes with every touch on the screen (seen on a real radio: 3169 lines in one session, the most frequent line
-            // in the translator's log): the VMF log only
+            // in the translator's log): not logged
             let g113 = if m.grp == 113 && m.sub != 11 && !echo {
                 let t = self.clock();
                 let mut g = self.g113.lock().unwrap_or_else(|e| e.into_inner());
@@ -1526,22 +919,12 @@ impl Bus {
                 super::media::screen_restart("the radio asked for the screen: 129:1 REQ_START_CARPLAY");
             }
             if let Some((change, due)) = g113 {
-                match change {
-                    // one line in each log (the VMF log's own line carries the change)
-                    Some(l) => {
-                        super::log(&l);
-                        vmf_file(&l, false);
-                    }
-                    None => vmf_file(&format!("vmf <- {}", m.describe()), false),
+                if let Some(l) = change {
+                    super::log(&l);
                 }
                 if let Some(l) = due {
                     say(&l);
                 }
-            } else if (m.grp, m.sub) != HEARTBEAT && (m.grp, m.sub) != (129, 12) && !echo && (m.grp != 113 || m.sub == 11) {
-                say(&format!("vmf <- {}", m.describe()));
-            } else {
-                // heartbeats and our own messages coming back: the VMF log only
-                vmf_file(&format!("vmf <- {}{}", m.describe(), if echo { " (our own, back)" } else { "" }), false);
             }
             let mut s = self.seen.lock().unwrap_or_else(|e| e.into_inner());
             let n = s.next;
@@ -1552,7 +935,6 @@ impl Bus {
             }
         } else if let Some(r) = line.strip_prefix("sent ") {
             self.acked.fetch_add(1, Ordering::SeqCst);
-            vmf_file(&format!("vmf: helper: {line}"), false);
             if r.split_whitespace().nth(3).and_then(|v| v.parse::<i64>().ok()).is_some_and(|rc| rc < 0) {
                 say(&format!("vmf: the helper's send failed: {line}"));
             }
@@ -1803,19 +1185,12 @@ pub struct VmfControl {
     radio_retries: u32,
     /// the bus clock at this session's start: group 113's summary at its end
     g113_from: Option<Duration>,
-    /// the Bluetooth program's counts at this session's start: its summary at the end
-    bt_from: Option<BtCounts>,
 }
 
 impl VmfControl {
 
     /// Start the helper now (so cable messages are heard while no session runs).
     pub fn start(cfg: &super::Config) -> VmfControl {
-        match open_log(&cfg.vmf.log, Path::new(TMP_LOG), cfg.vmf.log_max) {
-            Some(p) if p == cfg.vmf.log => super::log(&format!("vmf: logging every VMF message to {}", p.display())),
-            Some(p) => super::log(&format!("vmf: cannot write {}; VMF log in {} instead", cfg.vmf.log.display(), p.display())),
-            None => super::log("vmf: no VMF log file could be opened"),
-        }
         say(&format!(
             "vmf: radio side by VMF; cable types {:?}, serial wait {} ms, step gap {} ms, start wait {} s, port wait {} s, retry after {} s",
             cfg.vmf.cable_types,
@@ -1829,13 +1204,6 @@ impl VmfControl {
         let bus = BUS.get_or_init(|| Arc::new(Bus::new(cfg.vmf.cable_types.clone()))).clone();
         if let Err(e) = bus.spawn(&cfg.vmf.helper) {
             say(&format!("vmf: {e}; tried again at the next wireless start"));
-        }
-        // the radio's Bluetooth program's groups: a second helper of their own (BtHelper), never this bus's
-        if cfg.vmf.bt_groups.is_empty() {
-            say("bt spy: off (WCP_BTSPY=0, wcp-nobtspy): no second helper");
-        } else {
-            let (h, g) = (cfg.vmf.bt_helper.clone(), cfg.vmf.bt_groups.clone());
-            BT_HELPER.get_or_init(|| BtHelper::start(&h, &g));
         }
         let c = VmfControl::with_bus(bus, cfg.vmf.clone(), cfg.guard());
         // a marker left by a wcpd that ended without its remove (killed, crashed): cleared now, not at the next start
@@ -1876,7 +1244,6 @@ impl VmfControl {
             radio_retry_at: None,
             radio_retries: 0,
             g113_from: None,
-            bt_from: None,
         }
     }
 
@@ -2500,7 +1867,6 @@ impl RadioControl for VmfControl {
         let before = self.port_up();
         let seq0 = self.bus.seq();
         self.g113_from = Some(self.bus.clock());
-        self.bt_from = BT_HELPER.get().map(|b| b.counts());
         say(&format!("vmf: starting CarPlay on the radio for {serial}{}", if self.s.phone.is_some() { " (from WCP_PHONE_BT, test setting)" } else { "" }));
         let name = match self.phone_name(&addr) {
             Some((n, from)) => match Msg::device_name(&n) {
@@ -2579,18 +1945,10 @@ impl RadioControl for VmfControl {
         if let Some(l) = self.g113_from.take().and_then(|f| self.bus.g113_summary(f, "this session")) {
             say(&l);
         }
-        if let (Some(f), Some(b)) = (self.bt_from.take(), BT_HELPER.get()) {
-            for l in b.summary(Some(&f), "this session") {
-                say(&l);
-            }
-        }
         self.undo("wireless session over");
     }
 
     fn finish(&mut self) {
-        if let Some(b) = BT_HELPER.get() {
-            b.stop();
-        }
         self.bus.finish(Duration::from_secs(2));
     }
 
@@ -2923,7 +2281,7 @@ mod tests {
         let mut g = G113::default();
         let lines: Vec<Option<String>> = (0..G113_LINES as u64 + 5).map(|i| g.note(14, &[(i % 2) as u8], Duration::from_millis(i * 100))).collect();
         assert!(lines[..G113_LINES as usize - 1].iter().all(|l| l.is_some()));
-        assert!(lines[G113_LINES as usize - 1].as_ref().unwrap().contains("changed 300 times: from now on its changes only in the VMF log"));
+        assert!(lines[G113_LINES as usize - 1].as_ref().unwrap().contains("changed 20 times: from now on its changes only in the summaries"));
         assert!(lines[G113_LINES as usize..].iter().all(|l| l.is_none()));
         assert!(g.summary(Duration::ZERO, "x").unwrap().contains(&format!("113:14 toggles {} ", G113_LINES + 4)));
         assert!(g.note(15, &[1], Duration::from_secs(99)).is_some(), "per sub");
@@ -2944,165 +2302,6 @@ mod tests {
         assert_eq!(b.between(0, u64::MAX).len(), 5, "every message still kept for the start sequence");
     }
 
-    /// The Bluetooth program spy: the first BT_FIRST of each group:id, then only new values; a repeat is a count.
-    #[test]
-    fn bt_spy_first_ones_then_new_values() {
-        let ms = Duration::from_millis;
-        let mut b = BtSpy::default();
-        let l = b.note(34, 9, 4, Some(1), &[1, 0, 2, 0], ms(1000));
-        assert_eq!(l, vec!["vmf bt <- 34:9 [1,0,2,0] HMI -> bt: disconnect [device, service, reason] (no. 1, first ones)".to_string()]);
-        for i in 2..=5u64 {
-            let l = b.note(34, 9, 4, Some(1), &[1, 0, 2, 0], ms(1000 * i));
-            assert!(l[0].ends_with(&format!("(no. {i}, first ones, 1.0 s after the one before)")), "{l:?}");
-        }
-        assert!(b.note(34, 9, 4, Some(1), &[1, 0, 2, 0], ms(6000)).is_empty(), "the same again: counted only");
-        let l = b.note(34, 9, 4, Some(2), &[2, 0, 2, 0], ms(21_000));
-        assert_eq!(l, vec!["vmf bt <- 34:9 [2,0,2,0] HMI -> bt: disconnect [device, service, reason] (no. 7, new value, 15.0 s after the one before)".to_string()]);
-        // an address and a name are shown as they are (past the 16 bytes of `describe`), with the text
-        let mut d = vec![0u8; 20];
-        d.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0x0D, 0x0E, 0x0F]);
-        d.extend_from_slice(b"Anna's iPhone\0");
-        let l = b.note(31, 40, d.len(), Some(0), &d, ms(22_000));
-        assert!(l[0].starts_with("vmf bt <- 31:40 [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,170,187,204,13,14,15,65,"), "{l:?}");
-        assert!(l[0].contains("] text \"Anna's iPhone\" bt -> HMI (no. 1, first ones)"), "{l:?}");
-        // a payload the helper cut (or longer than BT_SHOW): its length is said
-        let long: Vec<u8> = (0..70).collect();
-        assert!(b.note(31, 41, 70, Some(0), &long, ms(23_000))[0].contains(",63,... 70 bytes]"));
-        let sum = b.summary(None, "x", false).unwrap();
-        assert_eq!(sum, "vmf bt: summary x: 9 messages; 31:40 1x; 31:41 1x; 34:9 7x 1 new values, every median 1.0 s");
-    }
-
-    /// Data from or to a phone (55:134, 36:2 sub 0x32, anything long in 55/36): length only, never the bytes.
-    #[test]
-    fn bt_spy_never_logs_phone_data() {
-        let mut sp = BtSpy::default();
-        let l = sp.note(55, 134, 300, Some(0x86), &[], Duration::from_secs(1));
-        assert_eq!(l, vec!["vmf bt <- 55:134 300 bytes (data, not shown) bt -> media: serial link data from a phone (no. 1, first ones)".to_string()]);
-        let l = sp.note(36, 2, 40, Some(0x32), &[], Duration::from_secs(2));
-        assert_eq!(l[0], "vmf bt <- 36:2 sub 50, 40 bytes (data, not shown) media -> bt: serial link data to a phone (no. 1, first ones)");
-        for i in 0..10 {
-            sp.note(55, 134, 100 + i, Some(0x86), &[], Duration::from_secs(3 + i as u64));
-        }
-        assert_eq!(sp.ids[&(55, 134)].shown, BT_FIRST, "data: first ones only, never 'new value'");
-        assert!(sp.ids[&(55, 134)].last.is_none(), "data bytes are never kept");
-        assert!(sp.summary(None, "x", false).unwrap().contains("55:134 11x 1345 bytes"));
-        // the hex of a data message is not even parsed, and nothing of it is kept
-        assert_eq!(bt_head("msg 55 134 5 86 00 02 de ad"), Some((55, 134, 5, "86 00 02 de ad")));
-        assert_eq!(bt_head("msg 55 134 0"), Some((55, 134, 0, "")));
-        assert!(!bt_data(55, 147, Some(0x93), 65) && !bt_data(55, 67, Some(0x43), 130), "known non-data ids are shown");
-        assert!(bt_data(55, 99, None, 65) && !bt_data(55, 99, None, 64) && bt_data(36, 7, None, 65) && !bt_data(31, 9, None, 500));
-        let h = BtHelper::new();
-        h.line("msg 55 134 5 86 00 02 de ad");
-        assert!(h.spy.lock().unwrap().ids[&(55, 134)].last.is_none());
-    }
-
-    /// At most BT_LINES_PER_MIN lines a minute and BT_ID_LINES_PER_MIN per group:id; the rest is counted and
-    /// said in one line when the minute is over.
-    #[test]
-    fn bt_spy_line_caps() {
-        let ms = Duration::from_millis;
-        let mut b = BtSpy::default();
-        // one chatty id, a new value every second: its first 10 lines, then nothing in this minute
-        let n: usize = (0..30u64).map(|i| b.note(33, 217, 1, Some(i as u8), &[i as u8], ms(i * 1000)).len()).sum();
-        assert_eq!(n, BT_ID_LINES_PER_MIN as usize);
-        // another id still gets its lines in the same minute; then the global cap
-        let n: usize = (0..40u8).map(|i| b.note(30, i, 1, Some(0), &[0], ms(30_000 + i as u64)).len()).sum();
-        assert_eq!(n, (BT_LINES_PER_MIN - BT_ID_LINES_PER_MIN) as usize);
-        // the next minute: first the left-out count, then the line
-        let l = b.note(34, 150, 1, Some(1), &[1], ms(61_000));
-        assert_eq!(l.len(), 2, "{l:?}");
-        assert_eq!(l[0], "vmf bt: 40 more line(s) not logged in the minute from 0.0 s (at most 30 a minute, 10 per group:id; all counted in the summaries)");
-        assert!(l[1].starts_with("vmf bt <- 34:150 [1] HMI -> bt: CarPlay session on/off (no. 1"));
-        let sum = b.summary(None, "x", false).unwrap();
-        assert!(sum.starts_with("vmf bt: summary x: 71 messages; 30:0 1x; "), "{sum}");
-        assert!(sum.contains("33:217 30x 29 new values, every median 1.0 s"), "{sum}");
-    }
-
-    /// The periodic summary every BT_EVERY, with "+N" since the one before.
-    #[test]
-    fn bt_spy_periodic_summary() {
-        let s = Duration::from_secs;
-        let mut b = BtSpy::default();
-        b.note(31, 9, 1, Some(1), &[1], s(10));
-        b.note(31, 9, 1, Some(1), &[1], s(20));
-        assert_eq!(b.due(s(100)), None);
-        assert_eq!(b.due(s(120)).unwrap(), "vmf bt: summary since wcpd started (+N: the last 120 s): 2 messages; 31:9 2x (+2)");
-        b.note(31, 9, 1, Some(1), &[1], s(130));
-        assert_eq!(b.due(s(200)), None);
-        assert_eq!(b.due(s(240)).unwrap(), "vmf bt: summary since wcpd started (+N: the last 120 s): 3 messages; 31:9 3x (+1), every median 110.0 s");
-        assert_eq!(b.due(s(360)).unwrap(), "vmf bt: summary since wcpd started (+N: the last 120 s): 3 messages; 31:9 3x (+0), every median 110.0 s");
-    }
-
-    /// The second helper's lines: counted apart (the main bus never sees them), summaries per session and
-    /// since the start; a registration that is not 0 switches it off; other lines never become messages.
-    #[test]
-    fn bt_helper_lines() {
-        let main = Bus::new(vec![1, 2]);
-        let b = BtHelper::new();
-        b.line("ready rx=1 tx=1 groups=11 register=0");
-        assert!(!b.stopped.load(Ordering::SeqCst));
-        b.line("msg 31 9 2 01 02");
-        b.line("msg 204 1 0");
-        b.line("msg 33 217 1 00");
-        let at = b.counts();
-        b.line("msg 33 217 1 01");
-        b.line("msg 55 134 3 86 00 00");
-        b.line("err receive -3");
-        b.line("msg 200 1 5 00 01 01 18 00");
-        assert_eq!(main.seq(), 0, "nothing of it reaches the main bus");
-        assert!(main.cable().is_none(), "nor its cable check");
-        assert_eq!(b.summary(Some(&at), "this session"), vec!["vmf bt: summary this session: 3 messages; 33:217 1x; 55:134 1x 3 bytes; 200:1 1x".to_string()]);
-        assert_eq!(b.summary(None, "since wcpd started"),
-            vec!["vmf bt: summary since wcpd started: 6 messages; 31:9 1x; 33:217 2x 1 new values; 55:134 1x 3 bytes; 200:1 1x; 204:1 1x".to_string()]);
-        assert!(b.spy.lock().unwrap().ids[&(55, 134)].last.is_none(), "data bytes never kept");
-        let bad = BtHelper::new();
-        bad.line("ready rx=1 tx=1 groups=11 register=-1");
-        assert!(bad.stopped.load(Ordering::SeqCst), "register not 0: off");
-        let bad = BtHelper::new();
-        bad.line("ready rx=1 tx=1 groups=11");
-        assert!(bad.stopped.load(Ordering::SeqCst), "no register answer: off");
-    }
-
-    /// The helper's `cnt` lines (busy ids it only counted) go into the counts and the summaries.
-    #[test]
-    fn bt_helper_count_lines() {
-        let b = BtHelper::new();
-        b.line("ready rx=1 tx=1 groups=13 register=0");
-        b.line("msg 11 2 4 8e 01 00 00");
-        b.line("msg 11 2 4 8c 01 00 00");
-        b.line("cnt 11 2 120 480 119 a7 01 00 00");
-        b.line("cnt 11 2 x");
-        assert_eq!(b.summary(None, "since wcpd started"),
-            vec!["vmf bt: summary since wcpd started: 122 messages; 11:2 122x 120 new values (120 counted by the helper)".to_string()]);
-        assert_eq!(b.spy.lock().unwrap().ids[&(11, 2)].last.as_deref(), Some(&[0xa7, 1, 0, 0][..]));
-        assert_eq!(bt_count("cnt 11 2 3 12 0"), Some((11, 2, 3, 12, 0, vec![])));
-        assert_eq!(bt_count("cnt 11 2 3 12 0 zz"), None);
-    }
-
-    /// A second helper that cannot start: a log line, nothing else; its stop is harmless.
-    #[test]
-    fn bt_helper_that_cannot_start() {
-        let b = BtHelper::start("/no/such/wcp-vmf", &BT_GROUPS);
-        assert!(!b.alive.load(Ordering::SeqCst));
-        assert!(b.counts().is_empty());
-        b.stop();
-    }
-
-    /// WCP_BTSPY: default on with BT_GROUPS; 0/off none; a list (without the groups spied anyway).
-    #[test]
-    fn bt_spy_switch() {
-        assert_eq!(bt_groups_from(None), BT_GROUPS.to_vec());
-        assert_eq!(bt_groups_from(Some("1")), BT_GROUPS.to_vec());
-        assert_eq!(bt_groups_from(Some(" on ")), BT_GROUPS.to_vec());
-        assert!(bt_groups_from(Some("0")).is_empty() && bt_groups_from(Some("off")).is_empty());
-        assert_eq!(bt_groups_from(Some("31,34 55 113 200 31 x 300")), vec![31, 34, 55]);
-        assert_eq!(Settings::from_lookup(&|_| None).bt_groups, BT_GROUPS.to_vec());
-        assert!(Settings::from_lookup(&|k| (k == "WCP_BTSPY").then(|| "0".to_string())).bt_groups.is_empty());
-        assert_eq!(Settings::from_lookup(&|_| None).bt_helper, "/opt/wcp/wcp-vmf");
-        assert_eq!(Settings::from_lookup(&|k| (k == "WCP_VMF_HELPER").then(|| "/x".to_string())).bt_helper, "/x", "the same program by default");
-        assert!(BT_GROUPS.iter().all(|g| !SPY_GROUPS.contains(g) && *g != 12), "113 and the power group 12 are not in it");
-    }
-
     #[test]
     fn settings_defaults_and_overrides() {
         let s = Settings::from_lookup(&|_| None);
@@ -3115,12 +2314,6 @@ mod tests {
         assert_eq!((s.newdev_max.as_secs(), s.newdev_grace.as_millis(), s.ui_test.is_none()), (600, 10_000, true));
         assert_eq!(s.cable_types, vec![1, 2]);
         assert_eq!(s.phone, None);
-        assert_eq!((s.log.clone(), s.log_max), (PathBuf::from(TMP_LOG), 1 << 20));
-        let card = std::env::temp_dir();
-        let s2 = Settings::from_lookup(&|k| (k == "WCP_CARD_DIR").then(|| card.display().to_string()));
-        assert_eq!(s2.log, card.join("wcp-vmf.txt"));
-        let s2 = Settings::from_lookup(&|k| (k == "WCP_CARD_DIR").then(|| "/no/such/card".to_string()));
-        assert_eq!(s2.log, PathBuf::from(TMP_LOG), "no card: /tmp only");
         let s = Settings::from_lookup(&|k| match k {
             "WCP_VMF_CABLE_TYPES" => Some("1".into()),
             "WCP_PHONE_BT" => Some("06:05:04:03:02:01".into()),
@@ -3193,21 +2386,6 @@ mod tests {
     }
     const HEAD: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
     const LISTEN_5000: &str = "   0: 00000000:1388 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 3\n";
-
-    #[test]
-    fn log_file_is_capped_and_rotated() {
-        let d = scratch("log");
-        let p = d.join("card/wcp-vmf.txt");
-        let mut l = VmfLog::open(&p, 4096).unwrap();
-        for i in 0..200 {
-            l.write(&format!("[1.00] line {i:04} {}\n", "x".repeat(40)), i % 10 == 0);
-        }
-        let now = fs::metadata(&p).unwrap().len();
-        let old = fs::metadata(d.join("card/wcp-vmf.txt.1")).unwrap().len();
-        assert!(now <= 4096 && old <= 4096 && now > 0, "{now} {old}");
-        assert!(fs::read_to_string(&p).unwrap().ends_with("line 0199 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n"));
-        let _ = fs::remove_dir_all(&d);
-    }
 
     #[test]
     fn port_listening_from_proc() {

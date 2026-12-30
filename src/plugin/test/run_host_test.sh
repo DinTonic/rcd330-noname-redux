@@ -30,29 +30,6 @@ int main(int c, char **v) { void *h = dlopen(v[1], 1); int (*i)(void **, void *,
 EOF
 gcc -o "$T/self" "$T/self.c" -ldl
 "$T/self" "$T/wcpself.so"
-echo "== screen frame counter (stand-in carplayd, libAirPlaySupport.so and libCarPlayPlatform.so)"
-SR=$T/sroot; mkdir -p "$T/slib" "$T/sl" "$T/sr"
-gcc $CF -fvisibility=hidden -shared $SONAME -o "$T/slib/libCarPlayPlatformDevice.so" "$HERE/../wcpdev.c" -ldl -lpthread \
-    -DORIG_PATH="\"$T/stock/libCarPlayPlatformDevice.so\"" -DWCP_TMP="\"$SR/tmp\"" -DWCP_SYS="\"$SR/sys\"" \
-    -DWCP_ETC="\"$SR/etc\"" -DWCP_PSS2="\"$SR/pss2\""
-gcc $CF -DPLAT -shared -Wl,-soname,libCarPlayPlatform.so -o "$T/sl/libCarPlayPlatform.so" "$HERE/screen_fake.c"
-cp "$T/sl/libCarPlayPlatform.so" "$T/sr/"
-# like the radio's file: lazy binding, no RELRO; and a RELRO + BIND_NOW build the wrapper must refuse
-gcc $CF -DAPS -shared -Wl,-soname,libAirPlaySupport.so -Wl,-z,lazy -Wl,-z,norelro -o "$T/sl/libAirPlaySupport.so" \
-    "$HERE/screen_fake.c" -L"$T/sl" -lCarPlayPlatform
-gcc $CF -DAPS -shared -Wl,-soname,libAirPlaySupport.so -Wl,-z,now -Wl,-z,relro -o "$T/sr/libAirPlaySupport.so" \
-    "$HERE/screen_fake.c" -L"$T/sl" -lCarPlayPlatform
-gcc -O2 -Wall -o "$T/screen_harness" "$HERE/screen_harness.c" -L"$T/sl" -lAirPlaySupport -lCarPlayPlatform -ldl
-sroot() { rm -rf "$SR"; mkdir -p "$SR/tmp" "$SR/etc" "$SR/sys/class/net" "$SR/sys/bus/usb/devices" "$SR/pss2/wcp/opts"; }
-sroot; LD_LIBRARY_PATH="$T/sl" "$T/screen_harness" "$T/slib/libCarPlayPlatformDevice.so" "$SR" on
-echo "-- screen.log of that run"; cat "$SR/tmp/screen.log"
-sroot; echo "screenfps=0" > "$SR/etc/plugin.conf"
-LD_LIBRARY_PATH="$T/sl" "$T/screen_harness" "$T/slib/libCarPlayPlatformDevice.so" "$SR" off
-sroot; : > "$SR/pss2/wcp/opts/wcp-noscreenfps"
-LD_LIBRARY_PATH="$T/sl" "$T/screen_harness" "$T/slib/libCarPlayPlatformDevice.so" "$SR" off
-sroot; LD_LIBRARY_PATH="$T/sr" "$T/screen_harness" "$T/slib/libCarPlayPlatformDevice.so" "$SR" relro
-sroot; LD_LIBRARY_PATH="$T/sl" "$T/screen_harness" "$T/slib/libCarPlayPlatformDevice.so" "$SR" notcp
-grep -h "screen counter" "$SR/tmp/devplugin.log"
 echo "== wcpbind: refuses a wrapper that is not exactly the built one (size + SHA-256 baked in at build time)"
 W=$T/lib/libCarPlayPlatformDevice.so
 gcc -O2 -Wall -Wextra -o "$T/wcpbind" "$HERE/../wcpbind.c" -DWCP_STOCK_SIZE=1 -DWCP_STOCK_REV='"test"' \

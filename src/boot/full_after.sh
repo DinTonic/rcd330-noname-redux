@@ -41,8 +41,7 @@ echo "WCPFULL: the radio's after_app_update.sh ended with status $ST"
 
 # Space: our files take PAYLOAD_KB on flash, counted at the build as the file system stores them (LZO-compressed
 # 4 KiB blocks plus node headers; above the real use measured on the car): the scripts, busybox, the plug-in, fast/
-# with the start-up programs (run.sh links them into RAM) and wifi.tar.gz (the Wi-Fi driver, run.sh unpacks it into
-# RAM, never onto flash). The root file system must have PAYLOAD_KB + MARGIN_KB free before they go on, less what
+# with the start-up programs and drivers (run.sh links them into RAM). The root file system must have PAYLOAD_KB + MARGIN_KB free before they go on, less what
 # an earlier install's hmiprep and hmi.patch take when only /opt/wcpui still holds them (their /opt/wcp is gone by
 # then): the native steps replace them, which frees it. That is UI_OLD_KB (this build's two, compressed) scaled by
 # their raw size against UI_NEW_RAW_B, never more than UI_OLD_KB.
@@ -664,7 +663,7 @@ if [ -n "$VERIFIED" ]; then
     if mkdir -p ${R}/pss2/wcp 2>/dev/null && [ -f "$WD/MANIFEST.sha256" ]; then
         _vn=0; _vb=
         while read -r h f; do
-            case "$f" in fast/*|ui/hmiprep|*.tar.gz|*.tar.xz) ;; *) continue ;; esac   # (+ ui/hmiprep, run.sh checks it as a fast/ file)
+            case "$f" in fast/*|ui/hmiprep) ;; *) continue ;; esac   # (+ ui/hmiprep, run.sh checks it as a fast/ file)
             _st=$("$WD/busybox" stat -c '%s %Y %i' "$WD/$f" 2>/dev/null) || { _vb=1; break; }   # (our checked busybox, installed)
             echo "$h $_st $f"; _vn=$((_vn + 1))
         done < "$WD/MANIFEST.sha256" > ${R}/pss2/wcp/verified.new

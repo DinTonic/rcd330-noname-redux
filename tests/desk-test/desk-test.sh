@@ -97,13 +97,9 @@ if [ -n "$DONGLE" ]; then
     [[ "$DONGLE" =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]] || { echo "internal: bad device id '$DONGLE'" >&2; exit 1; }
     for n in $STICK_NEVER; do [ "$DONGLE" != "$n" ] || { echo "internal: refusing $n" >&2; exit 1; }; done
     python3 -I - "$PKG" "$DONGLE" <<'EOF' || { echo "internal: $DONGLE is not on the driver's list" >&2; exit 1; }
-import gzip, io, lzma, re, sys, tarfile
-# the driver is inside the package's wcp/wifi.tar.gz (gzip; older packages: wcp/wifi.tar.xz, before that wcp/programs.tar.xz),
-# the archive run.sh unpacks into RAM
-_p = tarfile.open(sys.argv[1]); _g = _p.getnames()
-_n = next(n for n in ('wcp/wifi.tar.gz', 'wcp/wifi.tar.xz', 'wcp/programs.tar.xz') if n in _g)
-_d = _p.extractfile(_n).read(); _d = gzip.decompress(_d) if _n.endswith('.gz') else lzma.decompress(_d)
-ko = tarfile.open(fileobj=io.BytesIO(_d)).extractfile('8821cu.ko').read()
+import re, sys, tarfile
+# the driver is the package's wcp/fast/8821cu.ko
+ko = tarfile.open(sys.argv[1]).extractfile('wcp/fast/8821cu.ko').read()
 v, p = sys.argv[2].upper().split(':')
 sys.exit(0 if re.search(rb'alias=usb:v' + v.encode() + rb'p' + p.encode() + rb'd', ko) else 1)
 EOF

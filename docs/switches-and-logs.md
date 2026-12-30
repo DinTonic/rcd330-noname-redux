@@ -69,12 +69,10 @@ The same logs have two sets of names: on the SD card (`wcp-….txt`) and in the 
 |---|---|---|
 | `wcp-result.txt` | `result.log` | The start step by step: file checks, the dongle, the access point, standby, the card, timings |
 | `wcp-pairing.txt` | `wcpd.log` | The translator: Bluetooth pairing, iAP2, the Wi-Fi hand-over, phones, names |
-| `wcp-translate.txt` | `translate.log` | The CarPlay session: AirPlay, video and audio statistics every 2 seconds, stutter details |
-| `wcp-screen.txt` | `screen.log` | Video frames per second, cable and wireless |
-| `wcp-vmf.txt` | `vmf.log` | The messages between the translator and the radio's screen software |
-| `wcp-wifi.txt`, `wcp-dhcp.txt` | `hostapd.log`, `udhcpd.log` | Phones joining the access point, and their addresses |
+| `wcp-translate.txt` | `translate.log` | The CarPlay session: its start and end, a summary per session (frame rate, frame rate in motion, gaps, where the CPU went), errors |
+| `wcp-wifi.txt` | `hostapd.log` | The access point's start, and phones joining and leaving it |
 | `wcp-bt.txt` | `bt.log` | The radio's own Bluetooth program |
-| `wcp-load.txt`, `wcp-cpu.txt`, `wcp-irq.txt`, `wcp-threads.txt` | `load.log`, `cpu.log`, `irq.log`, `threads.log` | How busy the radio is, and how its programs are scheduled |
+| `wcp-cpu.txt` | `cpu.log` | How busy the radio is, per program |
 | `wcp-power.txt` | `power.log` | Standby and wake |
 | `wcp-boot.txt`, `wcp-bind.txt`, `wcp-plugin.txt` | `boot.log`, `wcpbind.log`, `devplugin.log` | The start-up hook and the CarPlay plug-in |
 | `wcp-native.txt` | | The native screen: its start, verdict and events |

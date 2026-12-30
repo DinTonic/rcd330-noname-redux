@@ -20,7 +20,6 @@ pub mod codec;
 pub mod events;
 pub mod fastcrypto;
 pub mod gaps;
-pub mod hitchlog;
 pub mod info;
 pub mod keepawake;
 pub mod keys;
@@ -82,12 +81,6 @@ pub fn on_disable_bluetooth(f: BtDropHook) {
 pub fn log(m: &str) {
     crate::probe::log(&format!("[translate] {m}"));
     println!("[translate] {m}");
-}
-
-/// Into the translator log only, not stdout (wcpd.log): for the frequent `stat` lines (stats.rs), so they are
-/// not stored twice in the radio's small /tmp.
-pub fn log_file(m: &str) {
-    crate::probe::log(&format!("[translate] {m}"));
 }
 
 /// Control requests logged in full before only a count is kept (the iPhone's `/feedback` comes every ~2 s).
@@ -827,11 +820,18 @@ impl Conn {
                 log(&format!("[{}] (further /feedback requests are only counted: fb= in the stat lines)", self.id));
             }
         }
+        if method == "POST" && path == "/command" {
+            // one short line per command (its type); the radio's 200 is not logged
+            self.quiet = true;
+            log(&format!("[{}] iPhone -> command {}", self.id, command_type(&m.body).unwrap_or_else(|| "?".into())));
+        }
         if !self.quiet {
             log(&format!("[{}] iPhone -> {}{}", self.id, m.summary(), if enc { " (encrypted)" } else { "" }));
         }
         // (whole-session TEARDOWNs of unknown cause were seen on a real radio) what the iPhone asked for
-        if let Some(b) = body_note(&method, &path, &m.body) { log(&format!("[{}] {method} {path} body: {b}", self.id)); }
+        if method == "TEARDOWN" {
+            if let Some(b) = body_note(&method, &path, &m.body) { log(&format!("[{}] {method} {path} body: {b}", self.id)); }
+        }
         let r = |st: u16, reason: &str| (m.reply(st, reason, None, Vec::new()), After::Nothing);
         match (method.as_str(), path.as_str()) {
             (_, "/pair-setup") | (_, "/pair-verify") => {
@@ -930,7 +930,7 @@ impl Conn {
             None if enc => match self.session().and_then(|s| s.link.call(Msg::request("GET", "/info", vec![], vec![])).map_err(|e| e.to_string())) {
                 Ok(rep) if rep.status() == 200 => match plist::decode(&rep.body) {
                     Some(v) => {
-                        log(&format!("[{}] radio /info: {}", self.id, v.brief()));
+                        log(&format!("[{}] radio /info: read ({} bytes)", self.id, rep.body.len()));
                         *self.sh.radio_info.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
                         v
                     }
@@ -1018,7 +1018,7 @@ impl Conn {
             self.watch(guard, alive.clone());
             let st = Arc::new(Stats::default());
             let cfg = &self.sh.cfg;
-            stats::spawn(self.id, cfg.stat_root.clone(), cfg.iface.clone(), cfg.stat_every, st.clone(), alive.clone());
+            stats::spawn(self.id, cfg.stat_root.clone(), cfg.stat_every, st.clone(), alive.clone());
             self.sess = Some(Session { link, alive, stats: st, events_connected: Arc::new(AtomicBool::new(false)), uri: String::new(), torn_down: false, audio: Default::default() });
             let _ = ENDING.compare_exchange(self.id, 0, Ordering::Relaxed, Ordering::Relaxed); // a new SETUP after a TEARDOWN on this connection counts as running again
             if self.sh.cfg.audio.from != "default" {
@@ -1123,7 +1123,7 @@ impl Conn {
             log(&format!("[{}] SETUP body is not a binary plist; forwarded as is", self.id));
             return self.relay(m, m.body.clone());
         };
-        log(&format!("[{}] SETUP from the iPhone: {}", self.id, req.brief()));
+        log(&format!("[{}] SETUP from the iPhone: {}", self.id, streams_note(&req)));
         if let (Some((bt, wifi, name)), Some(f)) = (setup_identity(&req), NAME_HOOK.get()) {
             f(bt, wifi, name);
         }
@@ -1238,7 +1238,7 @@ impl Conn {
             return Ok(rep);
         }
         let rv = plist::decode(&rep.body).ok_or("radio SETUP reply is not a plist")?;
-        log(&format!("[{id}] radio stream SETUP reply: {}", rv.brief()));
+        log(&format!("[{id}] radio stream SETUP reply: {}", streams_note(&rv)));
         let mut radio_streams: Vec<Option<Value>> = rv.get("streams").and_then(Value::array).cloned().unwrap_or_default().into_iter().map(Some).collect();
         let s = self.sess.as_mut().ok_or("session gone")?;
         let mut back = Vec::new();
@@ -1272,7 +1272,7 @@ impl Conn {
             back.push(b);
         }
         let reply = Value::dict(vec![("streams", Value::Array(back))]);
-        log(&format!("[{id}] stream SETUP reply to the iPhone: {}", reply.brief()));
+        log(&format!("[{id}] stream SETUP reply to the iPhone: {}", streams_note(&reply)));
         Ok(m.reply(200, "OK", Some(PLIST), plist::encode(&reply)))
     }
 }
@@ -1298,6 +1298,14 @@ fn body_note(method: &str, path: &str, body: &[u8]) -> Option<String> {
     if !(method == "TEARDOWN" || (method == "POST" && path == "/command")) || body.is_empty() { return None; }
     let t = match plist::decode(body) { Some(v) => v.brief(), None => format!("{} bytes, not a property list", body.len()) };
     Some(if t.chars().count() > BODY_NOTE_MAX { format!("{}...", t.chars().take(BODY_NOTE_MAX).collect::<String>()) } else { t })
+}
+
+/// A SETUP body in short: its stream types, or "session" when it has none.
+pub(crate) fn streams_note(v: &Value) -> String {
+    match v.get("streams").and_then(Value::array) {
+        Some(a) => format!("streams {:?}", a.iter().map(|s| s.get("type").and_then(Value::int).unwrap_or(-1)).collect::<Vec<_>>()),
+        None => "session".into(),
+    }
 }
 
 fn command_type(body: &[u8]) -> Option<String> {

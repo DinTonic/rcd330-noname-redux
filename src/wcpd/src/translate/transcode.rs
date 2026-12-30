@@ -368,8 +368,6 @@ pub fn spawn_media(data: UdpSocket, control: UdpSocket, radio_out: UdpSocket, si
         let silence = vec![0i16; spec.spf as usize * ch];
         // the sender's own schedule: when the last PCM packet went, wakes over 20 ms behind (lines are capped)
         let mut last_pcm: Option<Instant> = None;
-        let mut late_lines = 0u64;
-        let lines_on = super::media::video_bufs().hitchlog;
         let packet_ns = fpp as u64 * 1_000_000_000 / rate.max(1) as u64;
         // the radio starting its screen again (media.rs screen_restart): PCM sent `extra_ns` ahead of our own
         // schedule, held 5 s, then back by 20 ms per second (2 % slower); the 2 s after it watched (wake gaps, how far
@@ -449,10 +447,6 @@ pub fn spawn_media(data: UdpSocket, control: UdpSocket, radio_out: UdpSocket, si
             stats.pcm_late_max_ns.fetch_max(behind, Ordering::Relaxed);
             if behind > 20_000_000 {
                 stats.pcm_late_n.fetch_add(1, Ordering::Relaxed);
-                late_lines += 1;
-                if lines_on && (late_lines <= 30 || late_lines % 50 == 0) {
-                    log(&format!("audio 102: PCM to the radio {} ms behind its schedule (this thread woke late: CPU busy?); {} such wakes in this stream", behind / 1_000_000, late_lines));
-                }
             }
             let mut sent_now = 0u64;
             let mut underrun = false;

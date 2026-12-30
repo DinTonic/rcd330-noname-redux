@@ -23,7 +23,7 @@ opt/wcp/ui/ holds the native screen's two files: hmiprep (the four-tool program)
 There is no separate remove package: the way back to stock is a flash of the plain VW 5624 update, which the updater
 accepts (WCPFULL leaves AP_VER 8.8.9.3 on the radio).
 """
-import datetime, gzip, hashlib, io, lzma, os, re, sys, tarfile
+import datetime, hashlib, io, os, re, sys, tarfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 here = os.path.join(ROOT, 'src', 'boot')    # the shipped scripts (run.sh, boot.sh, after_install.sh)
 CONF = os.path.join(ROOT, 'config')         # version, build-info
@@ -34,7 +34,7 @@ MODULES = ['cfg80211', 'bluetooth', 'rfcomm', 'btusb', '8821cu']
 OURS = ['run.sh', 'boot.sh']   # from src/boot/
 # the start-up programs, uncompressed on flash in fast/: run.sh links them into its RAM disk (/tmp/wcp/bin)
 # (rtk-btfw is not here: it is a name of ui/hmiprep (wcp-multi), linked into RAM by run.sh)
-FAST = [m + '.ko' for m in MODULES if m != '8821cu'] + ['wcpd', 'hostapd', 'wcp-vmf',
+FAST = [m + '.ko' for m in MODULES] + ['wcpd', 'hostapd', 'wcp-vmf',
     'rtl8821c_fw.bin', 'rtl8821c_config.bin']
 # ui/ = the native screen's files, which WCPFULL's after-script links into /opt/wcpui.
 UI = ['hmiprep', 'hmi.patch']
@@ -71,11 +71,7 @@ for _u in (b'usage: hmiprep go', b'usage: rtk-btfw hciN', b'usage: wcp-eject', b
 # (wcp-racecalm, run by the watcher from flash, is a name of ui/hmiprep, see UI)
 FLASH = OURS + ['busybox', 'plugin/wcpdev.so', 'plugin/wcpbind', 'plugin/wcpcm.so'] + ['fast/' + n for n in FAST] + \
     ['ui/' + n for n in UI]
-# inside the archive: unpacked into RAM (/tmp/wcp/bin) by run.sh in the background; the Wi-Fi driver in its own.
-WIFI = ['8821cu.ko']
-WIFIARCH = 'wifi.tar.gz'   # gzip: unpacks ~8x faster than xz on the radio (xz took 8.3 s under the start's load)
-assert not set(FAST) & set(WIFI)
-assert len(FAST) + len(WIFI) == len(MODULES) + 5
+assert len(FAST) == len(MODULES) + 5
 # (flash space) run.sh and boot.sh go to the radio without their comments: whole comment lines, blank lines and
 # trailing comments outside quotes and here-documents are dropped (the repo copy keeps them; ~63 KiB less on flash).
 # Line 1 (#!/bin/sh) stays. Proof at every build: bash's own parse of the shipped text and of the repo text (both as
@@ -151,7 +147,7 @@ for _n in OURS:
 def src(n):
     if n.startswith('ui/'):    # the native screen's files
         return UISRC[n[len('ui/'):]]
-    if n.startswith('fast/'):   # the start-up programs, not in the archive
+    if n.startswith('fast/'):   # the start-up programs
         n = n[len('fast/'):]
     if n in OURS:
         return os.path.join(here, n)
@@ -204,31 +200,8 @@ def build(name, after, payload, dirs, folder='opt/wcp'):
             i = tarfile.TarInfo(n); i.size = len(data); i.mode = 0o755; i.mtime = 1797000000; t.addfile(i, io.BytesIO(data))
 def manifest(pairs):    # sha256sum format
     return b''.join(b'%s  %s\n' % (hashlib.sha256(d).hexdigest().encode(), n.encode()) for n, d in pairs)
-# The archive: a plain tar (ustar, fixed dates and owners, so the same files give the same bytes) of the PACKED files
-# and their own MANIFEST.sha256, as xz. Made for busybox's small decoder (our busybox on the radio unpacks it):
-# CRC32 check, plain LZMA2 (no ARM filter: that decoder is built without it), 8 MiB dictionary (the whole tar fits,
-# and unpacking needs about that much memory).
-def archive(name, names):
-    packed = [(n, open(src(n), 'rb').read()) for n in names]
-    _t = io.BytesIO()
-    with tarfile.open(fileobj=_t, mode='w', format=tarfile.USTAR_FORMAT) as t:
-        for n, data in packed + [('MANIFEST.sha256', manifest(packed))]:
-            i = tarfile.TarInfo(n); i.size = len(data); i.mode = 0o755; i.mtime = 1797000000; t.addfile(i, io.BytesIO(data))
-    if name.endswith('.gz'):    # gzip (deflate, level 9, no name, date 0: the same files give the same bytes;
-        gz = gzip.compress(_t.getvalue(), compresslevel=9, mtime=0)   # gunzip checks its CRC32 and length)
-        assert gzip.decompress(gz) == _t.getvalue()
-        print('%s: %d files, %d -> %d bytes' % (name, len(packed), len(_t.getvalue()), len(gz)))
-        return gz
-    assert len(_t.getvalue()) < 8 << 20, name + ': the tar no longer fits the 8 MiB dictionary'
-    xz = lzma.compress(_t.getvalue(), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32,
-                       filters=[{'id': lzma.FILTER_LZMA2, 'preset': 9 | lzma.PRESET_EXTREME, 'dict_size': 8 << 20}])
-    assert lzma.decompress(xz) == _t.getvalue()
-    print('%s: %d files, %d -> %d bytes' % (name, len(packed), len(_t.getvalue()), len(xz)))
-    return xz
-WXZ = archive(WIFIARCH, WIFI)
-# Every file of opt/wcp with its SHA-256 (sha256sum format, names relative to /opt/wcp), as opt/wcp/MANIFEST.sha256
-# (the archive is one of them); the manifest's own SHA-256 and line count go into after_app_update.sh, which adds no
-# launch.sh line unless every file on the radio matches (a full /opt can leave a file short).
+# Every file of opt/wcp with its SHA-256 (sha256sum format, names relative to /opt/wcp), as opt/wcp/MANIFEST.sha256;
+# the manifest's own SHA-256 and line count go into after_app_update.sh, which adds no launch.sh line unless every file on the radio matches (a full /opt can leave a file short).
 # opt/wcp/build-info: what the native screen shows on the Software update page (src/wcpui/buildinfo.h reads it):
 # the version (config/version), the build date (UTC; WCP_BUILD_DATE=YYYY-MM-DD for tests), the commit
 # (WCP_COMMIT, read on the Mac by scripts/quick-build.sh / build-all.sh; "unknown" without it) and the GitHub
@@ -248,7 +221,6 @@ assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]*(/[A-Za-z0-9._-]+)?', _gh) and len
 BUILD_INFO = ('version %s\ndate %s\ncommit %s\ngithub %s\n' % (_bn, _date, _commit, _gh)).encode()
 print('build-info: ' + BUILD_INFO.decode().replace('\n', '; '))
 P8 = [('opt/wcp/' + n, SHIPPED[n] if n in SHIPPED else open(src(n), 'rb').read()) for n in FLASH] + [('opt/wcp/plugin/plugin.conf', PLUGIN_CONF),
-                                                                     ('opt/wcp/' + WIFIARCH, WXZ),
                                                                      ('opt/wcp/build-info', BUILD_INFO)]
 MANIFEST = b''.join(b'%s  %s\n' % (hashlib.sha256(d).hexdigest().encode(), n[len('opt/wcp/'):].encode()) for n, d in P8)
 INSTALL = script('after_install.sh')

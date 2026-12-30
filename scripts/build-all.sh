@@ -177,7 +177,7 @@ stage_driver() {
     log "RTL8821CU driver"
     cd "$B/rtl8821cu"
     git checkout -q -- . && git clean -qfd
-    # (flash space) 14-*: without MP, P2P and BR_EXT (~100 KiB less in wifi.tar.gz). WCP_DRIVER_FULL=1 builds the
+    # (flash space) 14-*: without MP, P2P and BR_EXT (a smaller 8821cu.ko on flash). WCP_DRIVER_FULL=1 builds the
     # driver with patches 10-13 only
     # the driver prints its build time (__DATE__/__TIME__ in core/rtw_debug.c): fixed to the driver commit's date so
     # that the same sources give the same 8821cu.ko (and the same payload as config/version records)

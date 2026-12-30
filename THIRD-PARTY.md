@@ -52,7 +52,7 @@ offer the corresponding sources, as these licences require (see the note at the 
 | Project | Licence | Where it goes |
 |---|---|---|
 | Linux 3.0.35 modules (`cfg80211`, Bluetooth, RFCOMM, `btusb`) | GPL-2.0 | `/opt/wcp/*.ko` |
-| RTL8821CU driver (axiomware/RTL8821CU_driver_v5.8.1, with the patches above) | GPL-2.0 (per its source headers) | `/opt/wcp`, inside `wifi.tar.gz` |
+| RTL8821CU driver (axiomware/RTL8821CU_driver_v5.8.1, with the patches above) | GPL-2.0 (per its source headers) | `/opt/wcp/fast/8821cu.ko` |
 | BusyBox 1.36.1 (Ubuntu 24.04 source package) | GPL-2.0 | `/opt/wcp/busybox` (also the access point's `udhcpd`) |
 | hostapd 2.10 (Ubuntu 24.04 `wpa` source package) with libnl 3.7.0 (Ubuntu `libnl3`) | BSD-3-Clause (hostapd); LGPL-2.1 (libnl, linked statically) | `/opt/wcp/hostapd` |
 | musl 1.2.4 (Ubuntu 24.04 source package) | MIT | linked statically into the programs above and `wcpd` |

@@ -53,12 +53,8 @@ const MS: u64 = 1_000_000;
 /// No sends after this much quiet (CarPlay in the background, a kept standby session): let the iPhone sleep. Long
 /// enough to cover a scroll start after a still 0-fps screen (research: hitches gather there).
 pub const QUIET_CAP_NS: u64 = 60_000 * MS;
-/// An echo request with no answer after this long gets a "no answer" line (and counts as such in the totals).
+/// An echo request with no answer after this long counts as unanswered in the totals.
 pub const ANSWER_WAIT_NS: u64 = 100 * MS;
-/// An answer this slow (or none) gets a line of its own, with the probe's send time.
-pub const SLOW_MS: u32 = 50;
-/// At most this many probe lines per 10-s window (then only counted).
-const LINES_PER_WINDOW: u32 = 60;
 /// Requests waited for at once (slot = seq % PENDING; at 5 ms, 20 fit in ANSWER_WAIT; an overwritten one is dropped).
 const PENDING: usize = 32;
 
@@ -284,10 +280,9 @@ fn run(s: Settings, ip: Ipv6Addr, scope: u32, session_scope: u32, stats: Arc<Sta
         if session_scope != 0 { " (session)" } else if scope != 0 { " (iface)" } else { "" },
         if s.silent || filter { "" } else { ", NO echo-reply filter" }
     ));
-    // (the 10-s lines carry the session's running totals: the difference of two lines = those 10 s)
-    let (mut all, mut logged, mut seq, mut lines) = (Tally::default(), 0u32, 0u16, 0u32);
+    let (mut all, mut seq) = (Tally::default(), 0u16);
     let mut pending = Pending::default();
-    let (mut last_send, mut next_log) = (None::<u64>, now() + 10_000 * MS);
+    let mut last_send = None::<u64>;
     let mut buf = [0u8; 128];
     while alive.load(Ordering::Relaxed) {
         let t = now();
@@ -327,36 +322,15 @@ fn run(s: Settings, ip: Ipv6Addr, scope: u32, session_scope: u32, stats: Arc<Sta
                     break;
                 }
                 let Some((rseq, ts)) = reply_of(&buf[..n as usize], id).filter(|_| !s.silent && src.sin6_addr.s6_addr == ip.octets()) else { continue };
-                let age = rx_age_ns(fd);
-                let at = now().saturating_sub(age);
+                let at = now().saturating_sub(rx_age_ns(fd));
                 let ms = (at.saturating_sub(ts) / MS) as u32;
-                let waited = pending.answered(rseq);
-                if !waited {
+                if !pending.answered(rseq) {
                     all.late += 1;
                 }
                 all.answer(ms);
-                stats.ka_ans_ns.store(at + 1, Ordering::Relaxed);
-                stats.ka_ans_rtt.store(ms as u64, Ordering::Relaxed);
-                if ms >= SLOW_MS && lines < LINES_PER_WINDOW {
-                    lines += 1;
-                    say(format_args!("keepawake: probe {rseq} at {} ms: answer after {ms} ms (read {} ms later)", ts / MS, age / MS));
-                }
             }
         }
-        let t = now();
-        pending.expired(t, |pseq, ago| {
-            all.unanswered += 1;
-            if lines < LINES_PER_WINDOW {
-                lines += 1;
-                say(format_args!("keepawake: probe {pseq} at {} ms: no answer in {} ms", (t - ago) / MS, ago / MS));
-            }
-        });
-        if now() >= next_log {
-            if all.sent != logged {
-                all.say("so far");
-            }
-            (logged, lines, next_log) = (all.sent, 0, next_log + 10_000 * MS);
-        }
+        pending.expired(now(), |_, _| all.unanswered += 1);
     }
     all.say("session");
     // SAFETY: our descriptor, closed once
@@ -367,20 +341,6 @@ fn run(s: Settings, ip: Ipv6Addr, scope: u32, session_scope: u32, stats: Arc<Sta
 #[inline(never)]
 fn now_ns(st: &Stats) -> u64 {
     super::media::ns(st.start.elapsed())
-}
-
-/// (for the `hitch` lines) once keep-awake has sent in this session: `; at T ms; keepawake N ms before` (its last send
-/// before this frame, T on the probe lines' clock) and, once one came, `; answer M ms before (rtt R ms)`; else nothing
-/// (off: the lines unchanged). `frame_ns` = the hitch frame's arrival, ns after `stats.start`.
-#[inline(never)]
-pub fn hitch_field(stats: &Stats, frame_ns: u64, line: &mut String) {
-    use std::fmt::Write;
-    if let k @ 1.. = stats.ka_last_ns.load(Ordering::Relaxed) {
-        let _ = write!(line, "; at {} ms; keepawake {} ms before", frame_ns / MS, frame_ns.saturating_sub(k - 1) / MS);
-        if let a @ 1.. = stats.ka_ans_ns.load(Ordering::Relaxed) {
-            let _ = write!(line, "; answer {} ms before (rtt {} ms)", frame_ns.saturating_sub(a - 1) / MS, stats.ka_ans_rtt.load(Ordering::Relaxed));
-        }
-    }
 }
 
 #[cfg(test)]
@@ -512,24 +472,6 @@ mod tests {
         assert!(blocked(128) && blocked(135) && blocked(136) && blocked(134) && blocked(1));
     }
 
-    #[test]
-    fn hitch_field_only_when_on() {
-        let st = Stats::default();
-        let f = |frame| {
-            let mut l = String::from("hitch");
-            hitch_field(&st, frame, &mut l);
-            l
-        };
-        assert_eq!(f(5_000 * MS), "hitch", "off (or nothing sent yet): the hitch line as before");
-        st.ka_last_ns.store(4_970 * MS + 1, Ordering::Relaxed);
-        assert_eq!(f(5_000 * MS), "hitch; at 5000 ms; keepawake 30 ms before");
-        st.ka_last_ns.store(5_001 * MS + 1, Ordering::Relaxed);
-        assert_eq!(f(5_000 * MS), "hitch; at 5000 ms; keepawake 0 ms before", "a send just after the frame");
-        st.ka_ans_ns.store(4_940 * MS + 1, Ordering::Relaxed);
-        st.ka_ans_rtt.store(7, Ordering::Relaxed);
-        assert_eq!(f(5_000 * MS), "hitch; at 5000 ms; keepawake 0 ms before; answer 60 ms before (rtt 7 ms)");
-    }
-
     /// (needs root and IPv6 on the build machine; run in the Docker build container, e.g.
     /// `docker run --network none --cap-add NET_ADMIN --sysctl net.ipv6.conf.all.disable_ipv6=0 ...`, then
     /// `busybox ifconfig lo add fe80::1/64` and `cargo test --release -- --ignored real_socket --nocapture`)
@@ -599,7 +541,7 @@ mod tests {
 
     /// (needs root, like real_socket) The whole keep-awake thread against ::1 (the kernel answers): video "flows"
     /// (last_video_ns renewed every 8 ms) for 300 ms, then 11 s of quiet, then the session ends. Nothing is sent while
-    /// video flows; sends start after 20 ms of quiet; the kernel's answers come back; a `so far` line after 10 s and a
+    /// video flows; sends start after 20 ms of quiet; the kernel's answers come back; a
     /// `session` line at the end (printed: --nocapture).
     #[cfg(target_os = "linux")]
     #[test]
@@ -622,9 +564,6 @@ mod tests {
         let k = stats.ka_last_ns.load(Ordering::Relaxed);
         println!("last send {} ms after the video stopped", (k - 1 - stop) / MS);
         assert!(k > stop + 20 * MS, "sends after the video stopped");
-        let mut l = String::from("hitch");
-        hitch_field(&stats, now_ns(&stats), &mut l);
-        println!("{l}");
         alive.store(false, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(1_200));
     }

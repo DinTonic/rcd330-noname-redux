@@ -1264,33 +1264,9 @@ static void watch_native(struct state *s, struct flash *f, long long t0)
     long gpu0 = -1, ipu0;
     irqs(&gpu0, &ipu0);
     char dw[160];
-    if (!s->dr && drew_since(gpu0, dw, sizeof dw)) {   /* before the SHA-256 pass (it takes a few seconds) */
+    if (!s->dr && drew_since(gpu0, dw, sizeof dw)) {
         s->dr = 1; s->nv = 0; s->fb = 0; st_save(s);
         hist("hmi drew (%s)", dw);
-    }
-    {   /* the whole file against the record's SHA-256, at low priority */
-        static uint8_t b[CHUNK];
-        uint8_t d[32];
-        char h[65];
-        struct sha256 sh;
-        int fd = open(P(P_STOCK), O_RDONLY | O_CLOEXEC);
-        ssize_t k;
-        long long a = now_ms();
-        setpriority(PRIO_PROCESS, 0, 19);
-        sha256_init(&sh);
-        long long lp = a;
-        while (fd >= 0 && (k = read(fd, b, sizeof b)) > 0) {
-            sha256_update(&sh, b, k);
-            if (!s->dr && now_ms() - lp >= 1000) {   /* drawing seen during this pass too (nice 19: it can take long) */
-                lp = now_ms();
-                if (drew_since(gpu0, dw, sizeof dw)) { s->dr = 1; s->nv = 0; s->fb = 0; st_save(s); hist("hmi drew (%s)", dw); }
-            }
-        }
-        if (fd >= 0) close(fd);
-        sha256_final(&sh, d); tohex(d, h);
-        setpriority(PRIO_PROCESS, 0, 0);
-        if (fd < 0 || strcmp(h, f->r.sha)) { restore_now(s, "the changed hmi's SHA-256 on flash is not the record's"); return; }
-        say("the changed hmi's SHA-256 is the record's (%lld ms)", now_ms() - a);
     }
     int verdict = 0, linkbad = 0, nodraw = 0;
     struct state before = *s;

@@ -35,25 +35,7 @@
  * WCP_TMP/plugin.conf (written by run.sh later) overriding it, lines
  *   log=<absolute file>   default WCP_TMP/devplugin.log (RAM); e.g. the SD card's wcp-plugin.txt
  *   events=0|1            default 1: log every callback event through the relay (chosen at Init, i.e. at boot)
- *   screenfps=0|1         default 1: the screen frame counter below (chosen at the first Init, i.e. at boot)
  * re-read at every Init and ActivateNetwork. The log stops at LOG_MAX; important lines are fsync'ed.
- *
- * Screen frame counter (measurement only, cable and wireless alike): at the first Init inside carplayd the
- * wrapper points libAirPlaySupport.so's import slot (GOT) for CarPlayScreenProcessData at a counter that calls the
- * real function (looked up with dlsym, never the slot's old value) with the same arguments and returns its value
- * unchanged. That call hands one whole video frame to the radio's screen plug-in (on the radio the call feeds the
- * hardware decoder; how much of decoding and display it waits for is not established). Every 2 s with frames, one line goes to WCP_TMP/screen.log (RAM; run.sh copies it to the card as
- * wcp-screen.txt): frames per second, the longest gap between two frames, the time spent inside the call; a run
- * summary every 30 s, after 3 s without frames and at ActivateNetwork(off) (the session's end). Found by
- * symbol name at run time (no addresses). Installed only when everything checks out: carplayd, the slot found and
- * writable, the real function in libCarPlayPlatform.so and the same as the global lookup, the slot unbound or
- * already pointing at it, this file pinned in memory. Any doubt: no counter (one line in the plug-in log).
- * On by default (although it puts our code into the stock cable path). Off: screenfps=0 here, or
- * the card file wcp-noscreenfps stored with wcp-normal (/pss2/wcp/opts).
- * The same counter keeps gap histograms (lines "sgaps ...", every 10 s with frames and as totals at each run end
- * and the session end; docs/translator.md "Gap lines"): arrival gaps by frame size, the lead time value, and the
- * step of the display time it implies (frame time + lead). Same bins as wcpd's "gaps:" lines.
- * Lines "smotion ...": the 2-s windows in motion only (300 kB/s or more, as wcpd's), cable and wireless alike.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -96,9 +78,6 @@
 #define CONF_PATH WCP_TMP "/plugin.conf" /* written by run.sh later; overrides the base file */
 #define LOG_DEFAULT WCP_TMP "/devplugin.log"
 #define LOG_MAX (1024 * 1024)
-#define SCREEN_LOG WCP_TMP "/screen.log"
-#define SCREEN_OFF WCP_PSS2 "/wcp/opts/wcp-noscreenfps" /* the card file, stored with wcp-normal */
-#define SCREEN_LOG_MAX (2 * 1024 * 1024) /* normal mode: run.sh trims it at 512 KiB anyway */
 #define FLAG_MAX_AGE 60 /* seconds between the translator writing the flag and CarPlayStart */
 #define EV_NETWORK_READY 0x1004
 #define MAX_HANDLES 8
@@ -130,7 +109,6 @@ static init_t r_init;
 static fn4_t r_fn[F_N];
 static char log_path[200] = LOG_DEFAULT;
 static int events_on = 1;
-static int screen_on = 1;
 
 /* One entry per device object. Entries are static and never freed: the relay context handed to the
  * stock plug-in stays valid for the life of the process. cb/ctx are set before the stock Init and
@@ -220,7 +198,7 @@ static void vlog(int imp, const char *fmt, va_list ap)
 static void say(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vlog(0, fmt, ap); va_end(ap); }
 static void note(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vlog(1, fmt, ap); va_end(ap); }
 
-static void conf_file(const char *path, char *logp, int logsize, int *ev, int *sfps)
+static void conf_file(const char *path, char *logp, int logsize, int *ev)
 {
     char b[512], *save = 0;
     if (read_small(path, b, sizeof b) <= 0)
@@ -230,22 +208,19 @@ static void conf_file(const char *path, char *logp, int logsize, int *ev, int *s
             snprintf(logp, logsize, "%s", l + 4);
         else if (!strncmp(l, "events=", 7))
             *ev = l[7] != '0';
-        else if (!strncmp(l, "screenfps=", 10))
-            *sfps = l[10] != '0';
     }
 }
 
 static void load_conf(void)
 {
     char newlog[200] = LOG_DEFAULT;
-    int ev = 1, sfps = 1;
-    conf_file(CONF_BASE, newlog, sizeof newlog, &ev, &sfps);
-    conf_file(CONF_PATH, newlog, sizeof newlog, &ev, &sfps);
+    int ev = 1;
+    conf_file(CONF_BASE, newlog, sizeof newlog, &ev);
+    conf_file(CONF_PATH, newlog, sizeof newlog, &ev);
     pthread_mutex_lock(&loglock);
     int changed = strcmp(newlog, log_path) != 0;
     memcpy(log_path, newlog, sizeof log_path);
     events_on = ev;
-    screen_on = sfps;
     pthread_mutex_unlock(&loglock);
     if (changed)
         note("log now at %s (events=%d); stock plug-in %s", newlog, ev, ORIG_PATH);
@@ -947,348 +922,7 @@ static void observe(char *o, int size)
              apple_usb_present() ? "yes" : "no");
 }
 
-/* ---------- screen frame counter (see the header) ---------- */
-
-/* libAirPlaySupport.so -> libCarPlayPlatform.so: CarPlayScreenProcessData(screen, frame, length, uint64 lead time).
- * On the radio (ARM EABI) that is r0..r2 plus the 64-bit value in two stack words (r3 unused): forwarding the four
- * argument registers and two stack words is exact. On a 64-bit build machine (src/plugin/test) the same six words are
- * six registers, of which the real function reads four. The frame buffer belongs to the callee (the screen plug-in
- * frees it): it is never touched here, only its length counted. */
-typedef int (*scr_t)(w, w, w, w, w, w);
-static scr_t s_real;
-static pthread_mutex_t slock = PTHREAD_MUTEX_INITIALIZER;
-#define SCR_WIN_US 2000000ULL   /* one line per 2 s with frames */
-#define SCR_PAUSE_US 3000000ULL /* no frame for 3 s: the run of frames ended (an idle picture still sends some) */
-#define SCR_SUM_WINS 15         /* a run summary every 15 windows (30 s) and at each pause */
-static struct {
-    uint64_t w0, last;                   /* window start, last frame (us, monotonic) */
-    uint32_t n, err, nolead, gap_max, in_max;
-    uint64_t bytes, in_sum, lead_sum;
-    uint64_t total;                      /* frames since carplayd started */
-    uint64_t r0, rn;                     /* this run: start time, frames */
-    uint32_t r_win, r_slow, r_worst10;   /* windows, windows under 50 fps, worst window in 1/10 fps (+1, 0 = none) */
-    uint64_t r_bn, r_bd;                 /* busy windows (20 fps or more): their frames and time (us) */
-    const char *src_win, *src_run;       /* cable/wireless, looked at when the window or the run began */
-} sc;
-
-static uint64_t mono_us(void) /* raw syscall: the radio's glibc 2.13 keeps clock_gettime in librt */
-{
-    struct timespec ts;
-    if (syscall(SYS_clock_gettime, CLOCK_MONOTONIC, &ts) != 0)
-        return 0;
-    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000;
-}
-
-static void slog(const char *fmt, ...) /* one line to SCREEN_LOG (RAM), no fsync */
-{
-    char line[448];
-    long t = uptime_cs();
-    int n = snprintf(line, sizeof line, "%ld.%02ld ", t / 100, t % 100);
-    va_list ap;
-    va_start(ap, fmt);
-    n += vsnprintf(line + n, sizeof line - n - 1, fmt, ap);
-    va_end(ap);
-    if (n > (int)sizeof line - 2)
-        n = sizeof line - 2;
-    line[n++] = '\n';
-    int fd = open(SCREEN_LOG, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
-    if (fd < 0)
-        return;
-    off_t size = lseek(fd, 0, SEEK_END);
-    if (size >= 0 && size + n <= SCREEN_LOG_MAX && write(fd, line, n) != n) {
-        /* nothing to do: a lost line */
-    }
-    close(fd);
-}
-
-/* "wireless" while our wireless session flag is there (one access() per 2 s) */
-static const char *scr_src(void) { return access(FLAG_PATH, F_OK) == 0 ? "wireless" : "cable"; }
-
-/* fps in 1/10 for n frames in d us */
-static uint32_t fps10(uint64_t n, uint64_t d) { return d ? (uint32_t)((n * 10000000ULL + d / 2) / d) : 0; }
-
-static void tf_window(uint64_t d_us); /* touch counters and carplayd's thread CPU, wireless only */
-
-/* gap histograms (slock held). Gap bins <25, 25-40, 40-48, 48-56, 56-70, 70-100, >=100 ms; size classes
- * s <10 KB, m 10-30 KB, b >=30 KB; lead bins <0, 0-10, 10-25, 25-50, 50-75, 75-100, >=100 ms. The lead value is
- * taken as ns until display (assumed, not established); dstep = the step of frame time + lead between two frames
- * that both had one, dback = such steps that went backwards. */
-#define SG_N 7
-#ifndef SG_WINS
-#define SG_WINS 5 /* 2-s windows per line */
-#endif
-struct sgc {
-    uint32_t n, nolead, dback;
-    uint32_t arr[3][SG_N], lead[SG_N], dstep[SG_N];
-};
-static struct sgc sg_w, sg_t;       /* this line's counts, the session's */
-static const char *sg_src;          /* the source the session's counts belong to */
-static uint32_t sg_wins;            /* windows in sg_w */
-static uint64_t sg_pt0;             /* previous frame of the run: its time (us) and lead (ns, 0 = none) */
-static uint64_t sg_plead;
-static const uint32_t sg_gap_us[SG_N - 1] = {25000, 40000, 48000, 56000, 70000, 100000};
-static const int64_t sg_lead_us[SG_N - 1] = {0, 10000, 25000, 50000, 75000, 100000};
-
-static unsigned sg_gap_bin(uint64_t us)
-{
-    unsigned i = 0;
-    while (i < SG_N - 1 && us >= sg_gap_us[i])
-        i++;
-    return i;
-}
-
-static unsigned sg_lead_bin(int64_t us)
-{
-    unsigned i = 0;
-    while (i < SG_N - 1 && us >= sg_lead_us[i])
-        i++;
-    return i;
-}
-
-static unsigned sg_size(uint64_t len) { return len < 10240 ? 0 : len < 30720 ? 1 : 2; }
-
-/* one frame: t0 its hand-over time (us), gap since the previous frame of the run (0 = first), lead in ns */
-static void sg_frame(uint64_t t0, uint64_t gap, uint64_t len, uint64_t lead)
-{
-    sg_w.n++;
-    if (gap)
-        sg_w.arr[sg_size(len)][sg_gap_bin(gap)]++;
-    if (!lead) {
-        sg_w.nolead++;
-    } else {
-        sg_w.lead[sg_lead_bin((int64_t)lead / 1000)]++;
-        if (gap && sg_plead) {
-            int64_t step = (int64_t)(t0 - sg_pt0) * 1000 + ((int64_t)lead - (int64_t)sg_plead);
-            if (step < 0)
-                sg_w.dback++;
-            else
-                sg_w.dstep[sg_gap_bin((uint64_t)step / 1000)]++;
-        }
-    }
-    sg_pt0 = t0;
-    sg_plead = lead;
-}
-
-static void sg_add(struct sgc *t, const struct sgc *w)
-{
-    t->n += w->n;
-    t->nolead += w->nolead;
-    t->dback += w->dback;
-    for (int i = 0; i < SG_N; i++) {
-        for (int k = 0; k < 3; k++)
-            t->arr[k][i] += w->arr[k][i];
-        t->lead[i] += w->lead[i];
-        t->dstep[i] += w->dstep[i];
-    }
-}
-
-#define SG_B "%u/%u/%u/%u/%u/%u/%u"
-#define SG_V(a) (a)[0], (a)[1], (a)[2], (a)[3], (a)[4], (a)[5], (a)[6]
-static void sg_print(const char *src, const char *what, const struct sgc *c)
-{
-    slog("sgaps %s%s n=%u arr_s=" SG_B " arr_m=" SG_B " arr_b=" SG_B " lead=" SG_B " dstep=" SG_B " dback=%u nolead=%u",
-         src ? src : "?", what, c->n, SG_V(c->arr[0]), SG_V(c->arr[1]), SG_V(c->arr[2]), SG_V(c->lead),
-         SG_V(c->dstep), c->dback, c->nolead);
-}
-
-/* the counts so far into a line and the session's totals */
-static void sg_flush(const char *src)
-{
-    if (sg_w.n) {
-        sg_print(src, "", &sg_w);
-        sg_add(&sg_t, &sg_w);
-    }
-    memset(&sg_w, 0, sizeof sg_w);
-    sg_wins = 0;
-}
-
-/* a run ended (pause) or the session ended: its totals */
-static void sg_end(const char *src, int session)
-{
-    sg_flush(src);
-    if (sg_t.n)
-        sg_print(sg_src, session ? " total session" : " total so-far", &sg_t);
-    if (session) {
-        memset(&sg_t, 0, sizeof sg_t);
-        sg_src = 0;
-    }
-}
-
-/* Motion-only fps (slock held): 2-s windows (1.5 s or longer) of MOTION_KBS or more, per session, as wcpd's motion test by bytes.
- * A line every SG_WINS windows when new motion windows came, and at each run end and the session end. */
-#define MOTION_KBS 300
-#define MO_MAX 4096
-static uint16_t mo_fps10[MO_MAX];
-static uint32_t mo_n, mo_slow, mo_said; /* windows kept, under 50 fps, mo_n at the last line */
-static const char *mo_src;
-
-static int u16cmp(const void *a, const void *b) { return (int)*(const uint16_t *)a - (int)*(const uint16_t *)b; }
-
-static void mo_window(const char *src, uint32_t f10, uint64_t kbs)
-{
-    if (mo_src && src && strcmp(mo_src, src)) /* another source: a new session's counts */
-        mo_n = mo_slow = mo_said = 0;
-    mo_src = src;
-    if (kbs < MOTION_KBS)
-        return;
-    if (mo_n < MO_MAX)
-        mo_fps10[mo_n++] = f10 > 0xffff ? 0xffff : (uint16_t)f10;
-    if (f10 < 500)
-        mo_slow++;
-}
-
-static void mo_print(const char *what, int session)
-{
-    if (mo_n && mo_n != mo_said) {
-        static uint16_t v[MO_MAX];
-        memcpy(v, mo_fps10, mo_n * sizeof v[0]);
-        qsort(v, mo_n, sizeof v[0], u16cmp);
-        uint32_t med = v[mo_n / 2], low = v[0], q = v[mo_n / 4];
-        slog("smotion %s%s windows=%u (2 s, %u kB/s or more) fps median %u.%u lowest %u.%u lower quarter %u.%u; "
-             "under 50 fps %u (%u%%)",
-             mo_src ? mo_src : "?", what, mo_n, MOTION_KBS, med / 10, med % 10, low / 10, low % 10, q / 10, q % 10,
-             mo_slow, mo_slow * 100 / mo_n);
-        mo_said = mo_n;
-    }
-    if (session)
-        mo_n = mo_slow = mo_said = 0;
-}
-
-static void scr_window(uint64_t end) /* slock held */
-{
-    uint64_t d = end > sc.w0 ? end - sc.w0 : 0;
-    if (!sc.n || !d)
-        return;
-    uint32_t f = fps10(sc.n, d);
-    slog("screen %s fps=%u.%u frames=%u in %llu.%02llus kB/s=%llu gap_max=%ums in_avg=%llu.%llums in_max=%u.%ums "
-         "lead_avg=%llums nolead=%u err=%u total=%llu",
-         sc.src_win ? sc.src_win : "?", f / 10, f % 10, sc.n, (unsigned long long)(d / 1000000), (unsigned long long)(d % 1000000 / 10000),
-         (unsigned long long)(sc.bytes * 1000 / d), sc.gap_max / 1000, (unsigned long long)(sc.in_sum / sc.n / 1000),
-         (unsigned long long)(sc.in_sum / sc.n % 1000 / 100), sc.in_max / 1000, sc.in_max % 1000 / 100,
-         (unsigned long long)(sc.n > sc.nolead ? sc.lead_sum / (sc.n - sc.nolead) / 1000000 : 0), sc.nolead, sc.err,
-         (unsigned long long)sc.total);
-    mo_window(sc.src_win, f, d >= 1500000 ? sc.bytes * 1000 / d : 0); /* a short last window is no sample */
-    if (++sg_wins >= SG_WINS) {
-        sg_flush(sc.src_win);
-        mo_print(" so-far", 0);
-    }
-    if (sc.src_win && !strcmp(sc.src_win, "wireless"))
-        tf_window(d);
-    sc.r_win++;
-    if (f < 500)
-        sc.r_slow++;
-    if (!sc.r_worst10 || f + 1 < sc.r_worst10)
-        sc.r_worst10 = f + 1;
-    if (f >= 200) {
-        sc.r_bn += sc.n;
-        sc.r_bd += d;
-    }
-    sc.n = sc.err = sc.nolead = sc.gap_max = sc.in_max = 0;
-    sc.bytes = sc.in_sum = sc.lead_sum = 0;
-}
-
-static void scr_summary(const char *what, uint64_t end) /* slock held */
-{
-    uint64_t d = end > sc.r0 ? end - sc.r0 : 0;
-    if (!sc.rn || !d || !sc.r_win)
-        return;
-    uint32_t f = fps10(sc.rn, d), wst = sc.r_worst10 ? sc.r_worst10 - 1 : 0, fb = fps10(sc.r_bn, sc.r_bd);
-    slog("screen %s run %s: %llu frames in %llu.%llu s = %u.%u fps average; busy 2-s windows (20 fps or more) %u.%u fps "
-         "average; worst window %u.%u fps; windows under 50 fps: %u of %u",
-         sc.src_run ? sc.src_run : "?", what, (unsigned long long)sc.rn, (unsigned long long)(d / 1000000),
-         (unsigned long long)(d % 1000000 / 100000), f / 10, f % 10, fb / 10, fb % 10,
-         wst / 10, wst % 10, sc.r_slow, sc.r_win);
-}
-
-static void scr_count(uint64_t t0, uint64_t t1, uint64_t len, uint64_t lead_ns, int r)
-{
-    if (!t0 || !t1)
-        return;
-    pthread_mutex_lock(&slock);
-    if (sc.last && t0 >= sc.last && t0 - sc.last >= SCR_PAUSE_US) { /* a pause ended the last run */
-        scr_window(sc.last);
-        scr_summary("ended", sc.last);
-        sg_end(sc.src_win, 0);
-        mo_print(" so-far", 0);
-        slog("screen pause: no frame for %llu.%llu s", (unsigned long long)((t0 - sc.last) / 1000000),
-             (unsigned long long)((t0 - sc.last) % 1000000 / 100000));
-        sc.last = 0;
-    }
-    if (!sc.last) { /* the first frame of a run */
-        sc.w0 = sc.r0 = t0;
-        sc.rn = sc.r_win = sc.r_slow = sc.r_worst10 = 0;
-        sc.r_bn = sc.r_bd = 0;
-        sc.src_run = sc.src_win = scr_src();
-        slog("screen %s frames start (total so far %llu)", sc.src_run, (unsigned long long)sc.total);
-        if (sg_src && strcmp(sg_src, sc.src_run)) /* another source: a new session's counts */
-            memset(&sg_t, 0, sizeof sg_t);
-        sg_src = sc.src_run;
-    } else if (t0 - sc.w0 >= SCR_WIN_US) {
-        scr_window(t0);
-        if (sc.r_win % SCR_SUM_WINS == 0)
-            scr_summary("so far", t0);
-        sc.w0 = t0;
-        sc.src_win = scr_src();
-    }
-    if (sc.last && t0 > sc.last && t0 - sc.last > sc.gap_max)
-        sc.gap_max = (uint32_t)(t0 - sc.last);
-    sg_frame(t0, sc.last && t0 > sc.last ? t0 - sc.last : 0, len, lead_ns);
-    uint64_t in = t1 >= t0 ? t1 - t0 : 0;
-    sc.n++;
-    sc.rn++;
-    sc.total++;
-    sc.bytes += len;
-    sc.in_sum += in;
-    if (in > sc.in_max)
-        sc.in_max = in > 0xffffffffULL ? 0xffffffffU : (uint32_t)in;
-    if (lead_ns)
-        sc.lead_sum += lead_ns;
-    else
-        sc.nolead++;
-    if (r)
-        sc.err++;
-    sc.last = t0;
-    pthread_mutex_unlock(&slock);
-}
-
-/* the end of a session (ActivateNetwork off): the open window and the run summary now, not at the next frame */
-static void screen_flush(const char *why)
-{
-    if (!s_real)
-        return;
-    pthread_mutex_lock(&slock);
-    if (sc.last) {
-        scr_window(sc.last);
-        scr_summary("ended", sc.last);
-        sg_end(sc.src_win, 1);
-        mo_print(" total session", 1);
-        slog("screen frames stopped (%s); total %llu", why, (unsigned long long)sc.total);
-        sc.last = 0;
-    } else if (sg_t.n) {
-        sg_print(sg_src, " total session", &sg_t);
-        memset(&sg_t, 0, sizeof sg_t);
-        sg_src = 0;
-    }
-    if (mo_n) {
-        mo_said = 0;
-        mo_print(" total session", 1);
-    }
-    pthread_mutex_unlock(&slock);
-}
-
-static int scr_hook(w a, w b, w c, w d, w e, w f)
-{
-    uint64_t t0 = mono_us();
-    int r = s_real(a, b, c, d, e, f);
-    uint64_t t1 = mono_us();
-#if UINTPTR_MAX == 0xffffffffU
-    uint64_t lead = (uint64_t)e | ((uint64_t)f << 32); /* the stack words, little-endian */
-#else
-    uint64_t lead = d;
-#endif
-    scr_count(t0, t1, c, lead, r);
-    return r;
-}
+/* ---------- import slot finder (touchfast, bonjour) ---------- */
 
 #if defined(__arm__)
 #define SCR_JUMP_SLOT 22 /* R_ARM_JUMP_SLOT */
@@ -1425,86 +1059,6 @@ static int scr_phdr(struct dl_phdr_info *in, size_t size, void *arg)
     return 1;
 }
 
-static int scr_done;
-
-static void screen_install(void)
-{
-    char why[200] = "", comm[32] = "";
-    const char *how = "";
-    pthread_mutex_lock(&lock);
-    int first = !scr_done;
-    scr_done = 1;
-    pthread_mutex_unlock(&lock);
-    if (!first)
-        return;
-    pthread_mutex_lock(&loglock);
-    int on = screen_on;
-    pthread_mutex_unlock(&loglock);
-    if (read_small("/proc/self/comm", comm, sizeof comm) > 0)
-        comm[strcspn(comm, "\n")] = 0;
-#ifndef SCR_JUMP_SLOT
-    snprintf(why, sizeof why, "not built for this processor");
-#else
-    if (!on)
-        snprintf(why, sizeof why, "off (screenfps=0 in plugin.conf)");
-    else if (access(SCREEN_OFF, F_OK) == 0)
-        snprintf(why, sizeof why, "off (wcp-noscreenfps stored with wcp-normal)");
-    else if (strcmp(comm, "carplayd"))
-        snprintf(why, sizeof why, "not inside carplayd (%s)", comm[0] ? comm : "?");
-    if (!why[0]) {
-        struct scr_find f = {"libAirPlaySupport.so", "CarPlayScreenProcessData", 0, 0, 0, 0, 0, 0, 0, 0};
-        dl_iterate_phdr(scr_phdr, &f);
-        void *ph = dlopen("libCarPlayPlatform.so", RTLD_LAZY | RTLD_NOLOAD);
-        void *real = ph ? dlsym(ph, f.sym) : 0;
-        void *glob = dlsym(RTLD_DEFAULT, f.sym);
-        Dl_info me, ri;
-        void *pin = 0;
-        if (!f.found)
-            snprintf(why, sizeof why, "%s not loaded", f.lib);
-        else if (!f.slot)
-            snprintf(why, sizeof why, "%s: %s", f.lib, f.why ? f.why : "?");
-        else if (!real)
-            snprintf(why, sizeof why, "%s not found in libCarPlayPlatform.so", f.sym);
-        else if (real != glob)
-            snprintf(why, sizeof why, "%s is taken from another library first (%p, not %p)", f.sym, glob, real);
-        else if (real == (void *)scr_hook)
-            snprintf(why, sizeof why, "already counting");
-        else if (!dladdr(real, &ri) || !ri.dli_fname || !strstr(ri.dli_fname, "libCarPlayPlatform.so"))
-            snprintf(why, sizeof why, "%s does not lie in libCarPlayPlatform.so", f.sym);
-        else {
-            void *cur = *(void *volatile *)f.slot;
-            if (cur == real)
-                how = "bound";
-            else if ((uintptr_t)cur >= f.xlo && (uintptr_t)cur < f.xhi)
-                how = "not bound yet";
-            else
-                snprintf(why, sizeof why, "import slot points elsewhere (%p): someone else hooks it", cur);
-        }
-        /* keep this file mapped for good (libCarPlayPlatform.so never unloads it; this makes sure) */
-        if (!why[0] && (!dladdr((void *)scr_hook, &me) || !me.dli_fname ||
-                        !(pin = dlopen(me.dli_fname, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE))))
-            snprintf(why, sizeof why, "cannot pin the plug-in in memory");
-        if (!why[0]) {
-            s_real = (scr_t)real;
-            __sync_synchronize();
-            *(void *volatile *)f.slot = (void *)scr_hook; /* one aligned word: atomic */
-            __sync_synchronize();
-            note("screen counter ON: %s's import slot for %s (%s) -> counter -> libCarPlayPlatform.so; lines every 2 s "
-                 "with frames in %s",
-                 f.lib, f.sym, how, SCREEN_LOG);
-            slog("screen counter on in carplayd (pid %d): one line per 2 s with frames; src cable = no wireless "
-                 "session flag",
-                 (int)getpid());
-        }
-        (void)pin; /* the extra reference is kept on purpose */
-        if (ph)
-            dlclose(ph); /* NOLOAD: only drops the reference just taken */
-    }
-#endif
-    if (why[0])
-        note("screen counter not installed: %s", why);
-}
-
 /* ---------- the touch shortcut ("touchfast"; wireless only) ----------
  *
  * Without it, over Wi-Fi every touch report is built into a request by carplayd's main thread (a dictionary, a binary
@@ -1524,11 +1078,9 @@ static void screen_install(void)
  *   - Any failure (a send, the real call, wcpd's stop, a report over 255 bytes, more than 32 devices) -> "sticky
  *     stock": the real function for this report and every later one until the next wireless decision. Never a
  *     report dropped, never one sent twice.
- *   - off (card wcp-notouchfast): the hook only counts and times (no socket): the before/after drive.
- *   - Measurement (all three modes): reports, fast/stock, the hand-off's own thread CPU (CLOCK_THREAD_CPUTIME_ID
- *     around our send or the real call), and every 2-s screen window the CPU time of each carplayd thread (main,
- *     gcd-work, gcd-select, screen, audio, rest; per-thread CPU clocks) as one "cpu" line in WCP_TMP/screen.log.
- *     No file is written from the hook itself. Log lines start with "touchfast:". */
+ *   - off (card wcp-notouchfast): the hook only counts (no socket).
+ *   - Counted (all three modes): reports, fast/stock; one line at the session's end. No file is written from the
+ *     hook itself. Log lines start with "touchfast:". */
 
 #include <stddef.h>
 #include <sys/socket.h>
@@ -1552,23 +1104,13 @@ static int tf_mode;               /* TFM_* of the latest wireless decision (tf_m
 static int tf_fd = -1;            /* the connection to wcpd (tf_mu) */
 static uint32_t tf_seq;           /* the next message number (tf_mu) */
 static const char *tf_broken;     /* sticky stock: why (tf_mu); 0 = not */
-static int tf_said_broken;        /* logged from the window (screen thread) */
 static void *tf_dev[TF_DEVS];     /* device -> id (index + 1), for the life of carplayd */
 static int tf_ndev;
 static struct { uint32_t dev; uint32_t len; } tf_live[TF_LIVE];
 static int tf_nlive;
-/* counters: the session's (since the wireless decision) and the window's; atomics written under tf_mu */
-static unsigned long tf_posts, tf_nfast, tf_nstock, tf_w_posts, tf_w_fast, tf_w_stock;
-static unsigned long long tf_w_fast_ns, tf_w_stock_ns, tf_w_max_ns;
+/* the session's counters (since the wireless decision), written under tf_mu */
+static unsigned long tf_posts, tf_nfast, tf_nstock;
 static uint32_t tf_fnv = 0x811c9dc5u; /* FNV-1a 32 over [length][bytes] of every report posted (the fake iPhone's) */
-
-static uint64_t tf_thread_ns(void) /* this thread's CPU time (raw syscall: glibc 2.13 keeps clock_gettime in librt) */
-{
-    struct timespec ts;
-    if (syscall(SYS_clock_gettime, CLOCK_THREAD_CPUTIME_ID, &ts) != 0)
-        return 0;
-    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
-}
 
 static int tf_send(int kind, uint32_t dev, const void *p, size_t len) /* tf_mu held; 0 = sent whole */
 {
@@ -1645,10 +1187,8 @@ static uint32_t tf_dev_id(void *dev) /* 0 = table full */
 
 static int tf_hook(void *dev, const void *p, size_t len)
 {
-    uint64_t c0 = tf_thread_ns();
     pthread_mutex_lock(&tf_mu);
     tf_posts++;
-    tf_w_posts++;
     if (p && len <= TF_MAXR) {
         unsigned char l = (unsigned char)len;
         tf_fnv = (tf_fnv ^ l) * 0x01000193u;
@@ -1674,22 +1214,12 @@ static int tf_hook(void *dev, const void *p, size_t len)
     int r = 0;
     if (fast) {
         tf_nfast++;
-        tf_w_fast++;
     } else {
         r = tf_real(dev, p, len); /* the stock path, still in the same order (under tf_mu) */
         tf_nstock++;
-        tf_w_stock++;
         if (r != 0 && tf_fd >= 0 && !tf_broken)
             tf_break("the real HIDDevicePostReport failed after its notice");
     }
-    uint64_t c1 = tf_thread_ns();
-    uint64_t d = c1 >= c0 ? c1 - c0 : 0;
-    if (fast)
-        tf_w_fast_ns += d;
-    else
-        tf_w_stock_ns += d;
-    if (d > tf_w_max_ns)
-        tf_w_max_ns = d;
     pthread_mutex_unlock(&tf_mu);
     return r;
 }
@@ -1767,7 +1297,6 @@ static void tf_wireless(void)
     tf_close_locked();
     tf_mode = m;
     tf_broken = 0;
-    tf_said_broken = 0;
     tf_nlive = 0;
     tf_ndev = 0; /* device ids per wireless decision (wcpd learns per connection) */
     tf_seq = 1;
@@ -1842,94 +1371,6 @@ static void tf_session_end(void)
     if (on)
         note("touchfast: session end, slot given back (mode %s): posted %lu reports fnv1a %08x; %lu sent by wcpd, %lu through carplayd%s%s",
              m == TFM_ON ? "on" : m == TFM_SHADOW ? "shadow" : "off", n, h, f, s, br ? "; stopped: " : "", br ? br : "");
-}
-
-/* ---- carplayd's thread CPU per 2-s screen window (screen thread, slock held; wireless sessions only) ---- */
-
-enum { TC_MAIN, TC_GCD, TC_SEL, TC_SCR, TC_AUD, TC_OTHER, TC_N };
-static struct { int tid; int cls; uint64_t ns; } tf_thr[96];
-static int tf_nthr;
-
-static int tf_cls(int tid)
-{
-    char p[64], c[32] = "";
-    if (tid == (int)getpid())
-        return TC_MAIN;
-    snprintf(p, sizeof p, "/proc/self/task/%d/comm", tid);
-    if (read_small(p, c, sizeof c) <= 0)
-        return TC_OTHER;
-    if (!strncmp(c, "gcd-work", 8))
-        return TC_GCD;
-    if (!strncmp(c, "gcd-select", 10))
-        return TC_SEL;
-    if (!strncmp(c, "AirPlayScreen", 13))
-        return TC_SCR;
-    if (strstr(c, "Audio"))
-        return TC_AUD;
-    return TC_OTHER;
-}
-
-static void tf_window(uint64_t d_us)
-{
-    if (!__atomic_load_n(&tf_on, __ATOMIC_RELAXED))
-        return; /* not installed: no wireless decision of a touchfast wcpd yet */
-    uint64_t sum[TC_N] = {0};
-    DIR *dir = opendir("/proc/self/task");
-    struct dirent *de;
-    while (dir && (de = readdir(dir))) {
-        if (de->d_name[0] < '0' || de->d_name[0] > '9')
-            continue;
-        const char *q = de->d_name;
-        int tid = (int)parse_ul(&q);
-        struct timespec ts;
-        clockid_t cid = (clockid_t)((~(unsigned)tid << 3) | 6); /* CPUCLOCK_PERTHREAD | CPUCLOCK_SCHED */
-        if (syscall(SYS_clock_gettime, cid, &ts) != 0)
-            continue;
-        uint64_t ns = (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
-        int k;
-        for (k = 0; k < tf_nthr && tf_thr[k].tid != tid; k++)
-            ;
-        if (k == tf_nthr) {
-            if (tf_nthr >= (int)(sizeof tf_thr / sizeof tf_thr[0]))
-                continue;
-            tf_thr[k].tid = tid;
-            tf_thr[k].cls = tf_cls(tid);
-            tf_thr[k].ns = ns; /* first sight: counted from the next window on */
-            tf_nthr++;
-            continue;
-        }
-        sum[tf_thr[k].cls] += ns >= tf_thr[k].ns ? ns - tf_thr[k].ns : 0;
-        tf_thr[k].ns = ns;
-    }
-    if (dir)
-        closedir(dir);
-    pthread_mutex_lock(&tf_mu);
-    unsigned long n = tf_w_posts, f = tf_w_fast, s = tf_w_stock;
-    unsigned long long fns = tf_w_fast_ns, sns = tf_w_stock_ns, mx = tf_w_max_ns;
-    tf_w_posts = tf_w_fast = tf_w_stock = 0;
-    tf_w_fast_ns = tf_w_stock_ns = tf_w_max_ns = 0;
-    const char *br = tf_broken;
-    int m = tf_mode;
-    int link = tf_fd >= 0;
-    pthread_mutex_unlock(&tf_mu);
-    uint64_t tot = 0;
-    for (int i = 0; i < TC_N; i++)
-        tot += sum[i];
-#define TF_MS(x) (unsigned)((x) / 1000000), (unsigned)((x) / 100000 % 10)
-    slog("cpu wireless %llu.%02llus carplayd ms: main=%u.%u gcd-work=%u.%u gcd-select=%u.%u screen=%u.%u audio=%u.%u "
-         "other=%u.%u all=%u.%u (%u%% of the core); touch reports=%lu (%lu.%lu/s) fast=%lu stock=%lu hand-off us "
-         "fast=%llu stock=%llu max=%llu; main us per report=%llu; touchfast %s%s",
-         (unsigned long long)(d_us / 1000000), (unsigned long long)(d_us % 1000000 / 10000), TF_MS(sum[TC_MAIN]),
-         TF_MS(sum[TC_GCD]), TF_MS(sum[TC_SEL]), TF_MS(sum[TC_SCR]), TF_MS(sum[TC_AUD]), TF_MS(sum[TC_OTHER]),
-         TF_MS(tot), d_us ? (unsigned)(tot / 10 / d_us) : 0, n, d_us ? (unsigned long)(n * 1000000ULL / d_us) : 0UL,
-         d_us ? (unsigned long)(n * 10000000ULL / d_us % 10) : 0UL, f, s, f ? fns / f / 1000 : 0, s ? sns / s / 1000 : 0, mx / 1000,
-         n ? (unsigned long long)(sum[TC_MAIN] / n / 1000) : 0,
-         m == TFM_ON ? "on" : m == TFM_SHADOW ? "shadow" : "off", br ? " (stopped)" : link ? "" : m == TFM_OFF ? "" : " (no connection)");
-#undef TF_MS
-    if (br && !tf_said_broken) {
-        tf_said_broken = 1;
-        slog("touchfast: stopped for this session, every touch report through carplayd: %s", br);
-    }
 }
 
 /* ---------- carplayd's own Bonjour record kept off the Wi-Fi ("bonjour"; wireless only) ----------
@@ -2130,8 +1571,6 @@ static void bj_back(int ev, const char *why)
         note("bonjour: WARNING: a stock decision with no session end since a LocalOnly registration (only after a "
              "network-error 0x1005 or role-switch 0x1001 event, see the event lines): carplayd's record may stay "
              "LocalOnly until its server restarts (a cable iPhone may not find it); never seen on the car");
-        slog("bonjour: WARNING: a stock decision with no session end since a LocalOnly registration: carplayd's record "
-             "may stay LocalOnly (a cable iPhone may not find it); see the plug-in log");
     }
 }
 
@@ -2140,7 +1579,6 @@ static void bj_back(int ev, const char *why)
 EXPORT int CarPlayPlatformDeviceInit(void **out, const void *cfg, const char *ifname, cb_t cb, void *ctx)
 {
     load_conf();
-    screen_install(); /* once, at the first Init */
     if (!resolve())
         return -1; /* what libCarPlayPlatform.so itself returns when the plug-in cannot be loaded */
     pthread_mutex_lock(&loglock);
@@ -2186,7 +1624,6 @@ EXPORT int CarPlayDeviceActivateNetwork(w a, w b, w c, w d)
     void *ctx = 0;
     if (!c) {
         say("ActivateNetwork(off) handle=%p x=%lu -> %d", h, (unsigned long)b, r);
-        screen_flush("session end: network off");
         tf_session_end(); /* touchfast: the session's numbers; its connection closes */
         bj_back(BJ_EV_OFF, "session end"); /* bonjour: carplayd deregistered just before (server stop) */
         return r;
