@@ -157,6 +157,7 @@ impl Conn {
             _ => 0,
         });
         let mut to_radio = Vec::new();
+        let mut screen_entry = None;
         let mut plans: Vec<(i64, Plan)> = Vec::new();
         let mut voice_here = false;
         for st in streams {
@@ -167,8 +168,11 @@ impl Conn {
             let at = st.get("audioType").and_then(Value::str).unwrap_or("-").to_string();
             match (ty, fmt) {
                 (110, _) => {
+                    self.videotest_abort("a new screen stream from the iPhone");
                     plans.push((ty, Plan::Screen(super::media::tcp_phone_screen().map_err(e)?, scid, super::skipenc::publish(scid))));
-                    to_radio.push(super::media::screen_stream_to_radio(&st, id));
+                    let r = super::media::screen_stream_to_radio(&st, id);
+                    screen_entry = Some(r.clone());
+                    to_radio.push(r);
                 }
                 (100 | 101, Some(f)) if f.codec == Codec::Opus => {
                     let mask = if ty == 100 { out100 } else { out101 };
@@ -299,7 +303,9 @@ impl Conn {
                     b.remove("controlPort");
                     let (output, _) = keys::stream_keys(&ikm, scid);
                     b.set("dataPort", Value::Int(l.local_addr().map_err(e)?.port() as i64));
-                    super::media::spawn_screen(l, SocketAddr::new(radio_ip, dp as u16), scid, output, se, s.stats.clone(), s.alive.clone());
+                    let run = super::videotest::ScreenRun::new(screen_entry.take().unwrap_or(Value::Bool(false)));
+                    super::media::spawn_screen(l, SocketAddr::new(radio_ip, dp as u16), scid, output, se, s.stats.clone(), s.alive.clone(), run.tap.clone());
+                    s.screen = Some(run);
                     back.push(b);
                 }
                 Plan::Voice { ty: vty, phone, radio, uplink, scid, fmt, out_ch, spf } => {
@@ -395,6 +401,9 @@ impl Conn {
     /// A TEARDOWN with a `streams` list (opus preset): 102 is ours, 100 gives the radio's 100 back to media.
     pub(super) fn teardown_streams_opus(&mut self, m: &Msg, types: Vec<i64>) -> Msg {
         let id = self.id;
+        if types.contains(&110) {
+            self.videotest_abort("TEARDOWN from the iPhone");
+        }
         let mut to_radio = Vec::new();
         let mut media_back = false;
         if let Some(s) = self.sess.as_mut() {

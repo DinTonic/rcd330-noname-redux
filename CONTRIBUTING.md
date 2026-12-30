@@ -5,8 +5,12 @@ Thank you for helping. Two things help most: a careful report from a real radio,
 ## Branches
 
 - **`feat/<topic>`** for every change, from `develop`.
-- **Pull request into `develop`**, merged as a **squash** (one commit per change; the PR title becomes its message).
-- **`develop` into `main`** by a pull request with a **merge commit**, only after that build has run in a car.
+- **Pull request into `develop`**, merged as a **squash**: one commit per pull request, and the PR title is its whole
+  message. So the title is short and plain and says what the change does, at most about 60 characters: "Faster
+  reconnect after replugging the dongle", "Fix: cut-off pop-up text". No list of everything, no beta number; the
+  details go in the PR's text and the changelog.
+- **`develop` into `main`** by a pull request, also merged as a **squash** (one commit per release), only after that
+  build has run in a car. `main` is then merged back into `develop`.
   Releases are tagged on `main` (`v1.0.0`, then `v1.1.0`, ...); test builds from `develop` are numbered
   `1.1.0-beta.N`. Releases carry source only, never a package. Every release gets a section in
   [CHANGELOG.md](CHANGELOG.md).

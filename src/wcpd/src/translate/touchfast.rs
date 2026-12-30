@@ -572,6 +572,8 @@ fn hexs(b: &[u8]) -> String {
 pub enum Owner {
     Radio,
     Ours,
+    /// video/mod.rs's messages to the iPhone.
+    Video,
 }
 
 pub struct Item {
@@ -615,7 +617,7 @@ impl Gate {
     }
     /// Our request at the front waits too long for its answer.
     pub fn stuck(&self, now: Instant) -> bool {
-        self.inflight.front().is_some_and(|(o, t, _)| *o == Owner::Ours && now.duration_since(*t) > ANSWER_MAX)
+        self.inflight.front().is_some_and(|(o, t, _)| *o != Owner::Radio && now.duration_since(*t) > ANSWER_MAX)
     }
     pub fn waiting(&self) -> usize {
         self.queue.len()

@@ -265,11 +265,12 @@ git push -u origin feat/popup-line
 Open the pull request against **`develop`** and fill in the template: what changed, what you ran (unit tests,
 rehearsal, emulator, boot gate steps), and what has **not** run on a real radio. CI runs on every pull request:
 `wcpd`'s tests, the host tests and script syntax (nothing that needs a VW file). Review threads must be resolved;
-the pull request is merged as a **squash**.
+the pull request is merged as a **squash**. Its title becomes the commit message, so keep it short and plain (see
+[CONTRIBUTING.md](../CONTRIBUTING.md#branches)).
 
 ### 7. In a car, then `main`
 
 A maintainer builds the beta from `develop`, flashes it in a car, and collects the logs. Car testers report through
 **Discussions > Test reports**. Only when the build ran in the car does `develop` go into `main`, by a pull request
-with a **merge commit**, tagged `v1.x.y`, with its [CHANGELOG.md](../CHANGELOG.md) section and a source-only release
+merged as a **squash**, tagged `v1.x.y`, with its [CHANGELOG.md](../CHANGELOG.md) section and a source-only release
 (never a package).

@@ -1160,8 +1160,15 @@ fn slog(sc: &mut Option<StartCpu>, l: &str) {
     }
 }
 
+/// The options of a screen connection to the radio.
+pub fn prepare_car(car: &TcpStream) {
+    use std::os::fd::AsRawFd;
+    let _ = car.set_nodelay(true);
+    set_buf(car.as_raw_fd(), libc::SO_SNDBUF, video_bufs().radio_kb);
+}
+
 /// Screen (type 110): accept the iPhone on `listener`, connect to the radio's screen port, re-wrap.
-pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_key: [u8; 32], skipenc: Option<String>, stats: Arc<Stats>, alive: Arc<AtomicBool>) {
+pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_key: [u8; 32], skipenc: Option<String>, stats: Arc<Stats>, alive: Arc<AtomicBool>, tap: Arc<super::videotest::Tap>) {
     crate::thr::spawn("screen", move || {
         let _ = listener.set_nonblocking(true);
         let start = Instant::now();
@@ -1184,6 +1191,7 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
             Err(e) => return log(&format!("screen: iPhone {peer} connected, but the radio's screen port {radio} refused: {e}")),
         };
         let _ = car.set_nodelay(true);
+        tap.set_car(&car);
         log(&format!("screen: thread {}", thread_fast(0)));
         let bufs = {
             use std::os::fd::AsRawFd;
@@ -1228,7 +1236,7 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
         let mut rs = RadioScreen::new(scid);
         // plain video to the radio only when the device plug-in confirmed its hook for this stream (skipenc.rs);
         // else re-wrapped (AES-128-CTR)
-        let (plain, why) = super::skipenc::decide(scid, skipenc.as_deref());
+        let (mut plain, why) = super::skipenc::decide(scid, skipenc.as_deref());
         stats.skipenc.store(if plain { 2 } else { 1 }, Ordering::Relaxed);
         if plain {
             log(&format!("screen: video to the radio PLAIN (second encryption skipped, skipenc=1): {why}"));
@@ -1340,7 +1348,34 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
             if let Some(c) = sc.as_mut() {
                 c.phase(2);
             }
-            let wrapped = if plain { open_in_place(&mut ps, &mut buf) } else { rewrap_in_place(&mut ps, &mut rs, &mut buf) };
+            tap.note(&buf);
+            let wrapped = if tap.busy() {
+                // the picture test (videotest.rs) has the radio's screen, or has just given it back
+                use super::videotest::Step;
+                let opened = open_in_place(&mut ps, &mut buf);
+                if opened {
+                    match tap.step(&buf) {
+                        Step::Drop => {
+                            bad_run = 0;
+                            t_ready = Instant::now();
+                            if video {
+                                t_vdone = Some(t_ready);
+                            }
+                            continue;
+                        }
+                        Step::Send => {}
+                        Step::Switch(f) => (car, rs, plain) = (f.car, f.rs, f.plain),
+                    }
+                    if video && !plain {
+                        rs.apply(&mut buf[128..]);
+                    }
+                }
+                opened
+            } else if plain {
+                open_in_place(&mut ps, &mut buf)
+            } else {
+                rewrap_in_place(&mut ps, &mut rs, &mut buf)
+            };
             let t_wrapped = Instant::now();
             if let Some(c) = sc.as_mut() {
                 c.phase(3);
@@ -1390,7 +1425,7 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
                             }
                         }
                     }
-                    if !ok {
+                    if !ok && !tap.held() {
                         log("screen: the radio closed its screen connection");
                         break;
                     }

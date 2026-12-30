@@ -33,6 +33,11 @@ the HomeKit key-derivation and nonce labels (`Pair-Setup-Encrypt-Salt`, `PV-Msg0
 TLV8 type numbers. No attribution notice is therefore needed for pair_ap. Had code been taken from it, its MIT licence
 would allow that in this GPL-3.0 project, provided its copyright and permission notice were kept.
 
+`src/wcpd/src/translate/video/` (CarPlay video while parked) is our own code. The message formats, stream identifiers and
+the proxy's use of TLS were learned from `video_probe.c` and `vp_player.c` of
+[mofman/vw-rcd330-desay-b-version-air](https://github.com/mofman/vw-rcd330-desay-b-version-air) (Copyright Andrew
+Moffett, GPL-3.0). No code was copied.
+
 ## Patches against other projects (in this repository)
 
 | Patches | Target | Licence |

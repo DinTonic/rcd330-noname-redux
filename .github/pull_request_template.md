@@ -1,4 +1,5 @@
-<!-- Pull requests go into `develop` (merged as a squash). `develop` goes into `main` only after a car test. -->
+<!-- Pull requests go into `develop` (merged as a squash). `develop` goes into `main` only after a car test.
+     The title becomes the commit message: short and plain, what the change does (about 60 characters, no beta number). -->
 
 ## What changes
 
