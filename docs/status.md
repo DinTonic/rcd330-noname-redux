@@ -47,7 +47,7 @@ packages built on 5614. 5614 is no longer a build base: the package is now built
 | `wcp-rescue` (starts the radio's updater without its screen program) | Emulator only |
 | Early dongle start (drivers and Bluetooth load right after start-up) | Ran in the car once |
 | Settings page (Wireless on/off, Keep connected, Wi-Fi channel, log page, Reset) | In the car (opened and used; not every row checked one by one) |
-| Car name typed with the radio's own keyboard | In the car: saved and applied to Bluetooth at once. Known issues below |
+| Car name typed with the radio's own keyboard | In the car: saved and applied to Bluetooth at once. Known issue below |
 | Everything on after the flash, no card needed (wireless, normal mode, native screen) | In the car |
 | Phone calls | Not tried yet |
 | Navigation prompts | Not tried yet |
@@ -69,9 +69,6 @@ packages built on 5614. 5614 is no longer a build base: the package is now built
 - Short picture pauses, mostly in the first minute of a session.
 - In the latest sessions the picture pauses were about 50 ms each; most were frames the iPhone held back in its
   Wi-Fi power save before they reached the radio.
-- The car-name keyboard sometimes opened with the radio's own Bluetooth name filled in, and its OK then changed the
-  radio's own Bluetooth name. Fixed after 1.0.1 (not yet checked in the car). If your radio's Bluetooth name was
-  changed this way, set it back in the radio's Setup > Bluetooth > Name.
 - After the car name is changed, an iPhone that paired before may keep showing the first name it saw.
 - In the latest test some sessions ended after about a minute; whether the tester ended them is not yet checked.
 - The radio restarts only with the two knobs (or a power cycle). This project never restarts the radio by itself:

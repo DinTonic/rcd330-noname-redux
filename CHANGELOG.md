@@ -14,6 +14,12 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 - The native screen no longer reads the whole screen program (10 MB) again at every start to compare its SHA-256: the
   quick check before it starts (size, time, inode against the install's record) stays.
 
+### Settings page
+
+- A new car name now also asks "Restart now" or "Later" on Back: the Wi-Fi name only changes when wireless restarts,
+  so an iPhone paired before that still got the old one. A channel or Keep connected change made before the rename
+  no longer loses its question.
+
 ### Logging
 
 - Less logging while CarPlay runs, so the picture never waits on a log line: nothing is written per frame or every

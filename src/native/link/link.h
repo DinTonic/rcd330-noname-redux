@@ -250,6 +250,7 @@ void link_tags_live2(int who, uint32_t queue, uint32_t click);   /* who 0 the li
 int page_setup(int on);                                 /* after the list's tags: 1 = the page runs this start */
 int page_on(void);
 void page_want_open(void);
+void page_want_reopen(void);                            /* after the keyboard: a due Restart question stays due */
 int page_tick(uint32_t now, const struct page_in *in, int l1);
 int page_press(const struct link_ev *e, uint32_t now);  /* 1 = one of the page's tags */
 int page_undo(uint32_t now);

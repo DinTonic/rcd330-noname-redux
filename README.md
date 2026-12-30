@@ -63,7 +63,7 @@ repository.
 | **App-Connect**: Phones and Wireless buttons in the radio's own bar, the radio's own pop-ups, the iPhone's name | ✅ (made at build time by the locator from your own update) |
 | **Phones list**: forget a phone, add a phone; **Disconnect** pauses wireless | ✅ (switching between two iPhones: not tried yet) |
 | **Log page** at `http://car.local` on the car's Wi-Fi; full logs on any SD card | ✅ |
-| **Settings page** (Wireless on/off, Keep connected, Wi-Fi channel, log page, Reset) and **own car name** typed with the radio's keyboard | ✅ (known issues: the keyboard sometimes opened with the radio's Bluetooth name and could change it, fix not yet car-tested; an iPhone may keep showing the first name it saw) |
+| **Settings page** (Wireless on/off, Keep connected, Wi-Fi channel, log page, Reset) and **own car name** typed with the radio's keyboard | ✅ (known issue: after a rename, an iPhone that paired before may still show the old name) |
 | **On after the flash**: wireless, the native screen and the settings page need no card | ✅ |
 | Phone calls, navigation prompts | Not tried yet |
 | **Steering-wheel** next/previous over wireless | ✅ |
