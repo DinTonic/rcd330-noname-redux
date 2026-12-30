@@ -368,12 +368,12 @@ stage_racecalm() {
 }
 
 
-# (flash space) wcp-multi (src/wcp-multi): one static program for rtk-btfw, wcp-racecalm, wcp-eject and hmiprep
+# (flash space) wcp-multi (src/wcp-multi): one static program for rtk-btfw, wcp-racecalm, wcp-eject, wcp-btloop and hmiprep
 # (picked by the name it runs under), shipped as /opt/wcp/ui/hmiprep instead of four programs (each with its own C
 # library). Built from the same sources as the four tools' own builds (stages userland, racecalm, hmiprep: still built,
 # for their tests and as the reference its build compares each name with), so run after them.
 stage_multi() {
-    log "wcp-multi (rtk-btfw, wcp-racecalm, wcp-eject, hmiprep in one program)"
+    log "wcp-multi (rtk-btfw, wcp-racecalm, wcp-eject, wcp-btloop, hmiprep in one program)"
     FW="$FW" OUT="$OUT" MUSL="$MUSL" bash "$ROOT/src/wcp-multi/build.sh"   # (bash: a patch file carries no exec bit)
 }
 

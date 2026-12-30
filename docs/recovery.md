@@ -64,3 +64,7 @@ fixable even that way, which is why the flash must have stable power.
 
 This project changes none of the radio's kernel, bootloader, car-interface chip or Bluetooth firmware: on a radio that
 is already on 5624 the updater skips those parts.
+
+The Bluetooth loop fix (`wcp-btloop`) changes one instruction of the radio's own Bluetooth program in memory only,
+never on flash: every start begins with VW's original. If the radio's own Bluetooth seems wrong, a card with
+`wcp-btloopfix-off` (watch only) or `wcp-nobtloop` (not run) and a knob restart give the stock behaviour back.

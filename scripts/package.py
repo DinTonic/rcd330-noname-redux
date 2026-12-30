@@ -5,8 +5,8 @@ usage: build.py <VW's 5624 update .tar> <folder with the built files> [output fo
 
 The folder must hold: the five .ko modules, hostapd, busybox, wcpd-audio, rtl8821c_fw.bin and rtl8821c_config.bin
 (Realtek Bluetooth firmware from linux-firmware), wcp-vmf (src/wcp-vmf/build.sh), plugin/wcpdev.so + plugin/wcpbind
-(src/plugin/build.sh) and wcp-multi (src/wcp-multi/build.sh: rtk-btfw, wcp-racecalm, wcp-eject and hmiprep in one
-program, shipped as ui/hmiprep; one program instead of four saves flash space). No SSH (flash space).
+(src/plugin/build.sh) and wcp-multi (src/wcp-multi/build.sh: rtk-btfw, wcp-racecalm, wcp-eject, wcp-btloop and hmiprep in one
+program, shipped as ui/hmiprep; one program instead of five saves flash space). No SSH (flash space).
 On the radio's flash (/opt/wcp, the root file system, where room is short: docs/developing.md "Flash budget"):
 run.sh, boot.sh, busybox, plugin/ (bound early in the test boot), MANIFEST.sha256, fast/ with the start-up
 programs uncompressed (wcpd, hostapd, wcp-vmf, the Bluetooth firmware, every module but 8821cu: run.sh checks
@@ -65,7 +65,7 @@ for _n, _p in UISRC.items():
 # ui/hmiprep must be the four-tool program (a stand-alone hmiprep would leave the Bluetooth firmware loader, the
 # driver-CD eject and wcp-racecalm without a program)
 _mt = open(UISRC['hmiprep'], 'rb').read()
-for _u in (b'usage: hmiprep go', b'usage: rtk-btfw hciN', b'usage: wcp-eject', b'usage: wcp-racecalm'):
+for _u in (b'usage: hmiprep go', b'usage: rtk-btfw hciN', b'usage: wcp-eject', b'usage: wcp-racecalm', b'usage: wcp-btloop'):
     assert _u in _mt, '%s: not the four-tool program (wcp-multi; no %r)' % (UISRC['hmiprep'], _u)
 # uncompressed on flash: needed before (or for) the unpacking, and the start-up programs
 # (wcp-racecalm, run by the watcher from flash, is a name of ui/hmiprep, see UI)

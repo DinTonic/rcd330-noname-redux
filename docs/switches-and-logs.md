@@ -24,6 +24,8 @@ kept on the radio, so the card can come out).
 | `wcp-carname.txt` | Not empty: its first line becomes the car's Bluetooth, CarPlay and Wi-Fi name (empty line = back to RCD 330 Air XXXX). For when the keyboard is not wanted | Once |
 | `wcp-oldname` / `wcp-oldname-off` | The early names (Bluetooth `RCD330 AIR`, Wi-Fi `RCD330-TEST`) from the next start / this radio's own names again. Wins over the car name | Once |
 | `wcp-noracecalm` | The calming of the radio's SD-card watcher is not done while a card with this file is in | While the card is in |
+| `wcp-btloopfix-off` / `wcp-btloopfix` | The fix for the radio's own Bluetooth re-init loop off (watch only) / on again (the default). Acts within about 2 seconds; a word already changed goes back. A flash keeps the choice | Once |
+| `wcp-nobtloop` | The Bluetooth loop watch does not run at all (or ends, the stock word back) while a card with this file is in | While the card is in |
 | `wcp-rescue` | The next start (two knobs) runs the radio's updater from the USB stick without the screen program; see [recovery.md](recovery.md). Renamed to `wcp-rescue.used`; `wcp-rescue.txt` says what happened | Once |
 
 Files of test builds before 1.0.0 (for example `wcp-normal`, `wcp-test`, `wcp-nativeui`, `wcp-faststart`) are
@@ -48,7 +50,7 @@ flash clears the stored copies (the card in the slot is read again at the next s
 | `wcp-country.txt` | Two-letter Wi-Fi country for the driver and the access point (default `GB`) |
 | `wcp-country-wait.txt` | Milliseconds the access point waits for the channel list after setting the country (0-5000; default 300) |
 | `wcp-audio.txt` | Sound offered to the iPhone and the decoders (default `opus`; also `pcm`, `pcm-typed`, plus tuning words read by `src/wcpd/src/translate/audio.rs`) |
-| `wcp-video.txt` | Video buffer sizes and thread priority (tuning; read by `src/wcpd/src/translate/media.rs`) |
+| `wcp-video.txt` | Video buffer sizes, thread priority and the screen latency (`latency=N` ms, default 30; `latency=0` = the iPhone's 75) (tuning; read by `src/wcpd/src/translate/media.rs`) |
 | `wcp-earlydongle-off` | (empty) No early dongle start: the dongle's drivers start later in the start-up, as before |
 | `wcp-carname-off` | (empty) Your own car name is not used (Bluetooth, CarPlay and Wi-Fi) |
 | `wcp-namelive-off` | (empty) A Bluetooth rename waits until no iPhone is connected |
@@ -76,6 +78,7 @@ The same logs have two sets of names: on the SD card (`wcp-….txt`) and in the 
 | `wcp-power.txt` | `power.log` | Standby and wake |
 | `wcp-boot.txt`, `wcp-bind.txt`, `wcp-plugin.txt` | `boot.log`, `wcpbind.log`, `devplugin.log` | The start-up hook and the CarPlay plug-in |
 | `wcp-native.txt` | | The native screen: its start, verdict and events |
+| `wcp-btloop.txt` | `btloop.log` | The radio's own Bluetooth set-up as `wcp-btloop` saw it: `bt pid … found`, each change of its state words, `set-up round FAILED at step …`, `our word written`, `our word ran` (wanted 4 -> 1), `the next failed round took VW's own quiet branch` (1 -> 3), `stopped in VW's own off state`, `set-up OK`, `stock word back`, and an `after 15 min:` verdict. Its events also go to `radio-summary.txt` as `bt loop fix: …` |
 | `wcp-status.txt` | `wcp-status.txt` | A few lines per card event |
 | `radio-summary.txt` | `radio/summary.txt` | The radio's own short record of every start and event (kept on the radio) |
 | | `radio/history.txt` | Each start's early steps (kept on the radio) |

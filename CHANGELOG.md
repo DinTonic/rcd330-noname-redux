@@ -28,6 +28,10 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ### Wireless CarPlay
 
+- Screen latency: the radio gets `latencyMs` 30 in the screen stream SETUP instead of the iPhone's 75 (a cable's
+  frames are due about 29 ms ahead), so frames are due about 45 ms sooner. `latency=N` in `wcp-video.txt` sets
+  another value, `latency=0` keeps the iPhone's.
+
 - Car name: one name for Bluetooth, CarPlay and Wi-Fi. The Wi-Fi name is the car name with only A-Z, a-z, 0-9, spaces
   and `-` kept (at most 32 characters; nothing left = the default); the default is now `RCD 330 Air XXXX` for Wi-Fi
   too (was `RCD330-Air-XXXX`). It applies at the next start of wireless, never in a running session; the iPhone gets
@@ -58,6 +62,14 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ### Install, safety and recovery
 
+- The radio's own Bluetooth re-init loop is stopped (on by default; emulator-tested only): when the radio's Bluetooth
+  chip fails its set-up, `wcp-btloop` changes one instruction of the running `/opt/bt` in memory only (never on
+  flash), so it tries once more and then stays in VW's own quiet off state instead of resetting the chip every ~15 s
+  all drive. Healthy starts are never changed; the stock instruction goes back at the first good set-up. The place is
+  found at build time in your own update (`src/wcp-btloop/spec.py`, pinned in `bt.pin`); no address is in the
+  repository. Card switches `wcp-btloopfix-off` / `wcp-btloopfix` (watch only / default again) and `wcp-nobtloop`;
+  log `wcp-btloop.txt`.
+
 - Install room check: our files are counted at the size the radio's file system stores them (LZO-compressed; about
   1.1 MiB less than the raw count and still above the real use measured on three car installs), and an earlier
   install's native-screen files that this install replaces count as free. The 24 MiB kept for the updater is
@@ -68,6 +80,10 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
   drive its wireless CarPlay. Such starts are only logged now; the way back from a dark screen is `wcp-rescue`.
 
 ### Logs and diagnostics
+
+- Screen log: `smotion` lines give the frame rate of the moving picture only (2-s windows of 300 kB/s or more: median,
+  lowest, lower quarter, windows under 50 fps) for cable and wireless alike, every 10 s and at the session's end, so a
+  download in the middle of a session has them too.
 
 - Keep-awake log: each probe answered after 50 ms or more (or not within 100 ms) gets a line with its send time in
   ms; the round trip uses the kernel's arrival time, so a busy CPU does not add to it. The totals separate answered

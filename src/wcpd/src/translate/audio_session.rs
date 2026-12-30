@@ -168,7 +168,7 @@ impl Conn {
             match (ty, fmt) {
                 (110, _) => {
                     plans.push((ty, Plan::Screen(super::media::tcp_phone_screen().map_err(e)?, scid, super::skipenc::publish(scid))));
-                    to_radio.push(st.clone());
+                    to_radio.push(super::media::screen_stream_to_radio(&st, id));
                 }
                 (100 | 101, Some(f)) if f.codec == Codec::Opus => {
                     let mask = if ty == 100 { out100 } else { out101 };

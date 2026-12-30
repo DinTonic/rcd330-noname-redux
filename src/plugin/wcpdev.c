@@ -53,6 +53,7 @@
  * The same counter keeps gap histograms (lines "sgaps ...", every 10 s with frames and as totals at each run end
  * and the session end; docs/translator.md "Gap lines"): arrival gaps by frame size, the lead time value, and the
  * step of the display time it implies (frame time + lead). Same bins as wcpd's "gaps:" lines.
+ * Lines "smotion ...": the 2-s windows in motion only (300 kB/s or more, as wcpd's), cable and wireless alike.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -1113,6 +1114,46 @@ static void sg_end(const char *src, int session)
     }
 }
 
+/* Motion-only fps (slock held): 2-s windows (1.5 s or longer) of MOTION_KBS or more, per session, as wcpd's motion test by bytes.
+ * A line every SG_WINS windows when new motion windows came, and at each run end and the session end. */
+#define MOTION_KBS 300
+#define MO_MAX 4096
+static uint16_t mo_fps10[MO_MAX];
+static uint32_t mo_n, mo_slow, mo_said; /* windows kept, under 50 fps, mo_n at the last line */
+static const char *mo_src;
+
+static int u16cmp(const void *a, const void *b) { return (int)*(const uint16_t *)a - (int)*(const uint16_t *)b; }
+
+static void mo_window(const char *src, uint32_t f10, uint64_t kbs)
+{
+    if (mo_src && src && strcmp(mo_src, src)) /* another source: a new session's counts */
+        mo_n = mo_slow = mo_said = 0;
+    mo_src = src;
+    if (kbs < MOTION_KBS)
+        return;
+    if (mo_n < MO_MAX)
+        mo_fps10[mo_n++] = f10 > 0xffff ? 0xffff : (uint16_t)f10;
+    if (f10 < 500)
+        mo_slow++;
+}
+
+static void mo_print(const char *what, int session)
+{
+    if (mo_n && mo_n != mo_said) {
+        static uint16_t v[MO_MAX];
+        memcpy(v, mo_fps10, mo_n * sizeof v[0]);
+        qsort(v, mo_n, sizeof v[0], u16cmp);
+        uint32_t med = v[mo_n / 2], low = v[0], q = v[mo_n / 4];
+        slog("smotion %s%s windows=%u (2 s, %u kB/s or more) fps median %u.%u lowest %u.%u lower quarter %u.%u; "
+             "under 50 fps %u (%u%%)",
+             mo_src ? mo_src : "?", what, mo_n, MOTION_KBS, med / 10, med % 10, low / 10, low % 10, q / 10, q % 10,
+             mo_slow, mo_slow * 100 / mo_n);
+        mo_said = mo_n;
+    }
+    if (session)
+        mo_n = mo_slow = mo_said = 0;
+}
+
 static void scr_window(uint64_t end) /* slock held */
 {
     uint64_t d = end > sc.w0 ? end - sc.w0 : 0;
@@ -1126,8 +1167,11 @@ static void scr_window(uint64_t end) /* slock held */
          (unsigned long long)(sc.in_sum / sc.n % 1000 / 100), sc.in_max / 1000, sc.in_max % 1000 / 100,
          (unsigned long long)(sc.n > sc.nolead ? sc.lead_sum / (sc.n - sc.nolead) / 1000000 : 0), sc.nolead, sc.err,
          (unsigned long long)sc.total);
-    if (++sg_wins >= SG_WINS)
+    mo_window(sc.src_win, f, d >= 1500000 ? sc.bytes * 1000 / d : 0); /* a short last window is no sample */
+    if (++sg_wins >= SG_WINS) {
         sg_flush(sc.src_win);
+        mo_print(" so-far", 0);
+    }
     if (sc.src_win && !strcmp(sc.src_win, "wireless"))
         tf_window(d);
     sc.r_win++;
@@ -1165,6 +1209,7 @@ static void scr_count(uint64_t t0, uint64_t t1, uint64_t len, uint64_t lead_ns, 
         scr_window(sc.last);
         scr_summary("ended", sc.last);
         sg_end(sc.src_win, 0);
+        mo_print(" so-far", 0);
         slog("screen pause: no frame for %llu.%llu s", (unsigned long long)((t0 - sc.last) / 1000000),
              (unsigned long long)((t0 - sc.last) % 1000000 / 100000));
         sc.last = 0;
@@ -1216,12 +1261,17 @@ static void screen_flush(const char *why)
         scr_window(sc.last);
         scr_summary("ended", sc.last);
         sg_end(sc.src_win, 1);
+        mo_print(" total session", 1);
         slog("screen frames stopped (%s); total %llu", why, (unsigned long long)sc.total);
         sc.last = 0;
     } else if (sg_t.n) {
         sg_print(sg_src, " total session", &sg_t);
         memset(&sg_t, 0, sizeof sg_t);
         sg_src = 0;
+    }
+    if (mo_n) {
+        mo_said = 0;
+        mo_print(" total session", 1);
     }
     pthread_mutex_unlock(&slock);
 }
