@@ -145,7 +145,7 @@ Or point at the file with `FW=/path/to/update.tar ./build.sh`. The first build t
 downloads); a second `./build.sh` about 4 minutes. It ends with the package's SHA-256 and its build details:
 
 ```
-version 1.0.1
+version 1.1.0
 date <today, UTC>
 commit <the commit you built, e.g. 08903bb; with "+" if you changed tracked files>
 github DinTonic/rcd330-noname-redux

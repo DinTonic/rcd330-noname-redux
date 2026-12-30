@@ -5,6 +5,11 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
+Built from VW's 5624 update only. Test builds 1.1.0-beta.1 to beta.8 ran in the car; the radio Bluetooth loop fix
+is proven in the emulator, not yet on a cold start in the car.
+
 ### Firmware
 
 - 5614 is no longer a build base: the build takes VW's 5624 update only (`config/pins.env`, `./build.sh` with no
@@ -115,7 +120,7 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
   background once a day; `RCD330_NO_UPSTREAM_CHECK=1` turns it off); `emulator/check-upstream.sh` also counts the
   HMI rebuild's files.
 
-## [1.0.1] - unreleased
+## [1.0.1] - not released on its own (part of 1.1.0)
 
 Build fixes found by building 1.0.0 from a fresh clone, as a newcomer. The radio side is unchanged but for the
 RTL8821CU driver's build-time string.
@@ -187,5 +192,6 @@ VW 5614 update. What ran in the car is listed in [docs/status.md](docs/status.md
 - Boot-safety rehearsal under the radio's own shell version; a native macOS emulator of the whole radio; an emulator
   boot gate; CI for everything that needs no VW file.
 
-[Unreleased]: https://github.com/DinTonic/rcd330-noname-redux/compare/v1.0.0...develop
+[Unreleased]: https://github.com/DinTonic/rcd330-noname-redux/compare/v1.1.0...develop
+[1.1.0]: https://github.com/DinTonic/rcd330-noname-redux/releases/tag/v1.1.0
 [1.0.0]: https://github.com/DinTonic/rcd330-noname-redux/releases/tag/v1.0.0
