@@ -3,21 +3,26 @@
 # file system from your update.
 # Run after scripts/build-all.sh, inside the build container:
 #
-#   FW=/fw/<your 5614 update>.tar emulator/docker-build.sh
+#   FW=/fw/<your 5624 update>.tar emulator/docker-build.sh
 #
 # Written from the commands used during development; the QEMU part takes ~30 minutes the first time.
 # EMU_ROOTFS_ONLY=1: only the sources and the whole-radio file system (no Linux QEMU build), e.g. to
 # prepare a new upstream version for the native Mac emulator (docs/testing.md "Updating to a new upstream").
 #
-# Pinned upstream versions: rcd330-fw 06d3cc3, qemu-rcd330 a2ffdb7b6d (our two QEMU fixes are upstream since
-# 95c4ccd8a3). Earlier pins, for a rollback: rcd330-fw ae7adf593c81013994bfac5cad3b50d5718beafd, qemu
+# Pinned upstream versions: rcd330-fw b9f86a6, qemu-rcd330 f4a2c20c0b (our two QEMU fixes are upstream since
+# 95c4ccd8a3). Earlier pins, for a rollback: rcd330-fw 06d3cc3c2b0495786785b3671711dd03a7d850c7, qemu
+# a2ffdb7b6d73d17c4780d9619b33e4506978851d; rcd330-fw ae7adf593c81013994bfac5cad3b50d5718beafd, qemu
 # 95c4ccd8a37ce5dfb52eda0252ae3ef7bb4c1490; and rcd330-fw 5bfcd05444204f4ee209e99c21c552b289f786fc, qemu
 # 5f2040801e9b43bfe1e1aa4d4fa7bd042cbc300b.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 B=$ROOT/build
 E=$B/emulator
-: "${FW:?set FW to your 5614 update .tar}"
+: "${FW:?set FW to your 5624 update .tar}"
+# the update's software (CUSTM_PQ) names its cache folder
+V=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
+[ "$V" = 5624 ] || { echo "$FW: not a 5624 update (5614 is no longer a build base)" >&2; exit 1; }
+CACHE_NAME=std_plus_pss-6.5inch_${V}_VW_PQ_ROW
 export REALGCC=arm-linux-gnueabi-gcc-9
 MUSL=$B/sysroot/bin/musl-gcc
 mkdir -p "$E"
@@ -26,8 +31,8 @@ echo "=== sources"
 [ -d "$E/rcd330-fw" ] || git clone https://github.com/dmaniaa/rcd330-fw "$E/rcd330-fw"
 # EMU_FW_REV / EMU_QEMU_REV: other upstream versions (only to stage a new upstream beside the current one, see
 # docs/testing.md "Updating to a new upstream"; emulator/check-upstream.sh lists newer commits).
-FW_REV=${EMU_FW_REV:-06d3cc3c2b0495786785b3671711dd03a7d850c7}
-QEMU_REV=${EMU_QEMU_REV:-a2ffdb7b6d73d17c4780d9619b33e4506978851d}
+FW_REV=${EMU_FW_REV:-b9f86a6651409a6b3a34aeaa5f08cf507ed4a043}
+QEMU_REV=${EMU_QEMU_REV:-f4a2c20c0b7bb38157362218302c1663bdfb6ee9}
 [ "$(git -C "$E/rcd330-fw" rev-parse HEAD)" = "$FW_REV" ] || git -C "$E/rcd330-fw" checkout -q "$FW_REV"
 [ -d "$E/qemu" ] || git clone -b rcd330 https://github.com/dmaniaa/qemu-rcd330 "$E/qemu"
 [ "$(git -C "$E/qemu" rev-parse HEAD)" = "$QEMU_REV" ] || git -C "$E/qemu" checkout -q "$QEMU_REV"
@@ -53,14 +58,15 @@ rm -rf "$E/rcd330-fw/qemu" && ln -s "$E/qemu" "$E/rcd330-fw/qemu"
 echo "=== whole-radio file system"
 cd "$E/rcd330-fw"
 # The update's links point outside the unpack folder; unpack so they stay inside it.
-cp tools/build_rootfs.sh tools/build_rootfs.sh.orig 2>/dev/null || true
-sed -i 's|^tar -xf "\$FW_SRC" -C "\$STAGE_DIR"$|python3 -I '"$ROOT"'/tests/emulator/safe_extract.py "$FW_SRC" "$STAGE_DIR"|; s#^(cd "\$FACTORY_BASE_STAGE" \&\& tar "\${FACTORY_TAR_ARGS\[@\]}" .) | (cd "\$STAGE_DIR" \&\& tar -Uxf -)$#(cd "$FACTORY_BASE_STAGE" \&\& tar "${FACTORY_TAR_ARGS[@]}" .) | python3 -I '"$ROOT"'/tests/emulator/safe_extract.py - "$STAGE_DIR"#' tools/build_rootfs.sh
+[ -f tools/build_rootfs.sh.orig ] || cp tools/build_rootfs.sh tools/build_rootfs.sh.orig 2>/dev/null || true   # (a rerun keeps the first)
+sed -i 's|^tar -xf "\$FW_SRC" -C "\$STAGE_DIR"$|python3 -I '"$ROOT"'/tests/emulator/safe_extract.py "$FW_SRC" "$STAGE_DIR"|; s#^(cd "\$FACTORY_BASE_STAGE" \&\& tar "\${FACTORY_TAR_ARGS\[@\]}" .) | (cd "\$STAGE_DIR" \&\& tar \(-Uxf -\|"\${TAR_EXTRACT_ARGS\[@\]}"\))$#(cd "$FACTORY_BASE_STAGE" \&\& tar "${FACTORY_TAR_ARGS[@]}" .) | python3 -I '"$ROOT"'/tests/emulator/safe_extract.py - "$STAGE_DIR"#' tools/build_rootfs.sh
+[ "$(grep -c safe_extract.py tools/build_rootfs.sh)" = 2 ] || { echo "upstream build_rootfs.sh changed (unpack lines); update this script" >&2; exit 1; }
 # Screen on VNC without the Qt window, reachable from outside the container (emulator/docker-run.sh).
 sed -i 's|^if \[\[ "\$HEADLESS" -eq 0 \]\]; then$|if [[ "$HEADLESS" -eq 0 \|\| -n "${RCD330_VNC:-}" ]]; then|; s|-vnc "127.0.0.1:\${VNC_DISPLAY}"|-vnc "${RCD330_BIND:-127.0.0.1}:${VNC_DISPLAY}"|; s|socket,id=vipctl,host=127.0.0.1,|socket,id=vipctl,host=${RCD330_BIND:-127.0.0.1},|' tools/run_rcd330.sh
 # Opt-in guest memory (RCD330_MEM=1536 → -m 1536; default stays the machine's 512 MiB). The update test
 # (tests/emulator/update-test/emu.sh run) needs it: the whole root file system lives in RAM there.
 grep -q RCD330_MEM tools/run_rcd330.sh || sed -i 's|^if \[\[ -n "\$SD_IMG" \]\]; then$|if [[ -n "${RCD330_MEM:-}" ]]; then QEMU_CMD+=(-m "$RCD330_MEM"); fi\n&|' tools/run_rcd330.sh
-mkdir -p original-fw && ln -sf "$FW" original-fw/std_plus_pss-6.5inch_5614_VW_PQ_ROW.tar
+mkdir -p original-fw && ln -sf "$FW" original-fw/$CACHE_NAME.tar
 # Guest helpers built from source rather than the prebuilt copies.
 mkdir -p build/arm_init build/arm_hal_shim "$B/fwlib"
 "$MUSL" -march=armv7-a -static -O2 -o build/arm_init/init tools/arm_init/init.c
@@ -73,11 +79,11 @@ arm-linux-gnueabi-gcc-9 $SHIM_CHECK -O2 -march=armv7-a -mfpu=vfpv3 -mfloat-abi=s
     -shared -fPIC -nostdlib -Wl,-s -o build/arm_hal_shim/libhal_gpio_shim.so tools/arm_hal_shim/hal_gpio_shim.c \
     "$ROOT/tests/emulator/glibc213_compat.c" "$L/libdl.so.2" "$L/libpthread.so.0" "$L/libc.so.6" -lgcc
 # (without glibc213_compat.c the radio's hmi stops at start: "undefined symbol: fstat")
-BUSYBOX_BIN="$B/busybox-full-emulator/busybox" ./tools/build_rootfs.sh --fw original-fw/std_plus_pss-6.5inch_5614_VW_PQ_ROW.tar >/dev/null
-C=build/cache/std_plus_pss-6.5inch_5614_VW_PQ_ROW
+BUSYBOX_BIN="$B/busybox-full-emulator/busybox" ./tools/build_rootfs.sh --fw original-fw/$CACHE_NAME.tar >/dev/null
+C=build/cache/$CACHE_NAME
 [ -f $C/rootfs.base.cpio.gz ] || cp $C/rootfs.cpio.gz $C/rootfs.base.cpio.gz
 # (an existing rootfs.base.cpio.gz is kept: after an upstream update, stage into a fresh folder or delete it first)
 if [ "${EMU_ROOTFS_ONLY:-0}" = 1 ]; then echo "=== done (EMU_ROOTFS_ONLY=1)"; exit 0; fi
 
 echo "=== done. Run the whole radio headless:"
-echo "  cd $E/rcd330-fw && ./tools/run_rcd330.sh --fw original-fw/std_plus_pss-6.5inch_5614_VW_PQ_ROW.tar --headless"
+echo "  cd $E/rcd330-fw && ./tools/run_rcd330.sh --fw original-fw/$CACHE_NAME.tar --headless"

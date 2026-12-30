@@ -2,7 +2,9 @@
 
 Tested on one Volkswagen RCD 330 "Noname" (`6RD035187B`, hardware 541, software 5614) in one car, with one
 ALFA Network RTL8821CU dongle (`0bda:c820`) and one iPhone. "In the car" means seen working on the real radio in its
-logs (or, where marked, reported by the tester), not proven over months of driving.
+logs (or, where marked, reported by the tester), not proven over months of driving. The rows below were seen with
+packages built on 5614. 5614 is no longer a build base: the package is now built on VW's 5624 update, and a radio on
+5614 installs it directly; this project's part on 5624 is tested in the emulator.
 
 > [!NOTE]
 > **What ran in the car on 26 Dec 2026** is the last test build, which has 1.0.0's features and defaults (wireless,
@@ -28,6 +30,8 @@ logs (or, where marked, reported by the tester), not proven over months of drivi
 | Cable CarPlay right after a wireless session (dongle pulled, cable in) | In the car |
 | Steering-wheel next/previous during wireless CarPlay | In the car (reported by the tester) |
 | 5 GHz access point at 80 MHz | In the car |
+| 5 GHz CarPlay profile (20 MHz, full Apple element, Interworking) and keep-awake | In the car since beta.3, being judged |
+| WMM rules for the iPhone's video, per-probe keep-awake log | Built, not yet in the car |
 | Siri from the steering-wheel button (microphone stream up, Siri listens and answers) | In the car |
 | "Hey Siri" over wireless | In the car (reported by the tester) |
 | Day/night switching of the CarPlay screen | Reported in the car |
@@ -39,7 +43,7 @@ logs (or, where marked, reported by the tester), not proven over months of drivi
 | Disconnect pauses wireless (the dongle keeps power); Turn on brings it back | In the car (earlier test builds reconnected slowly or not at all) |
 | Wireless > Turn off / Turn on | In the car (back in about 5 s). A reconnect within about 10 s of the iPhone leaving often failed; the fix (the radio holds the Wi-Fi details until 12 s after the iPhone left) is not yet confirmed in the car |
 | A bad native start falls back to the radio's own screen and puts the radio's own file back | Emulator only |
-| Two starts in a row in which the native screen never appeared bring the radio's own screen back | Emulator only |
+| Two starts in a row in which the native screen never appeared bring the radio's own screen back for one start; three such rounds turn it off | Host tests only (changed after a 1.0.0 car log: a start woken with the screen off had turned the native screen off) |
 | `wcp-rescue` (starts the radio's updater without its screen program) | Emulator only |
 | Early dongle start (drivers and Bluetooth load right after start-up) | Ran in the car once |
 | Settings page (Wireless on/off, Keep connected, Wi-Fi channel, log page, Reset) | In the car (opened and used; not every row checked one by one) |
@@ -47,8 +51,9 @@ logs (or, where marked, reported by the tester), not proven over months of drivi
 | Everything on after the flash, no card needed (wireless, normal mode, native screen) | In the car |
 | Phone calls | Not tried yet |
 | Navigation prompts | Not tried yet |
-| Going back to stock by flashing the plain 5614 update | Emulator only |
-| Software other than 5614 before the flash (older: update; newer: downgrade) | Not tried |
+| Going back to stock by flashing the plain VW update | Emulator only |
+| A radio on 5614 flashed with the 5624 package | VW's part: yes, on a car. Ours was refused there for room (fixed since: 20 MiB margin, matching boot loader and kernel names); a second flash installed it. Not yet seen in one flash |
+| Software older than 5614 or newer than 5624 before the flash (older: update; newer: downgrade) | Not tried |
 
 ## Numbers from the car
 
@@ -60,11 +65,13 @@ logs (or, where marked, reported by the tester), not proven over months of drivi
 
 ## Known limits
 
-- One radio, one iPhone, one dongle. No other software version than 5614 has been tried.
+- One radio, one iPhone, one dongle. No software version other than 5614 and 5624 has been tried.
 - Short picture pauses, mostly in the first minute of a session.
 - In the latest sessions the picture pauses were about 50 ms each; most were frames the iPhone held back in its
   Wi-Fi power save before they reached the radio.
-- The car-name keyboard opens with the radio's own Bluetooth name filled in, not the car name set before.
+- The car-name keyboard sometimes opened with the radio's own Bluetooth name filled in, and its OK then changed the
+  radio's own Bluetooth name. Fixed after 1.0.1 (not yet checked in the car). If your radio's Bluetooth name was
+  changed this way, set it back in the radio's Setup > Bluetooth > Name.
 - After the car name is changed, an iPhone that paired before may keep showing the first name it saw.
 - In the latest test some sessions ended after about a minute; whether the tester ended them is not yet checked.
 - The radio restarts only with the two knobs (or a power cycle). This project never restarts the radio by itself:

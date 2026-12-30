@@ -1,14 +1,14 @@
 #!/bin/bash
 # Builds hmiprep (the native screen's start, verdict and fallback; stage 0a) for the radio: a static ARM program (musl,
-# the same toolchain as wcp-eject and rtk-btfw in scripts/build-all.sh) in build/hmiprep/hmiprep, after the host
-# tests (src/hmiprep/test/host_test.sh, a host build with its paths under a test folder and the mounts faked).
+# the same toolchain as wcp-eject and rtk-btfw in scripts/build-all.sh) in build/hmiprep/hmiprep. Its host tests
+# (src/hmiprep/test/host_test.sh) run in src/wcp-multi/build.sh, on the program that ships.
 # Run inside the native build container, after build-all.sh has made build/sysroot (musl):
 #
-#   docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v ~/rcd330:/fw:ro -w /work \
+#   docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v "$PWD/firmware":/fw:ro -w /work \
 #       rcd330-build-native src/hmiprep/build.sh
 #
-# The size and SHA-256 of the 5614 hmi are read from your own update (FW=/fw/<file>.tar, default the first
-# /fw/*5614*.tar) and baked into the program; nothing of VW's is written into the repository or into build/hmiprep.
+# The size and SHA-256 of VW's hmi are read from your own update (FW=/fw/<file>.tar, default the first
+# /fw/*5624*.tar) and baked into the program; nothing of VW's is written into the repository or into build/hmiprep.
 # Nothing built here has run on the real radio.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -21,25 +21,22 @@ trap 'rm -rf "$TMP"' EXIT
 fail() { echo "src/hmiprep/build.sh: $*" >&2; exit 1; }
 mkdir -p "$OUT"
 [ -x "$MUSL" ] || fail "no musl-gcc at $MUSL (scripts/build-all.sh makes build/sysroot)"
-FW=${FW:-$(ls /fw/*5614*.tar 2>/dev/null | head -n1 || true)}
-[ -n "$FW" ] && [ -f "$FW" ] || fail "no update file (mount your ~/rcd330 at /fw, or FW=...)"
-tar -xf "$FW" -C "$TMP" opt/hmi || fail "no opt/hmi in $FW"
+FW=${FW:-$(ls /fw/*5624*.tar /fw/*/*5624*.tar 2>/dev/null | head -n1 || true)}
+[ -n "$FW" ] && [ -f "$FW" ] || fail "no update file (mount the folder with your update at /fw, or FW=...)"
+tar -xf "$FW" -C "$TMP" opt/hmi opt/stdplus.ini || fail "no opt/hmi in $FW"
 SIZE=$(stat -c %s "$TMP/opt/hmi")
 SHA=$(sha256sum "$TMP/opt/hmi" | cut -d' ' -f1)
-DEFS="-DHMI_SIZE=$SIZE -DHMI_SHA256=\"$SHA\""
+# the update's software (CUSTM_PQ), named in hmiprep's messages
+HFW=$(sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' "$TMP/opt/stdplus.ini" | head -n 1)
+[ "$HFW" = 5624 ] || fail "$FW: not a 5624 update (5614 is no longer a build base)"
+DEFS="-DHMI_SIZE=$SIZE -DHMI_SHA256=\"$SHA\" -DHMI_FW=\"$HFW\""
 
-echo "=== host tests"
-python3 -I "$HERE/test/mkfake.py" "$TMP/fake-hmi"
-gcc -O1 -Wall -Wextra -Werror -DHMIPREP_TEST -DHMI_SIZE=4096 -DHMI_SHA256="\"$(sha256sum < "$TMP/fake-hmi" | cut -d' ' -f1)\"" \
-    -o "$TMP/hmiprep-host" "$HERE/hmiprep.c"
-HMIPREP_HOST="$TMP/hmiprep-host" HMIPREP_FAKE="$TMP/fake-hmi" bash "$HERE/test/host_test.sh"
-
-# the patch (stage 0b on; HMIPREP_PATCH=<file>): checked at build time against your 5614 hmi by a host build of the
+# the patch (stage 0b on; HMIPREP_PATCH=<file>): checked at build time against your hmi by a host build of the
 # same code (overlaps, bounds, old bytes, the segment header, the result line; both variants of opt lines), then
 # shipped as hmi.patch
 gcc -O1 -Wall -Wextra -Werror $DEFS -o "$TMP/hmiprep-check" "$HERE/hmiprep.c"
 rm -f "$OUT/hmi.patch"
-# No patch given: the LOCATOR, if there is one, makes it from your own 5614 hmi at build time (no VW bytes and no
+# No patch given: the LOCATOR, if there is one, makes it from your own hmi at build time (no VW bytes and no
 # address table in the repository). Contract: "$HMIPREP_LOCATOR <VW's hmi> <patch to write>", exit 0 = the patch is
 # written; anything else (a rule found 0 or 2 places, ...) = no native screen. Default: src/native/locator/make-patch
 # when it exists. A located patch that fails the check below is dropped with a message (the build goes on with VW's own
@@ -76,4 +73,4 @@ arm-linux-gnueabi-strip "$OUT/hmiprep"
 file "$OUT/hmiprep" 2>/dev/null || true
 ls -l "$OUT/hmiprep"
 sha256sum "$OUT/hmiprep"
-echo "hmiprep built for the 5614 hmi of $SIZE bytes (its SHA-256 baked in)"
+echo "hmiprep built for the $HFW hmi of $SIZE bytes (its SHA-256 baked in)"

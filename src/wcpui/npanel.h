@@ -4,6 +4,9 @@
 #ifndef NPANEL_H
 #define NPANEL_H
 
+/* about the characters one pop-up line shows (561 px text box, ~14.5 px a character) */
+enum { NP_FIT_CH = 38 };
+
 /* a long text over up to n lines of about w characters (cut at spaces); returns the lines used */
 static int pn_np_wrap(const char *t, char (*out)[NP_LINE_CH], int n, int w)
 {
@@ -33,7 +36,7 @@ static int pn_native_req(const struct pn *p, const struct pn_ui *u, const struct
     case PV_FORGET:
         r->kind = NP_CONFIRM; r->nlines = 3;
         snprintf(r->line[0], NP_LINE_CH, "Forget %s?", p->forget_name);
-        snprintf(r->line[1], NP_LINE_CH, "It will not connect wirelessly any more");
+        snprintf(r->line[1], NP_LINE_CH, "It will no longer connect wirelessly");
         snprintf(r->line[2], NP_LINE_CH, "until it is added again.");
         snprintf(r->btn[0], NP_BTN_CH, "Cancel");
         snprintf(r->btn[1], NP_BTN_CH, "Forget");
@@ -48,9 +51,9 @@ static int pn_native_req(const struct pn *p, const struct pn_ui *u, const struct
         r->kind = p->settings ? NP_THREE : NP_CONFIRM; r->nlines = 6;   /* Close | Turn off / Turn on (no Restart);
                                                  * + Settings with the settings page on */
         if (pn_cable(s) && !pend)       /* a phone on the cable: wireless waits */
-            snprintf(r->line[0], NP_LINE_CH, "%s", s->cable == 2 || s->hwcable == 2 ? "Android phone on the cable \xc2\xb7 wireless paused" :
-                     "iPhone connected by cable \xc2\xb7 wireless paused");
-        else snprintf(r->line[0], NP_LINE_CH, "Wireless CarPlay: %s%s%s", on ? "On" : pn_paused(s) && !pend ? "Paused \xc2\xb7 Turn on to resume" : "Off",
+            snprintf(r->line[0], NP_LINE_CH, "%s", s->cable == 2 || s->hwcable == 2 ? "Android on cable \xc2\xb7 wireless paused" :
+                     "iPhone on cable \xc2\xb7 wireless paused");
+        else snprintf(r->line[0], NP_LINE_CH, "Wireless CarPlay: %s%s%s", on ? "On" : pn_paused(s) && !pend ? "Paused, tap Turn on" : "Off",
                       pend ? " \xc2\xb7 " : "", pend ? pend : "");   /* paused by Disconnect */
         snprintf(r->line[1], NP_LINE_CH, "Adapter: %s", s->adapter ? "Connected" : "Not plugged in");
         snprintf(r->line[2], NP_LINE_CH, "Wi-Fi: %s", wifi);
@@ -71,8 +74,9 @@ static int pn_native_req(const struct pn *p, const struct pn_ui *u, const struct
         snprintf(r->btn[1], NP_BTN_CH, "Reset");
         return 1;
     case PV_SETRESTART:     /* after the page's Back, a change of Keep connected / Wi-Fi channel / Reset */
-        r->kind = NP_CONFIRM; r->nlines = 1;
-        snprintf(r->line[0], NP_LINE_CH, "Wireless CarPlay restarts to use the new settings.");
+        r->kind = NP_CONFIRM; r->nlines = 2;
+        snprintf(r->line[0], NP_LINE_CH, "Wireless CarPlay restarts");
+        snprintf(r->line[1], NP_LINE_CH, "to use the new settings.");
         snprintf(r->btn[0], NP_BTN_CH, "Later");
         snprintf(r->btn[1], NP_BTN_CH, "Restart now");
         return 1;
@@ -97,7 +101,7 @@ static int pn_native_req(const struct pn *p, const struct pn_ui *u, const struct
         r->kind = ab == AB_OFF ? NP_CONFIRM : NP_PROGRESS;
         r->spin = ab == AB_STARTING;    /* a wait: VW's template with its spinner turning */
         snprintf(r->line[0], NP_LINE_CH, "%s", title ? title : "");
-        r->nlines = 1 + pn_np_wrap(body ? body : "", &r->line[1], 3, ab == AB_OFF ? 46 : 40);
+        r->nlines = 1 + pn_np_wrap(body ? body : "", &r->line[1], 3, NP_FIT_CH);
         if (ab == AB_OFF) {
             snprintf(r->btn[0], NP_BTN_CH, "Cancel");
             snprintf(r->btn[1], NP_BTN_CH, "%s", p->wlp == WLP_ON ? "Turning on\xe2\x80\xa6" : "Turn on");
@@ -155,7 +159,7 @@ static int pn_item_req(int item, int st, const struct pn_ui *u, struct np_req *r
             snprintf(r->line[2], NP_LINE_CH, "Tap Try again to start it now.");
         } else {
             snprintf(r->line[0], NP_LINE_CH, "%s did not answer.", pn_who(u));
-            snprintf(r->line[1], NP_LINE_CH, "Is Bluetooth and Wi-Fi on on the iPhone?");
+            snprintf(r->line[1], NP_LINE_CH, "iPhone: are Bluetooth and Wi-Fi on?");
             snprintf(r->line[2], NP_LINE_CH, "%s", u->gaveup ? "Tap Try again to call it again." : "The radio keeps trying by itself.");   /* the safety net gave up */
         }
         snprintf(r->btn[0], NP_BTN_CH, "Close");

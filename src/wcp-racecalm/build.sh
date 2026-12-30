@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds wcp-racecalm for the radio (racecalm.c): static ARM (musl), stripped -> $OUT/wcp-racecalm. Run inside the build
-# container: scripts/build-all.sh racecalm (or with FW=/fw/<5614 update>.tar MUSL=... OUT=... directly).
+# container: scripts/build-all.sh racecalm (or with FW=/fw/<5624 update>.tar MUSL=... OUT=... directly).
 # The SD-card watcher program is read from your update file into a temporary folder; sites.py writes the words the
 # tool checks and changes as a header there (racecalm_sites.h). Nothing of the radio's goes into the repository or
 # stays in build/: it is only inside the built tool. The host unit tests (test/run_tests.sh) run first.
@@ -11,8 +11,8 @@ HERE=$ROOT/src/wcp-racecalm
 OUT=${OUT:-$ROOT/build/out}
 MUSL=${MUSL:-$ROOT/build/sysroot/bin/musl-gcc}
 export REALGCC=${REALGCC:-arm-linux-gnueabi-gcc-9}
-FW=${FW:-$(ls /fw/*5614*.tar 2>/dev/null | head -n1 || true)}
-[ -n "$FW" ] && [ -f "$FW" ] || { echo "no update file (FW=/fw/<5614 update>.tar)" >&2; exit 1; }
+FW=${FW:-$(ls /fw/*5624*.tar /fw/*/*5624*.tar 2>/dev/null | head -n1 || true)}
+[ -n "$FW" ] && [ -f "$FW" ] || { echo "no update file (FW=/fw/<5624 update>.tar)" >&2; exit 1; }
 TMPD=$(mktemp -d /tmp/racecalm.XXXXXX)
 trap 'rm -rf "$TMPD"' EXIT
 mkdir -p "$OUT"

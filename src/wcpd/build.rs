@@ -3,7 +3,7 @@
 //!    Apache-2.0, copied unchanged; THIRD-PARTY.md) and links the objects. Needs perl and the cross compiler (the
 //!    `rcd330-build` image has both). WCP_NO_ASM=1 leaves it out (portable RustCrypto code only).
 //! 2. Links the audio codec libraries when the `codecs` feature is on (docs/translator.md). Nothing
-//!    happens without the feature. The libraries come from `scripts/build-all.sh codecs`: build/codecs/arm/lib for the
+//!    happens without the feature. The libraries come from `scripts/build-all.sh codecs` (host half: WCP_CARGO_TEST=1): build/codecs/arm/lib for the
 //! radio (armv7 musl), build/codecs/host/lib for everything else (the build machine's tests); WCP_CODECS_DIR overrides.
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(wcp_arm_asm)");
@@ -69,7 +69,7 @@ fn codecs() {
     for lib in ["wcpcodec", "avcodec", "avutil", "opus"] {
         let f = format!("{dir}/lib{lib}.a");
         if !std::path::Path::new(&f).exists() {
-            panic!("feature `codecs`: {f} is missing; run `scripts/build-all.sh codecs` first (or set WCP_CODECS_DIR)");
+            panic!("feature `codecs`: {f} is missing; run `WCP_CARGO_TEST=1 scripts/build-all.sh codecs` first (or set WCP_CODECS_DIR)");
         }
         println!("cargo:rerun-if-changed={f}");
     }

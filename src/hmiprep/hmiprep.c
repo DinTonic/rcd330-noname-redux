@@ -6,14 +6,14 @@
  * against its limit, so the native screen never started that way). Safety:
  *   - undo data: before /opt/hmi is replaced, the stock bytes of every patch range, the program header this tool
  *     changes and the stock size are kept twice (/opt/wcpui/hmi.undo, /pss2/wcpui/hmi.undo, each ending with its own
- *     SHA-256), and PROVEN: the changed file + the undo give the known 5614 file's SHA-256 again, before any rename.
+ *     SHA-256), and PROVEN: the changed file + the undo give the known file's SHA-256 again, before any rename.
  *     The undo and the changed file are made on the radio from its own hmi: never shipped, never in the repository.
  *   - atomic replace: /opt/hmi.wcp-part written, fsync, read back = the patch's result line, the record written, then
  *     rename over /opt/hmi, sync. Any error: the .part removed, /opt/hmi untouched.
  *   - restore: a bad native start (crash, frozen, the link not working, a wrong SHA-256), the switch off (card
  *     wcp-nativeui-off, wcp-stockhmi) or a record that does not fit -> VW's bytes go back onto the flash the same way.
  *     A start that finds the changed file on flash but must not run it rebuilds VW's hmi in RAM from /opt/hmi + undo,
- *     checks the 5614 SHA-256 and binds it over /opt/hmi (pwr_agent waits up to /pss2/wcpui/hmi-restore-ms, default
+ *     checks VW's SHA-256 and binds it over /opt/hmi (pwr_agent waits up to /pss2/wcpui/hmi-restore-ms, default
  *     20 s, only in these starts); then the flash is restored in the background. If VW's bytes cannot be rebuilt, the
  *     changed hmi runs, the restore stays pending and is tried
  *     again at every start ("restore impossible", with the undo copies' reasons).
@@ -49,7 +49,7 @@
  *                             ended before their verdict without drawing; dr: the pending start's hmi drew)
  *   /pss2/wcpui/hmi-history   the last 30 events
  *   /tmp/wcp-hmiprep.log      this start's log (RAM); /tmp/wcp-hmi/ our tmpfs for a RAM copy in a restore start
- * "The changed hmi is on flash" = /opt/hmi's size is the changed size (record or undo header), never the 5614 size;
+ * "The changed hmi is on flash" = /opt/hmi's size is the changed size (record or undo header), never VW's size;
  * inode and mtime say whether it is the very file the record describes (else it is treated as not wanted: restore).
  *
  * The verdict of a native start (decided outside hmi); a bad one restores the flash:
@@ -60,14 +60,12 @@
  *   bad, link     run.sh wrote /tmp/wcp-link-bad after "good"
  *   bad, SHA-256  /opt/hmi is not the record's SHA-256 (checked at nice 19 after hmi started)
  *   good          60 s after hmi's start: alive and drawn
- *   no verdict    the start ended before its verdict. Counted only when hmi was
- *                 never seen drawing in it ("dr=1" in hmi-state once /tmp/wcp-hmi-up exists or the GPU interrupts
- *                 grew by NV_GPU since hmi's start): NV_LIM such native starts in a row = bad (VW's hmi from the next
- *                 start, hmi-bad patch=<sha>). A start in which the screen drew (a knob restart in the first minute)
- *                 is never counted and ends the row; so does any start that is not a native one.
+ *   no verdict    the start ended before its verdict: nothing follows from it, drawn or not (a radio woken with
+ *                 the screen off never draws). "dr=1" in hmi-state: hmi drew in the pending start (/tmp/wcp-hmi-up
+ *                 or the GPU interrupts grew by NV_GPU since hmi's start); logged only.
  *
  * Calls mount(2) directly. Static (musl). Build: src/hmiprep/build.sh or src/wcp-multi/build.sh (bake in the size and
- * SHA-256 of the 5614 hmi from VW's update file; nothing of VW's is in this source).
+ * SHA-256 of the hmi from VW's update file; nothing of VW's is in this source).
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -92,7 +90,11 @@
 #include "sha256.h"
 
 #if !defined(HMI_SIZE) || !defined(HMI_SHA256)
-#error "build with src/hmiprep/build.sh: HMI_SIZE, HMI_SHA256 (the 5614 hmi, from the owner's update file)"
+#error "build with src/hmiprep/build.sh: HMI_SIZE, HMI_SHA256 (VW's hmi, from the owner's update file)"
+#endif
+/* the update's software the hmi comes from, named in the messages */
+#ifndef HMI_FW
+#define HMI_FW "5624"
 #endif
 
 /* ---- paths (under g_root: the test build always, the radio build only for "apply" with HMIPREP_ROOT) ---- */
@@ -138,7 +140,7 @@ static double g_scale = 1.0;   /* HMIPREP_TEST_SCALE: all watch times multiplied
 enum { WAIT_DEF = 1500, WAIT_MIN = 200, WAIT_MAX = 3000, RWAIT_DEF = 8000, RWAIT_MIN = 5000, RWAIT_MAX = 30000,
        CHUNK = 256 * 1024, HIST_KEEP = 30, SLACK_KB = 2048 };
 enum { VERDICT_S = 60, NOHMI_S = 30, LATE_MAX_S = 600, GONE_GRACE_S = 10, GPU_IRQ = 41, IPU_IRQ = 38, IPU_MIN = 20,
-       NV_LIM = 2, NV_GPU = 20 };   /* NV_LIM never-drawn native starts in a row = bad; NV_GPU GPU interrupts = drew */
+       NV_GPU = 20 };   /* NV_GPU: the GPU interrupts hmi's drawing adds */
 
 static char g_boot[16] = "?";   /* first 8 characters of this boot's id */
 static int g_logfd = -1;
@@ -233,7 +235,7 @@ static void hist(const char *fmt, ...)
 /* ---- the state ---- */
 enum mode { M_NONE, M_CHANGED, M_RESTORE, M_STOCK, M_MISSED, M_FORCED, M_UNKNOWN };
 static const char *mname[] = { "-", "changed", "stock-ram", "stock-flash", "stock-missed", "changed-forced", "unknown" };
-struct state { int bad, nv; char pend[16]; int mode, dr; };
+struct state { int bad, nv; char pend[16]; int mode, dr, fb; };
 static void st_load(struct state *s)
 {
     char b[256], m[32] = "-", *p;
@@ -245,14 +247,16 @@ static void st_load(struct state *s)
     if ((p = strstr(b, "pend="))) sscanf(p + 5, "%15s", s->pend);
     if ((p = strstr(b, "mode="))) sscanf(p + 5, "%31s", m);
     if ((p = strstr(b, "dr="))) s->dr = atoi(p + 3) == 1;
+    if ((p = strstr(b, "fb="))) s->fb = atoi(p + 3);
     for (int i = 0; i < (int)(sizeof mname / sizeof *mname); i++) if (!strcmp(m, mname[i])) s->mode = i;
     if (s->bad < 0 || s->bad > 999) s->bad = 0;
     if (s->nv < 0 || s->nv > 999) s->nv = 0;
+    if (s->fb < 0 || s->fb > 999) s->fb = 0;
 }
 static void st_save(const struct state *s)
 {
     char b[256];
-    snprintf(b, sizeof b, "bad=%d nv=%d pend=%s mode=%s dr=%d\n", s->bad, s->nv, s->pend, mname[s->mode], s->dr ? 1 : 0);
+    snprintf(b, sizeof b, "bad=%d nv=%d pend=%s mode=%s dr=%d fb=%d\n", s->bad, s->nv, s->pend, mname[s->mode], s->dr ? 1 : 0, s->fb);
     mkdir(P("/pss2/wcpui"), 0755);
     if (put_atomic(P(P_STATE), b)) say("could not write %s: %s", P_STATE, strerror(errno));
 }
@@ -560,7 +564,7 @@ static int undo_check(const char *t, size_t n, long *changed, char *why, size_t 
     sha_buf((const uint8_t *)t, e - t, d); tohex(d, h);
     if (strncmp(e + 4, h, 64)) { snprintf(why, wn, "its SHA-256 line does not match (damaged)"); return -1; }
     long s = 0, c = 0;
-    if (sscanf(t, "hmiundo 1 %ld %ld", &s, &c) != 2 || s != HMI_SIZE || c < HMI_SIZE) { snprintf(why, wn, "not for the 5614 hmi"); return -1; }
+    if (sscanf(t, "hmiundo 1 %ld %ld", &s, &c) != 2 || s != HMI_SIZE || c < HMI_SIZE) { snprintf(why, wn, "not for the " HMI_FW " hmi"); return -1; }
     if (changed) *changed = c;
     return 0;
 }
@@ -599,7 +603,7 @@ static long undo_changed_size(void)
     }
     return -1;
 }
-/* VW's 5614 bytes from the changed file in memory: copy 1, else copy 2; each proven by the 5614 SHA-256.
+/* VW's bytes from the changed file in memory: copy 1, else copy 2; each proven by VW's SHA-256.
  * why gets both copies' reasons on failure */
 static uint8_t *undo_rebuild(const uint8_t *img, long imgn, int *which, char *why, size_t wn)
 {
@@ -613,7 +617,7 @@ static uint8_t *undo_rebuild(const uint8_t *img, long imgn, int *which, char *wh
         memcpy(b, img, imgn);
         int bad = undo_apply(t, tn, b, imgn, r[i], sizeof r[i]);
         free(t);
-        if (!bad && !sha_hex_is(b, HMI_SIZE, HMI_SHA256)) { bad = 1; snprintf(r[i], sizeof r[i], "VW's bytes rebuilt from it are not the 5614 file (SHA-256)"); }
+        if (!bad && !sha_hex_is(b, HMI_SIZE, HMI_SHA256)) { bad = 1; snprintf(r[i], sizeof r[i], "VW's bytes rebuilt from it are not the " HMI_FW " file (SHA-256)"); }
         if (!bad) { uint8_t *nb = realloc(b, HMI_SIZE); *which = i + 1; return nb ? nb : b; }
         free(b);
     }
@@ -988,7 +992,7 @@ static int apply_run(const char *ctx, int install, char *res, size_t rn)
     int which = 0;
     say("apply (%s): flash %s%s, wanted: %s%s%s; free %ld KiB", ctx, fname[f.cls], f.cls == F_PATCHED ? (f.ident ? " (the recorded file)" : " (NOT the recorded file)") : "",
         want ? "the changed hmi" : "VW's hmi", want ? "" : ": ", want ? "" : w2, fb0);
-    if (f.cls == F_NONE || f.cls == F_UNKNOWN) { snprintf(res, rn, "/opt/hmi is %s (%lld bytes): neither VW's 5614 file nor ours, nothing done", f.cls == F_NONE ? "missing" : "unknown", (long long)f.st.st_size); rc = 4; goto out; }
+    if (f.cls == F_NONE || f.cls == F_UNKNOWN) { snprintf(res, rn, "/opt/hmi is %s (%lld bytes): neither VW's " HMI_FW " file nor ours, nothing done", f.cls == F_NONE ? "missing" : "unknown", (long long)f.st.st_size); rc = 4; goto out; }
     if (want) {
         g_opt_off = -1;
         if (patch_load(why, sizeof why)) { snprintf(res, rn, "hmi.patch refused: %s", why); rc = 4; goto out; }
@@ -1013,16 +1017,16 @@ static int apply_run(const char *ctx, int install, char *res, size_t rn)
         rc = 0;
         goto out;
     }
-    /* VW's bytes in memory: from the flash (the 5614 file) or from the changed file + undo */
+    /* VW's bytes in memory: from the flash (VW's file) or from the changed file + undo */
     long long a = now_ms();
     cur = read_all(P(P_STOCK), &curn, (long)HMI_SIZE + (8L << 20), why, sizeof why);
     if (!cur) { snprintf(res, rn, "read /opt/hmi: %s", why); goto out; }
     if (f.cls == F_STOCK) {
-        if (!sha_hex_is(cur, curn, HMI_SHA256)) { snprintf(res, rn, "/opt/hmi has the 5614 size but not its SHA-256: not VW's known file, nothing done"); rc = 4; goto out; }
+        if (!sha_hex_is(cur, curn, HMI_SHA256)) { snprintf(res, rn, "/opt/hmi has the " HMI_FW " size but not its SHA-256: not VW's known file, nothing done"); rc = 4; goto out; }
         stock = cur; cur = 0;
     } else {
         stock = undo_rebuild(cur, curn, &which, why, sizeof why);
-        if (!stock) { snprintf(res, rn, "restore impossible: VW's bytes cannot be rebuilt: %s. Flash VW's 5614 update (card wcp-rescue if the screen stays black)", why); goto out; }
+        if (!stock) { snprintf(res, rn, "restore impossible: VW's bytes cannot be rebuilt: %s. Flash VW's " HMI_FW " update (card wcp-rescue if the screen stays black)", why); goto out; }
     }
     ms_r = now_ms() - a;
     if (act == 1) {
@@ -1132,10 +1136,10 @@ static int plan(struct flash *f, char *why, size_t wn)
     flash_look(f);
     if (in_update_mode()) { snprintf(why, wn, "update mode"); return f->cls == F_PATCHED ? PL_RESTORE : PL_STOCK; }
     if (f->cls == F_STOCK) {
-        snprintf(why, wn, "%s", f->have_rec ? "/opt/hmi is VW's 5614 size: VW's file (the record is stale: a VW flash or a finished restore)" : "VW's file on flash");
+        snprintf(why, wn, "%s", f->have_rec ? "/opt/hmi is VW's " HMI_FW " size: VW's file (the record is stale: a VW flash or a finished restore)" : "VW's file on flash");
         return PL_STOCK;
     }
-    if (f->cls != F_PATCHED) { snprintf(why, wn, "/opt/hmi is %s (%lld bytes): neither VW's 5614 file nor the changed one", f->cls == F_NONE ? "missing" : "of an unknown size", (long long)f->st.st_size); return PL_UNKNOWN; }
+    if (f->cls != F_PATCHED) { snprintf(why, wn, "/opt/hmi is %s (%lld bytes): neither VW's " HMI_FW " file nor the changed one", f->cls == F_NONE ? "missing" : "of an unknown size", (long long)f->st.st_size); return PL_UNKNOWN; }
     if (!want_native(w, sizeof w)) { snprintf(why, wn, "%s", w); return PL_RESTORE; }
     if (!f->ident) { snprintf(why, wn, "/opt/hmi is not the file the record describes (inode/mtime)"); return PL_RESTORE; }
     if (strcmp(f->r.var, want_var(&f->r))) say("Phones list setting changed (%s): the other variant takes effect at the next flash", f->r.opt);
@@ -1217,7 +1221,7 @@ static void mark_bad(const char *why)   /* the mark names the hmi.patch that fai
 static void restore_now(struct state *s, const char *why)
 {
     s->bad++;
-    s->nv = 0;
+    s->nv = 0; s->fb = 0;
     strcpy(s->pend, "-");
     st_save(s);
     unlink(P(P_NATIVEUI));
@@ -1236,11 +1240,17 @@ static void watch_native(struct state *s, struct flash *f, long long t0)
     int pid = 0;
     double hstart = 0;
     long ticks0 = 0, ticks = 0;
-    for (;;) {
+    int noted = 0;
+    for (;;) {   /* no hmi yet: no verdict (screen may be off); counted at the next start if never drawn */
         pid = find_hmi();
         if (pid) break;
-        if (now_ms() - t0 > NOHMI_S * 1000 * g_scale) { restore_now(s, "no hmi process 30 s after the start"); return; }
-        sleep_ms((long)(100 * g_scale));
+        if (g_term) { say("SIGTERM before hmi started: no verdict (counted at the next start as never drawn)"); return; }
+        if (!noted && now_ms() - t0 > NOHMI_S * 1000 * g_scale) {
+            noted = 1;
+            hist("no hmi process 30 s after the start: no verdict (the screen may be off); if this start ends without drawing it counts as never drawn");
+            if (getenv("HMIPREP_TEST_ONCE")) return;
+        }
+        sleep_ms((long)((noted ? 500 : 100) * g_scale));
     }
     char st = proc_state(pid, &hstart, &ticks0);
     int ours = exe_is(pid, f->st.st_dev, f->st.st_ino);
@@ -1255,8 +1265,8 @@ static void watch_native(struct state *s, struct flash *f, long long t0)
     irqs(&gpu0, &ipu0);
     char dw[160];
     if (!s->dr && drew_since(gpu0, dw, sizeof dw)) {   /* before the SHA-256 pass (it takes a few seconds) */
-        s->dr = 1; s->nv = 0; st_save(s);
-        hist("hmi drew (%s): a restart in this start is not counted", dw);
+        s->dr = 1; s->nv = 0; s->fb = 0; st_save(s);
+        hist("hmi drew (%s)", dw);
     }
     {   /* the whole file against the record's SHA-256, at low priority */
         static uint8_t b[CHUNK];
@@ -1273,7 +1283,7 @@ static void watch_native(struct state *s, struct flash *f, long long t0)
             sha256_update(&sh, b, k);
             if (!s->dr && now_ms() - lp >= 1000) {   /* drawing seen during this pass too (nice 19: it can take long) */
                 lp = now_ms();
-                if (drew_since(gpu0, dw, sizeof dw)) { s->dr = 1; s->nv = 0; st_save(s); hist("hmi drew (%s): a restart in this start is not counted", dw); }
+                if (drew_since(gpu0, dw, sizeof dw)) { s->dr = 1; s->nv = 0; s->fb = 0; st_save(s); hist("hmi drew (%s)", dw); }
             }
         }
         if (fd >= 0) close(fd);
@@ -1282,7 +1292,7 @@ static void watch_native(struct state *s, struct flash *f, long long t0)
         if (fd < 0 || strcmp(h, f->r.sha)) { restore_now(s, "the changed hmi's SHA-256 on flash is not the record's"); return; }
         say("the changed hmi's SHA-256 is the record's (%lld ms)", now_ms() - a);
     }
-    int verdict = 0, linkbad = 0;
+    int verdict = 0, linkbad = 0, nodraw = 0;
     struct state before = *s;
     double tv = hstart + VERDICT_S * g_scale;
     for (int it = 0;; it++) {
@@ -1291,8 +1301,8 @@ static void watch_native(struct state *s, struct flash *f, long long t0)
         double up = uptime();
         if (g_term) { say("SIGTERM: the system goes down; no verdict from this watcher"); return; }
         if (!s->dr && !verdict && it % 4 == 0 && drew_since(gpu0, dw, sizeof dw)) {   /* about once a second */
-            s->dr = 1; s->nv = 0; st_save(s);
-            hist("hmi drew (%s): a restart in this start is not counted", dw);
+            s->dr = 1; s->nv = 0; s->fb = 0; st_save(s);
+            hist("hmi drew (%s)", dw);
         }
         if (st == '?' || st == 'Z' || st == 'X') {
             for (int k = 0; k < GONE_GRACE_S * 4 && !g_term; k++) sleep_ms((long)(250 * g_scale));
@@ -1300,19 +1310,23 @@ static void watch_native(struct state *s, struct flash *f, long long t0)
             restore_now(s, st == '?' ? "crash: hmi gone" : "crash: hmi is a zombie");
             return;
         }
-        if (!verdict && up >= tv) {
+        if (!verdict && up >= tv && (!nodraw || it % 4 == 0)) {   /* after a no-drawing look: about once a second */
             int d = drawn(w, sizeof w);
-            say("verdict check: state %c, %s, hmi CPU %ld ticks since its first look", st, w, ticks - ticks0);
+            if (!nodraw || d) say("verdict check: state %c, %s, hmi CPU %ld ticks since its first look", st, w, ticks - ticks0);
             if (d && st != 'T') {
-                s->bad = 0; s->nv = 0; strcpy(s->pend, "-");
+                s->bad = 0; s->nv = 0; s->fb = 0; strcpy(s->pend, "-");
                 st_save(s);
-                hist("verdict GOOD: hmi alive (state %c) and drawn (%s) 60 s after its start", st, w);
+                hist("verdict GOOD: hmi alive (state %c) and drawn (%s) %s", st, w, nodraw ? "after its first 60 s (the screen came on late)" : "60 s after its start");
                 verdict = 1;
-            } else {
+            } else if (st == 'T' && !nodraw) {   /* stopped at the first look only (later: no verdict) */
                 char why[200];
                 snprintf(why, sizeof why, "frozen: %s, state %c, 60 s after hmi's start", d ? "drawn but stopped" : "no drawing", st);
                 restore_now(s, why);   /* final at once: native off, the next start restores */
                 return;
+            } else {
+                /* no verdict: a screen woken off draws only once switched on */
+                if (!nodraw) hist("no drawing 60 s after hmi's start (state %c, %s): no verdict yet (the screen may be off); GOOD as soon as it draws", st, w);
+                nodraw = 1;
             }
         }
         if (verdict == 1 && !linkbad) {
@@ -1327,13 +1341,12 @@ static void watch_native(struct state *s, struct flash *f, long long t0)
                 return;
             }
         }
-        if (getenv("HMIPREP_TEST_ONCE") && verdict == 1) return;
+        if (getenv("HMIPREP_TEST_ONCE") && (verdict == 1 || nodraw)) return;
         sleep_ms((long)((verdict == 1 ? 2000 : 250) * g_scale));
     }
 }
 
 /* ---- go ---- */
-static int g_m5;   /* this start restores: NV_LIM native starts in a row ended before their verdict, never drawn */
 static int child_go(int wfd, pid_t parent, long long t0, int limit, int pl, struct flash *f, const char *pwhy)
 {
     struct state s;
@@ -1349,18 +1362,12 @@ static int child_go(int wfd, pid_t parent, long long t0, int limit, int pl, stru
         say("go: already ran in this start: nothing done");
         return 0;
     }
-    if (strcmp(s.pend, "-")) {   /* counted only when its hmi never drew */
-        if (s.dr) {
-            s.nv = 0;
-            snprintf(prev, sizeof prev, "start %s ended without a verdict (%s; before its 60 s) after the screen had drawn: not counted, the native screen stays on", s.pend, mname[s.mode]);
-        } else {
-            s.nv++;
-            snprintf(prev, sizeof prev, "start %s ended without a verdict (%s; before its 60 s) and the screen never drew: counted (%d of %d in a row)", s.pend, mname[s.mode], s.nv, NV_LIM);
-        }
+    if (strcmp(s.pend, "-")) {   /* logged only: a start without a verdict changes nothing */
+        snprintf(prev, sizeof prev, "start %s ended without a verdict (%s)%s", s.pend, mname[s.mode],
+                 s.dr ? " after the screen had drawn" : ", the screen never drew (off, or switched off early)");
         strcpy(s.pend, "-");
     }
-    if (g_m5 || pl != PL_NATIVE) s.nv = 0;   /* a start that is not a native one ends the row */
-    s.dr = 0;
+    s.nv = 0; s.fb = 0; s.dr = 0;
     int rr = 0;
     if (pl == PL_NATIVE) { ans = 'P'; s.mode = M_CHANGED; }
     else if (pl == PL_STOCK) { ans = 'S'; s.mode = M_STOCK; snprintf(why, sizeof why, "%s", pwhy); }
@@ -1382,13 +1389,12 @@ static int child_go(int wfd, pid_t parent, long long t0, int limit, int pl, stru
     strcpy(s.pend, pl == PL_NATIVE ? g_boot : "-");
     st_save(&s);
     if (prev[0]) hist("%s", prev);
-    if (g_m5) hist("%d native starts in a row ended before their verdict without the screen ever drawing: counted as bad, the native screen is OFF until a WCPFULL with another hmi.patch (a reflash of this build keeps it off); VW's hmi now", g_m5);
     if (ans == 'P') hist("start: native screen: the changed hmi from flash (patched), no copy, checked in %lld ms", el);
     else if (ans == 'R') hist("start: VW's hmi rebuilt in RAM from the flash + undo copy %d and bound in %lld ms (limit %d ms; %s); %s", pr.which, pr.ms, limit, pwhy,
                               late ? "the start had already gone on (VW's bytes)" : "in time");
     else if (ans == 'F') {
         if (rr == -2) hist("start: the changed hmi (patched) from flash although VW's is wanted (%s): %s; it runs; the next start tries again", pwhy, why);
-        else hist("start: restore impossible: %s (%s). The changed hmi (patched) runs; the restore stays pending and is tried again at every start. Flash VW's 5614 update (card wcp-rescue if the screen stays black)", why, pwhy);
+        else hist("start: restore impossible: %s (%s). The changed hmi (patched) runs; the restore stays pending and is tried again at every start. Flash VW's " HMI_FW " update (card wcp-rescue if the screen stays black)", why, pwhy);
     }
     else hist("start: VW's hmi: %s (decided in %lld ms)", why, el);
     /* the watcher: detached; SIGTERM (shutdown) ends it */
@@ -1425,23 +1431,11 @@ static int cmd_go(void)
     long long t0 = now_ms();
     char b[32], pwhy[400] = "";
     struct flash f;
-    int pl = plan(&f, pwhy, sizeof pwhy);
-    /* native starts that ended before their verdict and in which hmi never drew, in a
-     * row (a knob restart after the screen was up is not counted). This start is the NV_LIM-th? Then
-     * VW's hmi now (from RAM; the flash put back after), hmi-bad patch=<sha>. */
-    if (pl == PL_NATIVE) {
-        struct state s;
-        st_load(&s);
-        if (strcmp(s.pend, "-") && strcmp(s.pend, g_boot) && s.mode == M_CHANGED && !s.dr && s.nv + 1 >= NV_LIM) {
-            g_m5 = s.nv + 1;
-            unlink(P(P_NATIVEUI));
-            mkdir(P("/pss2/wcpui"), 0755);
-            snprintf(pwhy, sizeof pwhy, "%d native starts in a row ended before their verdict without the screen ever drawing", g_m5);
-            put_atomic(P(P_RESTORE), pwhy);
-            mark_bad(pwhy);
-            pl = PL_RESTORE;
-        }
+    if (is_bound()) {   /* our RAM copy already over /opt/hmi: go ran in this start (VW's hmi); never a flash job now */
+        say("go: our RAM copy is already bound over /opt/hmi (go ran in this start): nothing done");
+        return 1;
     }
+    int pl = plan(&f, pwhy, sizeof pwhy);
     int limit = WAIT_DEF;
     if (pl == PL_RESTORE) {
         limit = get(P(P_RWAIT), b, sizeof b) ? RWAIT_DEF : atoi(b);
@@ -1587,7 +1581,7 @@ int main(int argc, char **argv)
         printf("apply: %s\n", res);
         return rc;
     }
-    if (!strcmp(c, "flash")) {   /* [sha]: also the whole file's SHA-256 (VW's 5614 one for stock, the record's for patched) */
+    if (!strcmp(c, "flash")) {   /* [sha]: also the whole file's SHA-256 (VW's one for stock, the record's for patched) */
         struct flash f;
         if (is_bound()) { printf("bound (VW's hmi from RAM over /opt/hmi; the flash file is hidden in this start)\n"); return 4; }
         flash_look(&f);

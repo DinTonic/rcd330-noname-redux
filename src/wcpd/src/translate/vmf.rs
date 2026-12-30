@@ -430,7 +430,7 @@ fn ids_read(path: &Path, addr: &[u8; 6]) -> u32 {
 }
 
 /// The iPhone's name as the HMI shows a 201:3: UTF-8, a zero byte, zero-padded to NAME_PAYLOAD_MIN, at most
-/// NAME_PAYLOAD_MAX in all (cut between characters). The 5614 HMI passes the bytes through to a UTF-8 text renderer
+/// NAME_PAYLOAD_MAX in all (cut between characters). The radio's HMI passes the bytes through to a UTF-8 text renderer
 /// (native emulator: "J\xc3\xbcrgen" showed as Jürgen, a Latin-1 0xFC as a box; Polish, Czech, Cyrillic
 /// and Chinese letters drew; an emoji drew as two boxes; a tab as a box). So: control characters are dropped, the
 /// curly apostrophes iOS puts in "Anna\u{2019}s iPhone" become ' (by choice; they would draw too), characters
@@ -487,6 +487,8 @@ pub fn hmi_disconnect_between(at: Option<Instant>, since: Instant, now: Instant,
 /// emulator shows carplayd dropping 129:2 silently in ~30-40 % of runs after RADIO (then APP does not bring CarPlay
 /// back): a loud WARNING with the times when nothing went to the iPhone within SCREEN_ASK_WAIT. No recovery.
 pub const SCREEN_ASK_WAIT: Duration = Duration::from_millis(1000);
+/// An answer this long before the ask counts for it.
+pub const SCREEN_ASK_EARLY: Duration = Duration::from_millis(300);
 
 fn screen_ask_name(sub: u8) -> &'static str {
     match sub {
@@ -502,22 +504,31 @@ pub struct ScreenAsk {
     /// when, which (129:sub), the uptime text, its number
     asked: Option<(Instant, u8, String, u64)>,
     n: u64,
+    /// an answer with no ask open: the App key's requestUI goes out before the HMI's 129:1 comes in
+    early: Option<Instant>,
 }
 
 impl ScreenAsk {
     /// The HMI asked: returns the ask's number (for `check`). A newer ask replaces an open one (said).
     pub fn ask(&mut self, t: Instant, sub: u8, up: &str) -> (u64, Option<String>) {
+        self.n += 1;
+        if let Some(d) = self.early.take().map(|e| t.saturating_duration_since(e)).filter(|d| *d <= SCREEN_ASK_EARLY) {
+            self.asked = None;
+            return (self.n, Some(format!("vmf: screen ask: the HMI's {} at up={up}: carplayd's answer went {} ms before it", screen_ask_name(sub), d.as_millis())));
+        }
         let before = self.asked.take().map(|(t0, s0, u0, _)| format!(
             "vmf: screen ask: the HMI's {} at up={u0} still had no changeModes/requestUI to the iPhone when its {} came ({} ms later)",
             screen_ask_name(s0), screen_ask_name(sub), t.saturating_duration_since(t0).as_millis()));
-        self.n += 1;
         self.asked = Some((t, sub, up.to_string(), self.n));
         (self.n, before)
     }
 
     /// carplayd's `what` (changeModes, requestUI) went to the iPhone: the open ask is answered (a line to log), if any.
     pub fn answered(&mut self, t: Instant, what: &str, up: &str) -> Option<String> {
-        let (t0, sub, up0, _) = self.asked.take()?;
+        let Some((t0, sub, up0, _)) = self.asked.take() else {
+            self.early = Some(t);
+            return None;
+        };
         let d = t.saturating_duration_since(t0);
         Some(if d > SCREEN_ASK_WAIT {
             format!("vmf: screen ask: carplayd's {what} to the iPhone came LATE: up={up}, {} ms after the HMI's {} at up={up0}", d.as_millis(), screen_ask_name(sub))
@@ -537,7 +548,7 @@ impl ScreenAsk {
     }
 }
 
-static SCREEN_ASK: Mutex<ScreenAsk> = Mutex::new(ScreenAsk { asked: None, n: 0 });
+static SCREEN_ASK: Mutex<ScreenAsk> = Mutex::new(ScreenAsk { asked: None, n: 0, early: None });
 
 /// events.rs: carplayd sent the iPhone a changeModes or requestUI.
 pub fn screen_answered(what: &str) {
@@ -2804,6 +2815,12 @@ mod tests {
         assert!(prev.unwrap().contains("129:1 REQ_START_CARPLAY"));
         assert!(a.check(n1, ms(12_000), "112.00").is_none());
         assert!(a.check(n2, ms(12_000), "112.00").unwrap().contains("129:2"));
+        // the App key (car): requestUI out 10 ms before the HMI's 129:1: answered, no WARNING
+        a.answered(ms(13_000), "changeModes", "113.00");
+        assert!(a.answered(ms(20_000), "requestUI", "120.00").is_none());
+        let (n, l) = a.ask(ms(20_010), 1, "120.01");
+        assert!(l.unwrap().contains("10 ms before"));
+        assert!(a.check(n, ms(21_200), "121.20").is_none());
     }
 
     #[test]

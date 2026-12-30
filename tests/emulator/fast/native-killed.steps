@@ -1,5 +1,5 @@
 # Boot gate (e): the flash job killed while it writes its temporary file (as the install's time limit would): VW's
-# /opt/hmi untouched (SHA-256 = VW's 5614 file), no record, the start is VW's hmi (no add-on).
+# /opt/hmi untouched (SHA-256 = VW's file), no record, the start is VW's hmi (no add-on).
 #   rm -rf build/emu-fast/seeds/kl && sh tests/emulator/fast/seeds.sh n38-killed build/emu-fast/seeds/kl
 #   emulator/emu-fast.py run tests/emulator/fast/native-killed.steps --no-snapshot --opt extra=build/emu-fast/seeds/kl
 # EMULATOR ONLY.

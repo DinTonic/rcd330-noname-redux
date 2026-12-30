@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Builds WCPFULL, the only install package: the radio's whole 5614 update (your own update file, every flag and
-folder as it is) plus the wireless files and launch.sh lines, with the version (from config/version, raised only by
-scripts/bump-build.sh; the version mark in System information stays plain 5614). See
+"""Builds WCPFULL, the only install package: VW's whole 5624 update (your own update file, every flag and folder as
+it is) plus the wireless files and launch.sh lines, with the version (from config/version, raised only by
+scripts/bump-build.sh; the version mark in System information stays plain 5624). See
 docs/install.md. WCPTEST8 is only the build intermediate its opt/wcp and install steps are taken from.
 
-Input check first: the update file must be a whole 5614 6.5" VW PQ ROW update (config.txt, opt/stdplus.ini,
+Input check first: the update file must be a whole 5624 6.5" VW PQ ROW update (config.txt, opt/stdplus.ini,
 opt/feature_config.ini, the updater's own file pattern), and before that its SHA-256 must be the one pinned in
-config/pins.env (FIRMWARE_SHA256): anything else is refused, also another 5614 variant.
+config/pins.env (FIRMWARE_SHA256): anything else is refused, also another 5624 variant and 5614 (no longer a build
+base; a radio on 5614 installs the 5624 package directly). The values of the base are in BASE below: AP_VER
+numbers, UBOOT_VER and UIMAGE_VER set to the versions a real radio runs, the room and the margin.
 
-usage: build_full.py <your radio's 5614 update .tar> <WCPTEST8 .tar> [output folder]
-       build_full.py --compare <your radio's 5614 update .tar> <WCPFULL .tar>
+usage: build_full.py <VW's 5624 update .tar> <WCPTEST8 .tar> [output folder]
+       build_full.py --compare <VW's 5624 update .tar> <WCPFULL .tar>
 
 Nothing of the radio's is kept here: everything is read from your update file at build time. The package is your
 update file, member for member, header and data blocks copied byte for byte, with only these differences:
-- opt/stdplus.ini: AP_VER 7.4.0.3 -> 7.4.0.4 (same length, so its header stays the same). The updater's menu refuses a
-  package whose AP_VER equals the radio's; after_app_update.sh sets 7.4.0.5 on the radio, so both the
-  plain VW 5614 update (7.4.0.3, the way back to stock) and WCPFULL itself (7.4.0.4) are accepted afterwards.
+- opt/stdplus.ini: AP_VER 8.8.9.1 -> 8.8.9.2, UBOOT_VER and UIMAGE_VER (same length, so its header stays the same).
+  The updater's menu refuses a package whose AP_VER equals the radio's; after_app_update.sh sets 8.8.9.3 on the
+  radio, so both the plain VW update (8.8.9.1, the way back to stock) and WCPFULL itself (8.8.9.2) are accepted
+  afterwards.
 - script/after_app_update.sh: src/boot/full_after.sh with WCPTEST8's install steps (header: the stock one, new size).
 - script/after_app_update.stock.sh (new, right after it): the update file's after_app_update.sh, byte for byte
   (header: the stock one, new name).
@@ -131,22 +134,38 @@ here = os.path.join(ROOT, 'src', 'boot')    # full_after.sh
 CONF = os.path.join(ROOT, 'config')         # version, pins.env
 
 
-# The firmware pin (config/pins.env, FIRMWARE_SHA256): the update file must be the one this project is built and tested
-# with, byte for byte. Checked first, before anything is read from the file or written; a missing or malformed pin
-# refuses too (never "no pin = anything goes").
-def pinned_sha():
+# The build base: AP_VER of the update file, of the package and on the radio after our install (each differs from the
+# others, so the updater's menu takes the plain update, WCPFULL and a reflash), same-length edits of opt/stdplus.ini
+# besides AP_VER, the root file system's free room measured on a real radio after that whole update, and the room
+# kept free for the updater's own backup at later updates (MARGIN_KB).
+# UBOOT_VER and UIMAGE_VER: the updater rewrites u-boot and the kernel whenever the package's names differ from the
+# radio's (it writes the running ones there when its screen opens). VW's names (uboot_1.5.2, uImage_7.7.12) match no
+# image the update ships: a real radio on it runs u-boot 1.4.1 and kernel 5.1.10, so with those names both are skipped.
+# The margin is 20 MiB (the backup takes about 15-17.5 MiB). Free room: 29660 KiB on a car with these names (26752
+# with VW's: the updater then also keeps u-boot and the kernel in /sysupdate/system, about 3 MiB).
+V = '5624'
+BASE = {'ap': ('8.8.9.1', '8.8.9.2', '8.8.9.3'),
+        'ini': [('UBOOT_VER', 'uboot_1.5.2', 'uboot_1.4.1'), ('UIMAGE_VER', 'uImage_7.7.12', 'uImage_5.1.10')],
+        'free': 29660, 'margin': 20480, 'budget': 8192}
+assert BASE['budget'] + BASE['margin'] <= BASE['free']
+
+
+# The firmware pin (config/pins.env): the update file must be the one this project is built and tested with, byte for
+# byte. Checked first, before anything is read from the file or written; a missing or malformed pin refuses too
+# (never "no pin = anything goes").
+def pinned_sha(key):
     pf = os.path.join(CONF, 'pins.env')
     try:
-        vals = [l.split('=', 1)[1].strip() for l in open(pf).read().splitlines() if l.startswith('FIRMWARE_SHA256=')]
+        vals = [l.split('=', 1)[1].strip() for l in open(pf).read().splitlines() if l.startswith(key + '=')]
     except OSError as e:
         sys.exit('build_full.py: REFUSED: cannot read config/pins.env (%s). Nothing was written.' % e)
     if len(vals) != 1 or not re.fullmatch(r'[0-9a-f]{64}', vals[0]):
-        sys.exit('build_full.py: REFUSED: config/pins.env needs exactly one line FIRMWARE_SHA256=<64 hex digits>. '
-                 'Nothing was written.')
+        sys.exit('build_full.py: REFUSED: config/pins.env needs exactly one line %s=<64 hex digits>. '
+                 'Nothing was written.' % key)
     return vals[0]
 
 
-PIN = pinned_sha()
+PIN = pinned_sha('FIRMWARE_SHA256')
 _h = hashlib.sha256()
 with open(fw, 'rb') as _f:
     for _b in iter(lambda: _f.read(1 << 20), b''):
@@ -154,10 +173,12 @@ with open(fw, 'rb') as _f:
 fw_sha = _h.hexdigest()
 print('input: %s\n  sha256 %s' % (fw, fw_sha))
 if fw_sha != PIN:
-    sys.exit('build_full.py: REFUSED: %s is not the pinned 5614 update.\n  its SHA-256:    %s\n  config/pins.env: %s\n'
-             '  This project builds only from that file (docs/install.md). Nothing was written.' % (fw, fw_sha, PIN))
-print('  the pinned 5614 update (config/pins.env)')
-NAME = 'std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar'
+    sys.exit('build_full.py: REFUSED: %s is not the pinned VW %s update.\n  its SHA-256:    %s\n  config/pins.env: %s\n'
+             '  This project builds only from that file (docs/install.md); 5614 is no longer a build base (a radio on '
+             '5614 installs the 5624 package directly). Nothing was written.' % (fw, V, fw_sha, PIN))
+AP_STOCK, AP_PKG, AP_RADIO = BASE['ap']
+print('  the pinned %s update (config/pins.env)' % V)
+NAME = 'std_plus_pss-6.5inch_%s_VW_PQ_ROW_WCPFULL.tar' % V
 
 stock, end, _ = members(fw)
 names = [n for n, _, _ in stock]
@@ -170,12 +191,12 @@ def data(n):
     return d[:int(h[-BLK:][124:136].rstrip(b'\0 ') or b'0', 8)]
 
 
-# The input check: the update file must be the whole 5614 6.5" VW PQ ROW update this package is meant for. Our parts
-# (plug-in, message bus, Phones button positions) were worked out on that software only, and the package is only
-# meant for radios already on it (docs/install.md). Anything else is refused before anything is written.
+# The input check: the update file must be the whole 5624 6.5" VW PQ ROW update this package is meant for. Our parts
+# (plug-in, message bus, native screen positions) were worked out on that software only (docs/install.md). Anything
+# else is refused before anything is written.
 def refuse(why):
-    sys.exit('build_full.py: REFUSED: %s\n  %s is not the 5614 6.5" VW PQ ROW update this package is built from. '
-             'Nothing was written.' % (why, fw))
+    sys.exit('build_full.py: REFUSED: %s\n  %s is not the %s 6.5" VW PQ ROW update this package is built from. '
+             'Nothing was written.' % (why, fw, V))
 
 
 def ini_value(text, key):     # "KEY = value" lines (any spaces around "="), CRLF or LF; all values found
@@ -194,7 +215,7 @@ items = re.findall(rb'^\[file\]:\[([^\]]*)\]', cfg, re.M)
 if items != [b'opt', b'etc', b'usr', b'mirrorlink', b'lib/firmware']:
     refuse('config.txt lists other folders: %s' % b' '.join(items).decode(errors='replace'))
 std = data('opt/stdplus.ini')
-for key, want in ((b'AP_VER', b'7.4.0.3'), (b'CUSTM_PQ', b'5614'), (b'CUSTM_MQB', b'5614'), (b'PACK_TYPE', b'VW_PQ_PSS')):
+for key, want in ((b'AP_VER', AP_STOCK.encode()), (b'CUSTM_PQ', V.encode()), (b'CUSTM_MQB', V.encode()), (b'PACK_TYPE', b'VW_PQ_PSS')):
     if ini_value(std, key) != [want]:
         refuse('opt/stdplus.ini: %s is %s, expected %s' % (key.decode(), b','.join(ini_value(std, key)).decode(errors='replace')
                                                            or 'missing', want.decode()))
@@ -210,11 +231,19 @@ if any(n.rstrip('/') in ('opt/wcp', 'wcp') or n.startswith(('opt/wcp/', 'wcp/'))
 if 'script/after_app_update.stock.sh' in get:
     refuse('it already has script/after_app_update.stock.sh (a WCPFULL, not the stock update)')
 
-# opt/stdplus.ini: AP_VER 7.4.0.3 -> 7.4.0.4 (one character; the line VIPAP_VER=7.4.0.3 stays)
+# opt/stdplus.ini: AP_VER 8.8.9.1 -> 8.8.9.2 (one character; the line VIPAP_VER stays); plus the base's
+# same-length edits (BASE)
 ini = data('opt/stdplus.ini')
-assert len(re.findall(rb'(?m)^AP_VER=7\.4\.0\.3\r?$', ini)) == 1, 'expected a 5614 update file (AP_VER 7.4.0.3)'
-ini2 = re.sub(rb'(?m)^AP_VER=7\.4\.0\.3(\r?)$', rb'AP_VER=7.4.0.4\1', ini)
-assert len(ini2) == len(ini) and sum(a != b for a, b in zip(ini, ini2)) == 1
+EDITS = [('AP_VER', AP_STOCK, AP_PKG)] + BASE['ini']
+ini2 = ini
+for key, old, new in EDITS:
+    assert len(old) == len(new) and old != new
+    pat = rb'(?m)^' + key.encode() + rb'=' + re.escape(old.encode()) + rb'(\r?)$'
+    assert len(re.findall(pat, ini2)) == 1, 'expected a %s update file (%s=%s)' % (V, key, old)
+    ini2 = re.sub(pat, key.encode() + b'=' + new.encode() + rb'\1', ini2)
+    print('opt/stdplus.ini: %s %s -> %s' % (key, old, new))
+assert len(ini2) == len(ini) and sum(a != b for a, b in zip(ini, ini2)) == sum(
+    sum(a != b for a, b in zip(o, n)) for _, o, n in EDITS)
 
 # WCPTEST8: its opt/wcp members and its own (manifest-checked) install script
 with tarfile.open(p8) as t:
@@ -233,10 +262,53 @@ steps = inst[a:b].rstrip('\n')
 assert 'VERIFIED=1' in steps and 'stdplus' not in steps and inst[b:].count('\n') < 30
 tmpl = open(os.path.join(here, 'full_after.sh')).read()
 assert tmpl.count('@WCPTEST8_INSTALL_STEPS@') == 1 and tmpl.count('\n@WCPTEST8_INSTALL_STEPS@\n') == 1
+# the base's values first (version mark, AP_VER numbers)
+for k, v in (('@FW_V@', V), ('@AP_STOCK@', AP_STOCK), ('@AP_PKG@', AP_PKG), ('@AP_RADIO@', AP_RADIO),
+             ('@AP_RADIO_RE@', AP_RADIO.replace('.', '\\.'))):
+    assert k in tmpl, k
+    tmpl = tmpl.replace(k, v)
 
 
-def entry_kb(m):     # what one entry may take on the radio: data rounded up to 4 KiB, plus 4 KiB (UBIFS compresses)
-    return (0 if m.isdir() else (m.size + 4095) // 4096 * 4) + 4
+# What our files take on the radio's flash (UBIFS, LZO): each 4 KiB block LZO1X-1 compressed (kept raw when that
+# saves under 64 bytes) behind a 48-byte node header, 8-byte aligned, plus an inode and a directory entry per entry.
+# On three car installs this overstated the real use: about 4.3 MiB written (4.1 MiB net, after the earlier native
+# files were replaced) against 4.65 MiB estimated.
+import ctypes, ctypes.util
+_lzo_path = ctypes.util.find_library('lzo2')
+# (the calls are made outside assert: python -O drops asserts)
+if not _lzo_path:
+    sys.exit('no liblzo2 in the build image (docker/build-native.Dockerfile): rebuild the image (docs/building.md)')
+_lzo = ctypes.CDLL(_lzo_path)
+if _lzo.__lzo_init_v2(0x20a0, ctypes.sizeof(ctypes.c_short), ctypes.sizeof(ctypes.c_int), ctypes.sizeof(ctypes.c_long),
+                      4, ctypes.sizeof(ctypes.c_size_t), ctypes.sizeof(ctypes.c_void_p), ctypes.sizeof(ctypes.c_char_p),
+                      ctypes.sizeof(ctypes.c_void_p), -1) != 0:
+    sys.exit('liblzo2 did not start')
+_lzo_wrk = ctypes.create_string_buffer(1 << 17)
+
+
+def _lzo_len(b):
+    out = ctypes.create_string_buffer(len(b) + len(b) // 16 + 64 + 3)
+    n = ctypes.c_size_t(0)
+    if _lzo.lzo1x_1_compress(b, ctypes.c_size_t(len(b)), out, ctypes.byref(n), _lzo_wrk) != 0 or not 0 < n.value <= len(out):
+        sys.exit('LZO compression failed')
+    return n.value
+
+
+def _al8(x):
+    return (x + 7) // 8 * 8
+
+
+def flash_bytes(name, body=None):   # one entry: its data (None: a folder or link) and its name
+    t = _al8(160) + _al8(56 + len(os.path.basename(name.rstrip('/'))) + 1)
+    for i in range(0, len(body or b''), 4096):
+        blk = body[i:i + 4096]
+        c = _lzo_len(blk)
+        t += _al8(48 + (c if c < len(blk) - 64 else len(blk)))
+    return t
+
+
+def entry_bytes(m):
+    return flash_bytes(m.name, blobs[m.name] if m.isfile() else None)
 
 
 # the native screen's files: the after-script links wcp/ui's two files into /opt/wcpui (hard links) and keeps
@@ -247,20 +319,34 @@ def entry_kb(m):     # what one entry may take on the radio: data rounded up to 
 NATIVE = 'opt/wcp/ui/hmi.patch' in blobs
 assert sorted(n for n in blobs if n.startswith('opt/wcp/ui/')) == ['opt/wcp/ui/hmi.patch', 'opt/wcp/ui/hmiprep'][not NATIVE:], \
     'not the native screen files in WCPTEST8'
-# each link counts as an entry (4 KiB), its data only once (in wcp/).
-UI_KB = 4 + sum(4 for n in blobs if n.startswith('opt/wcp/ui/')) + \
-    (len(data('opt/launch.sh')) + 1024 + 4095) // 4096 * 4 + 4
+# each link counts as an entry, its data only once (in wcp/); launch.sh.before as the update file's launch.sh plus
+# 1 KiB for our lines.
+_ui_b = flash_bytes('opt/wcpui') + sum(flash_bytes(n) for n in blobs if n.startswith('opt/wcp/ui/')) + \
+    flash_bytes('launch.sh.before', data('opt/launch.sh') + b'#' * 1024)
+UI_KB = (_ui_b + 1023) // 1024
+PAYLOAD_KB = (sum(entry_bytes(m) for m in wcp) + _ui_b + 1023) // 1024
+# what this build's hmiprep and hmi.patch take, compressed and raw: the after-script deducts the earlier install's
+# (scaled by their raw size there) when only /opt/wcpui still holds them, since replacing them frees that room.
+# Native screen only (without hmi.patch the native steps never replace the earlier one).
+_ui2 = [m for m in wcp if m.name in ('opt/wcp/ui/hmiprep', 'opt/wcp/ui/hmi.patch')]
+UI_OLD_KB = sum(entry_bytes(m) for m in _ui2) // 1024 if NATIVE else 0
+UI_NEW_RAW_B = sum(m.size for m in _ui2) if NATIVE else 0
 fill = {'@WCPTEST8_INSTALL_STEPS@': '# --- WCPTEST8 install steps (from its after_app_update.sh) ---\n' + steps +
                                     '\n# --- end of the WCPTEST8 steps ---',
-        '@PAYLOAD_KB@': str(sum(entry_kb(m) for m in wcp) + UI_KB),
+        '@PAYLOAD_KB@': str(PAYLOAD_KB),
+        '@UI_OLD_KB@': str(UI_OLD_KB),
+        '@UI_NEW_RAW_B@': str(UI_NEW_RAW_B),
         '@BUSYBOX_SHA256@': hashlib.sha256(blobs['opt/wcp/busybox']).hexdigest(),
         '@MANIFEST_SHA256@': hashlib.sha256(man).hexdigest(),
-        '@MANIFEST_LINES@': str(len(man.decode().splitlines()))}
-# The flash budget (docs/developing.md): a real radio had 31452 KiB free on its root file system after a whole
-# 5614 update; our files plus the 24 MiB kept free for the updater must fit, with room to spare.
-assert int(fill['@PAYLOAD_KB@']) <= 6144, 'our files take %s KiB on flash: more than the 6 MiB budget' % fill['@PAYLOAD_KB@']
-print('flash footprint: %s KiB (of it the native screen /opt/wcpui: %d KiB); needed with the margin: %d KiB (measured '
-      'free on a real radio: 31452 KiB)' % (fill['@PAYLOAD_KB@'], UI_KB, int(fill['@PAYLOAD_KB@']) + 24576))
+        '@MANIFEST_LINES@': str(len(man.decode().splitlines())),
+        '@MARGIN_KB@': str(BASE['margin'])}
+# The flash budget (docs/developing.md): our files plus the margin must fit in what a real radio had free after the
+# whole update (BASE), with room to spare.
+assert int(fill['@PAYLOAD_KB@']) <= BASE['budget'], 'our files take %s KiB on flash: more than the %d KiB budget for %s' % (
+    fill['@PAYLOAD_KB@'], BASE['budget'], V)
+print('flash footprint: %s KiB compressed (of it the native screen /opt/wcpui: %d KiB); needed with the margin: %d KiB '
+      '(measured free on a real radio after a whole %s update: %d KiB)' % (fill['@PAYLOAD_KB@'], UI_KB,
+      int(fill['@PAYLOAD_KB@']) + BASE['margin'], V, BASE['free']))
 # The version (config/version, first line, X.Y.Z or X.Y.Z-beta.N): shown on the Software update page and in the
 # install report. Never raised here; the file's second line records the payload first built under that version, and
 # a different payload gets a loud warning (raise it with scripts/bump-build.sh before such a build is released).
@@ -293,7 +379,7 @@ elif rec[0] != PAYLOAD:
           'to a car, run scripts/bump-build.sh first.\n' % (BUILD, rec[0][:16], PAYLOAD[:16]) + '!' * 100)
 else:
     print('version %s (same payload as first built)' % BUILD)
-print('version mark: 5614 (version %s on the Software update page)' % BUILD)
+print('version mark: %s (version %s on the Software update page)' % (V, BUILD))
 after = tmpl
 for k, v in fill.items():
     assert after.count(k) == 1, k

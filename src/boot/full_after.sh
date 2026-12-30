@@ -1,5 +1,5 @@
 #!/bin/sh
-# WCPFULL (the radio's whole 5614 update plus the wireless files): script/after_app_update.sh of the package.
+# WCPFULL (VW's whole 5624 update plus the wireless files): script/after_app_update.sh of the package.
 # 1. The radio's own after_app_update.sh from the update file runs first, unchanged (build_full.py keeps it, byte for
 #    byte, as after_app_update.stock.sh next to this file), as its own process, the way the updater would run it.
 # 2. Only if it ended with status 0: our files. They are NOT in any folder the updater unpacks (its [file] items opt,
@@ -16,10 +16,10 @@
 #       again on any failure,
 #    e. only then: WCPTEST8's install steps, word for word (every file checked against the manifest once more, then
 #       the two launch.sh lines; build_full.py puts them in below). VERIFIED is set only by those steps.
-#    Then the version mark: plain 5614 (the build shows on System information's build row). An earlier version's
-#    mark of ours (5614-W<build number>) goes back to 5614.
+#    Then the version mark: the plain software number (the build shows on System information's build row). An
+#    earlier version's mark of ours (<software>-W<build number>) goes back to the plain number.
 #    If anything in a-d fails (no package found, too little room, a damaged file), nothing of ours stays in /opt and
-#    launch.sh stays the update file's own: the radio is a plain 5614 and System information shows 5614.
+#    launch.sh stays the update file's own: the radio is a plain 5624 and System information shows 5624.
 # The updater has already put the update file's own /opt/launch.sh in place (so our lines are added to that one) and,
 # because the item list holds "opt", deleted /pss1/stdplus.ini. At the next start the radio's rcS copies
 # /opt/stdplus.ini to /pss1, so the version mark goes into /opt/stdplus.ini. The updater writes the coding back into
@@ -39,18 +39,23 @@ ST=$?
 read UP1 _r < ${R}/proc/uptime
 echo "WCPFULL: the radio's after_app_update.sh ended with status $ST"
 
-# Space: our files take PAYLOAD_KB on flash (every file rounded up to 4 KiB, plus 4 KiB per entry): the scripts,
-# busybox, the plug-in, fast/ with the start-up programs uncompressed (run.sh links them into RAM) and
-# wifi.tar.gz (the Wi-Fi driver, gzip), compressed (run.sh unpacks it into RAM, never onto flash).
-# The root file system must have PAYLOAD_KB + MARGIN_KB free before they go on.
-# Measured on a real radio after a whole 5614 update: 31452 KiB free.
-# The margin (24 MiB) is for the updater itself at every later update while our files are there: it copies its own
-# programs and libraries to /sysupdate/backup on this same file system before it unpacks anything (about 15 MiB
-# counted in the emulator's root, plus about 2.7 MiB if the radio's libQtCore is a real file there; the radio's own
-# /lib is not known), and writes the coding and its flags after this script. The rest is slack for what is not known.
+# Space: our files take PAYLOAD_KB on flash, counted at the build as the file system stores them (LZO-compressed
+# 4 KiB blocks plus node headers; above the real use measured on the car): the scripts, busybox, the plug-in, fast/
+# with the start-up programs (run.sh links them into RAM) and wifi.tar.gz (the Wi-Fi driver, run.sh unpacks it into
+# RAM, never onto flash). The root file system must have PAYLOAD_KB + MARGIN_KB free before they go on, less what
+# an earlier install's hmiprep and hmi.patch take when only /opt/wcpui still holds them (their /opt/wcp is gone by
+# then): the native steps replace them, which frees it. That is UI_OLD_KB (this build's two, compressed) scaled by
+# their raw size against UI_NEW_RAW_B, never more than UI_OLD_KB.
+# Measured on a real radio after the whole update: 29660 KiB free (26752 when the updater also wrote u-boot and kernel).
+# The margin (20 MiB) is for the updater itself at every later update while our files are there:
+# it copies its own programs and libraries to /sysupdate/backup on this same file system before it unpacks anything
+# (about 15 MiB counted in the emulator's root, plus about 2.7 MiB if the radio's libQtCore is a real file there; the
+# radio's own /lib is not known), and writes the coding and its flags after this script. The rest is slack.
 BUILD=@BUILD@
 PAYLOAD_KB=@PAYLOAD_KB@
-MARGIN_KB=24576
+UI_OLD_KB=@UI_OLD_KB@
+UI_NEW_RAW_B=@UI_NEW_RAW_B@
+MARGIN_KB=@MARGIN_KB@
 BB_SHA=@BUSYBOX_SHA256@
 P_MAN_SHA=@MANIFEST_SHA256@
 P_MAN_LINES=@MANIFEST_LINES@
@@ -90,7 +95,7 @@ for p in "$M/$PN" "$M"/*/"$PN" "$M"/std_plus_pss-6.5inch*.tar "$M"/*/std_plus_ps
 done
 [ -n "$PKG" ] || { WHY="no package with our files found under /sysupdate/mntPoint (or its busybox is damaged)"; rm -rf "$T"; }
 [ -z "$PKG" ] || say "package $PKG"
-say "WCPFULL version $BUILD (version mark 5614; the version shows on the Software update page when installed)"
+say "WCPFULL version $BUILD (version mark @FW_V@; the version shows on the Software update page when installed)"
 
 # The "== system" part of the note (see the top). Read-only. With our checked busybox each command runs under its
 # "timeout" (3 s, KILL); without it (no package found) only the parts the shell reads itself are collected. The whole
@@ -135,6 +140,8 @@ sysreport() {
     state
     echo "-- du -sk"
     for d in /sysupdate/system /sysupdate/backup; do [ -e ${R}$d ] && echo "$(lim "$TBB" du -sk ${R}$d | "$TBB" tail -n 1)" || echo "$d: not there"; done
+    echo "-- ls /sysupdate/system"
+    lim "$TBB" ls -la ${R}/sysupdate/system | "$TBB" head -n 30
     for f in /opt/stdplus.ini /pss1/stdplus.ini; do
         [ -r ${R}$f ] || { echo "-- $f: not there"; continue; }
         echo "-- $f (listed keys only)"
@@ -188,34 +195,34 @@ else
 $(for f in version cmdline meminfo mtd mounts; do show ${R}/proc/$f; done 2>&1)
 $(state 2>&1)"
 fi
-# Version mark (System information): CUSTM_PQ/MQB 5614 or any earlier mark of ours (5614-WCPT/WCP8/WCPF, 5614-W<nnn>)
-# -> plain 5614 (the build shows on System information's build row; earlier versions wrote 5614-W<build>; pwr_agent reads
-# them into 10-byte fields, so 9 characters at most). AP_VER: the package's 7.4.0.4 (or the radio's 7.4.0.3) -> 7.4.0.5.
-# The updater's menu refuses a package whose AP_VER equals the radio's; with 7.4.0.5 on the radio both the plain VW
-# 5614 update (7.4.0.3: the way back to stock) and any WCPFULL (7.4.0.4, the same build again too) are accepted.
+# Version mark (System information): CUSTM_PQ/MQB <software> or an earlier mark of ours (<software>-W<nnn>) -> the
+# plain software number (the build shows on System information's build row; pwr_agent reads these into 10-byte
+# fields, so 9 characters at most). AP_VER: the package's (or the plain update's) -> the radio's, all three set by
+# scripts/package_full.py. The updater's menu refuses a package whose AP_VER equals the radio's; with the radio's
+# value both the plain VW update (the way back to stock) and any WCPFULL (the same build again too) are accepted.
 # Nothing else in the radio's software compares AP_VER (pwr_agent only passes the four numbers on). Only those three
 # lines change; the file's line endings are kept. /pss1/stdplus.ini is only there if the updater could not delete
 # it; then it is the one the radio keeps (the updater copies it over /opt/stdplus.ini before it compares), and it
 # gets the same changes.
 marks() { # $1 = the version mark
     for P in ${R}/opt/stdplus.ini ${R}/pss1/stdplus.ini; do
-        [ -f $P ] && grep -q '^CUSTM_PQ=5614' $P || continue
-        grep -qE "^CUSTM_PQ=$1$CR?\$" $P && grep -qE "^AP_VER=7\.4\.0\.5$CR?\$" $P && continue
+        [ -f $P ] && grep -q '^CUSTM_PQ=@FW_V@' $P || continue
+        grep -qE "^CUSTM_PQ=$1$CR?\$" $P && grep -qE "^AP_VER=@AP_RADIO_RE@$CR?\$" $P && continue
         rm -f $P.new
         cp -p $P $P.new &&
         while IFS= read -r l || [ -n "$l" ]; do
             e=; case "$l" in *"$CR") e=$CR; l=${l%"$CR"} ;; esac    # keep the file's line endings (\r\n or \n)
             case "$l" in
-                CUSTM_PQ=5614|CUSTM_PQ=5614-W*) l=CUSTM_PQ=$1 ;;
-                CUSTM_MQB=5614|CUSTM_MQB=5614-W*) l=CUSTM_MQB=$1 ;;
-                AP_VER=7.4.0.3|AP_VER=7.4.0.4) l=AP_VER=7.4.0.5 ;;
+                CUSTM_PQ=@FW_V@|CUSTM_PQ=@FW_V@-W*) l=CUSTM_PQ=$1 ;;
+                CUSTM_MQB=@FW_V@|CUSTM_MQB=@FW_V@-W*) l=CUSTM_MQB=$1 ;;
+                AP_VER=@AP_STOCK@|AP_VER=@AP_PKG@) l=AP_VER=@AP_RADIO@ ;;
             esac
             printf '%s%s\n' "$l" "$e"
         done < $P > $P.new &&
         [ "$(grep -c '' $P)" = "$(grep -c '' $P.new)" ] &&
         [ "$(grep -v -e '^CUSTM_' -e '^AP_VER=' $P)" = "$(grep -v -e '^CUSTM_' -e '^AP_VER=' $P.new)" ] &&
         grep -qE "^CUSTM_PQ=$1$CR?\$" $P.new &&
-        grep -qE "^AP_VER=7\.4\.0\.5$CR?\$" $P.new &&
+        grep -qE "^AP_VER=@AP_RADIO_RE@$CR?\$" $P.new &&
         { sync; mv $P.new $P; }
         rm -f $P.new
     done
@@ -244,6 +251,8 @@ note() { # the note on the stick (best effort: a read-only or full stick changes
 # (<mark>.held: hmiprep's apply does not see it) and removed at the very end when the changed hmi really is on flash
 # with native on; any other end (install not verified, start line refused, flash job failed, margin) puts it back, so a
 # failed install of another build never erases a mark. A .held left by a cut install goes back first.
+# An hmi-bad written only because the screen never drew (older builds) is set aside like another patch's mark: a
+# start woken with the screen off looks the same.
 NATIVE_ON=1; NATIVE_SRC="the default"
 # this package's hmi.patch: its line in our manifest (taken out of the package with the busybox above, checked here
 # against the manifest's SHA-256 built into this script; no second pass over the package)
@@ -293,6 +302,10 @@ for _nm in nativeui-off:"switched off (wcp-nativeui-off)" hmi-bad:"the last nati
     esac
     if [ -z "$NEWPSHA" ]; then
         N_BLOCK="${N_BLOCK:+$N_BLOCK; }$_nwhy (this package's hmi.patch could not be read: the mark kept)"
+    elif [ "$_nf" = hmi-bad ] && case "$_nr" in "frozen: no drawing, state "[!T]*|"no hmi process 30 s"*|*"native starts in a row ended before their verdict without the screen ever drawing"*) true ;; *) false ;; esac \
+         && mv -f ${R}/pss2/wcpui/$_nf ${R}/pss2/wcpui/$_nf.held 2>/dev/null && [ ! -e ${R}/pss2/wcpui/$_nf ]; then
+        sync; N_HELD="$N_HELD $_nf"
+        say "native screen: the mark hmi-bad set aside: it was written only because the screen never drew ($_nr), which a start woken with the screen off also does; the native screen is tried again (the mark is removed only once it is on flash)"
     elif [ "$_nw" = bad ]; then
         N_BLOCK="${N_BLOCK:+$N_BLOCK; }$_nwhy (the mark does not say which hmi.patch: kept)"
     elif [ "$_nw" = "$NEWPSHA" ]; then
@@ -323,8 +336,7 @@ else
           ${R}/pss2/wcpui/hmi.undo.new ${R}/pss2/wcpui/hmi-restore ${R}/pss2/wcpui/hmi-restore.new ${R}/pss2/wcpui/hmi-stock 2>/dev/null
 fi
 rm -f ${R}/opt/hmi.wcp-part 2>/dev/null
-# hmiprep's start counter begins again at every install (on every path): a start of the build before
-# (no "dr=" word, or never drawn) must not count towards the new build's "two starts that never drew"
+# hmiprep's start record begins anew at every install (on every path)
 rm -f ${R}/pss2/wcpui/hmi-state ${R}/pss2/wcpui/hmi-state.new 2>/dev/null
 # An earlier version's screen add-on files go on every path, before the free-space
 # check (the updater has just put VW's launch.sh in place, so nothing loads them any more): its libraries and check.sh
@@ -345,11 +357,11 @@ sync
 [ -z "$NATIVE_ON" ] || say "native screen ON at this install ($NATIVE_SRC): VW's /opt/hmi gets changed on flash after the wireless steps"
 
 if [ "$ST" != 0 ]; then
-    say "the radio's after_app_update.sh ended with status $ST: wireless steps skipped (launch.sh and the version mark left as the update file has them; AP_VER 7.4.0.5)"
+    say "the radio's after_app_update.sh ended with status $ST: wireless steps skipped (launch.sh and the version mark left as the update file has them; AP_VER @AP_RADIO@)"
     n_held_end keep
     note
     rm -rf "$T"
-    marks 5614
+    marks @FW_V@
     exit $ST
 fi
 
@@ -364,8 +376,25 @@ if [ -z "$WHY" ]; then
     case "$AV" in ''|*[!0-9]*) WHY="free space could not be read"; AV= ;; esac
 fi
 if [ -z "$WHY" ]; then
-    say "free on the root file system: $AV KiB; needed: $((PAYLOAD_KB + MARGIN_KB)) KiB (files $PAYLOAD_KB + margin $MARGIN_KB)"
-    [ "$AV" -ge $((PAYLOAD_KB + MARGIN_KB)) ] || WHY="too little room on the root file system"
+    _old=0
+    [ "$UI_OLD_KB" -gt 0 ] && [ "$UI_NEW_RAW_B" -gt 0 ] || _old=
+    for _of in ${R}/opt/wcpui/hmiprep ${R}/opt/wcpui/hmi.patch; do
+        [ -n "$_old" ] || break
+        _os=; [ -f "$_of" ] && [ "$($TBB stat -c %h "$_of" 2>/dev/null)" = 1 ] && _os=$($TBB stat -c %s "$_of" 2>/dev/null)
+        case "$_os" in ''|*[!0-9]*) _old= ;; *) _old=$((_old + _os)) ;; esac
+    done
+    if [ -n "$_old" ]; then
+        if [ $_old -ge $UI_NEW_RAW_B ]; then _old=$UI_OLD_KB; else _old=$((UI_OLD_KB * _old / UI_NEW_RAW_B)); fi
+        say "free on the root file system: $AV KiB; needed: $((PAYLOAD_KB + MARGIN_KB - _old)) KiB (files $PAYLOAD_KB + margin $MARGIN_KB - $_old for the earlier hmiprep and hmi.patch this install replaces)"
+    else
+        _old=0
+        say "free on the root file system: $AV KiB; needed: $((PAYLOAD_KB + MARGIN_KB)) KiB (files $PAYLOAD_KB + margin $MARGIN_KB)"
+    fi
+    [ "$AV" -ge $((PAYLOAD_KB + MARGIN_KB - _old)) ] || WHY="too little room on the root file system"
+    # the updater keeps the boot loader and kernel it wrote (about 3 MiB) until the next flash, which skips them
+    if [ -n "$WHY" ] && { [ -f ${R}/sysupdate/system/kernelImage ] || [ -f ${R}/sysupdate/system/u-boot.bin ]; }; then
+        WHY="$WHY (this flash also wrote the radio's boot loader or kernel, whose copies take about 3 MiB until the next flash: flash the same package again)"
+    fi
 fi
 
 # d. our files into /opt/wcp, every one checked; on any failure all of /opt/wcp goes again
@@ -522,6 +551,7 @@ if [ -d ${R}/pss2/wcp/opts ] && [ -n "$(ls -A ${R}/pss2/wcp/opts 2>/dev/null)" ]
     rm -f ${R}/pss2/wcp/opts/* 2>/dev/null; sync
 fi
 [ ! -e ${R}/pss2/wcp/ap-narrow ] || { rm -f ${R}/pss2/wcp/ap-narrow; sync; say "the 20 MHz fallback mark (ap-narrow) cleared: the next start tries 80 MHz again"; }
+[ ! -e ${R}/pss2/wcp/ap-nocp ] || { rm -f ${R}/pss2/wcp/ap-nocp; sync; say "the CarPlay profile fallback mark (ap-nocp) cleared: the next start tries it again"; }
 # the settings page is ON by default: every install clears its off switch (card wcp-settingspage-off,
 # /pss2/wcpui/settingspage-off) and an earlier version's opt-in file. Its store /pss2/wcp/settings stays; printed so the report shows it.
 rm -f ${R}/pss2/wcpui/settingspage 2>/dev/null
@@ -533,10 +563,10 @@ if [ -f ${R}/pss2/wcp/settings ]; then say "settings page store (/pss2/wcp/setti
 
 # the native screen: VW's /opt/hmi changed ON FLASH by hmiprep (only after ui_steps put hmiprep, hmi.patch
 # and the start line with "hmiprep go" in place; never without that line). hmiprep apply install: the stock file's
-# SHA-256 checked, the undo data made and PROVEN (the changed file + undo = VW's 5614 file again), kept twice
+# SHA-256 checked, the undo data made and PROVEN (the changed file + undo = VW's file again), kept twice
 # (/opt/wcpui/hmi.undo, /pss2/wcpui/hmi.undo), the changed file written as /opt/hmi.wcp-part, fsync, read back = the
 # patch's result line, the record /opt/wcpui/hmi.rec, then the rename over /opt/hmi and sync; any error: /opt/hmi
-# untouched. Time limit N_LIM s (killed: the .part removed). Afterwards the 24 MiB margin for VW's later updates must
+# untouched. Time limit N_LIM s (killed: the .part removed). Afterwards the margin for VW's later updates must
 # still hold (df >= MARGIN_KB), else VW's hmi goes back (hmiprep apply with the switch off) and native stays off.
 N_LIM=180
 N_DONE=; N_TRIED=
@@ -567,12 +597,12 @@ native_steps() {
         case "$_naf" in ''|*[!0-9]*) _naf=0 ;; esac
         if [ "$_naf" -ge $MARGIN_KB ]; then
             N_DONE=1
-            say "native screen ON: VW's /opt/hmi is CHANGED on flash (undo kept twice); the first start after this flash already runs it. Way back: a bad start turns it off and the start after it puts VW's hmi back by itself (hmi-bad: a reflash of this build keeps it off, a WCPFULL with another hmi.patch tries again); card wcp-nativeui-off (from the next start, the same rule); the rescue card wcp-rescue; or flash VW's 5614 update"
+            say "native screen ON: VW's /opt/hmi is CHANGED on flash (undo kept twice); the first start after this flash already runs it. Way back: a bad start turns it off and the start after it puts VW's hmi back by itself (hmi-bad: a reflash of this build keeps it off, a WCPFULL with another hmi.patch tries again); card wcp-nativeui-off (from the next start, the same rule); the rescue card wcp-rescue; or flash VW's @FW_V@ update"
             return 0
         fi
         rm -f "$US/nativeui"; sync
         _na=$(n_apply)
-        say "native screen NOT kept: flash would stay below the 24 MiB margin (free $_naf KiB): VW's hmi put back: $_na; flash now: $(n_flash)"
+        say "native screen NOT kept: flash would stay below the margin of $MARGIN_KB KiB (free $_naf KiB): VW's hmi put back: $_na; flash now: $(n_flash)"
     else
         say "native screen: VW's /opt/hmi NOT changed (stays VW's file): ${_na:-the flash job gave no answer (time limit $N_LIM s?)}"
     fi
@@ -596,7 +626,7 @@ elif [ ! -e "$WD" ]; then
     wcp_steps > /dev/null 2>&1
 fi
 if [ -n "$VERIFIED" ]; then
-    say "installed: /opt/wcp and the two launch.sh lines; version mark 5614 (version $BUILD on the Software update page)"
+    say "installed: /opt/wcp and the two launch.sh lines; version mark @FW_V@ (version $BUILD on the Software update page)"
     # normal mode never turns itself off; the fail-safe counter of an earlier version is removed
     if [ -f ${R}/pss2/wcp/normal-starts ]; then
         rm -f ${R}/pss2/wcp/normal-starts && say "normal mode's old fail-safe counter removed (normal mode never turns itself off)"
@@ -629,7 +659,7 @@ if [ -n "$VERIFIED" ]; then
     # modification time, inode) goes into /pss2/wcp/verified now, and the first start after this flash already
     # needs no full SHA-256. An older record goes first; no record (a file not stat'able) = the first start checks in full.
     rm -f ${R}/pss2/wcp/verified ${R}/pss2/wcp/verified.new
-    # the hmi start record (run.sh's safe start) begins anew with this flash
+    # the hmi start record (run.sh's log of hmi's graphics) begins anew with this flash
     rm -f ${R}/pss2/wcp/hmi ${R}/pss2/wcp/hmi.new
     if mkdir -p ${R}/pss2/wcp 2>/dev/null && [ -f "$WD/MANIFEST.sha256" ]; then
         _vn=0; _vb=
@@ -646,7 +676,7 @@ if [ -n "$VERIFIED" ]; then
     fi
 else
     [ -n "$WHY" ] || WHY="the install steps did not confirm the files"
-    say "NOT installed: $WHY. The radio stays a plain 5614 (version mark 5614, launch.sh the update file's own)."
+    say "NOT installed: $WHY. The radio stays a plain @FW_V@ (version mark @FW_V@, launch.sh the update file's own)."
 fi
 
 if [ -n "$VERIFIED" ]; then
@@ -670,7 +700,7 @@ fi
 n_held_end
 note
 # Version mark and AP_VER (marks(), above)
-V=5614     # always plain: our build shows on System information's build row
+V=@FW_V@     # always plain: our build shows on System information's build row
 marks $V
 sync
 exit 0

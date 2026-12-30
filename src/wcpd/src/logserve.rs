@@ -21,7 +21,9 @@
 //!   password); `old=` the older parts of this start's logs, compressed (`*.gz` in that folder); `prev=` the
 //!   previous drive's logs kept on the radio (`/pss2/wcp/lastdrive`: `*.gz`, `*.txt`);
 //!   `radio=` `*.txt` straight in `/pss2/wcp/log` (never `/pss2/wcp` itself: `ap-password`, `ssh/`);
-//!   `status=`/`history=` one named file each; `cards=` the first SD card in that mounts file: its 4 highest-numbered
+//!   `status=`/`history=` one named file each; `native=` the native screen's own records in `/pss2/wcpui`, by name
+//!   only (`hmi-history`, `hmi-state`, `hmi-bad`, `hmi-restore`, `nativeui`, `nativeui-off`, `rescued`; never the undo
+//!   copies or the patch); `cards=` the first SD card in that mounts file: its 4 highest-numbered
 //!   `wcp-logs/NNN` folders (run.sh's own "newest"), only `wcp-*.txt`, `wcp-*.txt.1`, `radio-*.txt` in them, never `wcp-wifi-password.txt`;
 //! - names only of letters, digits, `.`, `_`, `-` (no `/`, no leading `.`) and none with `password`, `key`, `host_`,
 //!   `authorized`, `.env`, `.conf`, `.pub` in them, whatever the source; symlinks are never followed (checked with
@@ -88,6 +90,8 @@ pub struct Config {
     pub prev: Option<PathBuf>,
     pub status: Option<PathBuf>,
     pub history: Option<PathBuf>,
+    /// The native screen's records (/pss2/wcpui): only the names in NATIVE_NAMES
+    pub native: Option<PathBuf>,
     pub mounts: Option<PathBuf>,
     pub cardroot: String,
     pub cap: u64,
@@ -110,6 +114,7 @@ impl Config {
                 "prev" => c.prev = p(),
                 "status" => c.status = p(),
                 "history" => c.history = p(),
+                "native" => c.native = p(),
                 "cards" => c.mounts = p(),
                 "cardroot" => c.cardroot = v.to_string(),
                 // (tests) a smaller cap in KiB, a slower rate in KiB/s; never more than the defaults
@@ -121,7 +126,7 @@ impl Config {
         Ok(c)
     }
 
-    /// The part after the last `-` of the mark (`5614-T20` -> `T20`; a plain `5614` stays whole), letters and digits only.
+    /// The part after the last `-` of the mark (`5624-T20` -> `T20`; a plain `5624` stays whole), letters and digits only.
     pub fn short_mark(&self) -> String {
         let s = self.mark.rsplit('-').next().unwrap_or("");
         let s: String = s.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect();
@@ -145,6 +150,9 @@ pub fn name_ok(n: &str) -> bool {
 pub fn run_name_ok(n: &str) -> bool {
     name_ok(n) && (n.ends_with(".log") || n.ends_with(".log.1"))
 }
+
+/// `native=`: these files of /pss2/wcpui only (each a line or a short list of events), sent as `radio/native-<name>.txt`.
+pub const NATIVE_NAMES: [&str; 7] = ["hmi-history", "hmi-state", "hmi-bad", "hmi-restore", "nativeui", "nativeui-off", "rescued"];
 
 /// `radio=`: the radio's own short logs (/pss2/wcp/log).
 pub fn radio_name_ok(n: &str) -> bool {
@@ -351,6 +359,13 @@ pub fn plan_part(c: &Config, up: u64, part: Part) -> Plan {
     if let Some(d) = &c.radio {
         for (n, s, t) in files_in(d, radio_name_ok) {
             add(&mut p, &mut total, 1, format!("radio/{n}"), d.join(&n), s, t);
+        }
+    }
+    if let Some(d) = &c.native {
+        for n in NATIVE_NAMES {
+            if let Some((s, t)) = plain_file(&d.join(n)) {
+                add(&mut p, &mut total, 1, format!("radio/native-{n}.txt"), d.join(n), s, t);
+            }
         }
     }
     // The previous drive (compressed at its standby)
@@ -995,7 +1010,7 @@ mod tests {
         let d = tmp("tar");
         fs::write(d.join("a.log"), b"hello\n").unwrap();
         fs::write(d.join("b.log"), vec![b'x'; 1500]).unwrap();
-        let c = Config { mark: "5614-T20".into(), run: Some(d.clone()), cap: CAP, rate: RATE, ..Default::default() };
+        let c = Config { mark: "5624-T20".into(), run: Some(d.clone()), cap: CAP, rate: RATE, ..Default::default() };
         let p = plan(&c, 77);
         assert_eq!(p.top, "wcp-logs-T20-77");
         let mut out = Vec::new();
@@ -1180,13 +1195,14 @@ mod tests {
         fs::write(secret.join("lastdrive/info.txt"), "i").unwrap();
         fs::write(secret.join("lastdrive/ap-password.gz"), "SECRET").unwrap();
         let c = Config {
-            mark: "5614-T20".into(),
+            mark: "5624-T20".into(),
             run: Some(run.clone()),
             radio: Some(secret.join("log")),
             old: Some(run.join("old")),
             prev: Some(secret.join("lastdrive")),
             status: Some(run.join("card/wcp-status.txt")),
             history: Some(d.join("history.txt")),
+            native: None,
             mounts: Some(mounts.clone()),
             cardroot: String::new(),
             cap: CAP,
@@ -1247,7 +1263,7 @@ mod tests {
     fn mounts_and_config() {
         assert_eq!(card_mount("/dev/mmcblk0p1 /tmp/race/mount/base/0_0_x\\040y vfat rw 0 0\n").as_deref(), Some("/tmp/race/mount/base/0_0_x y"));
         assert_eq!(card_mount("/dev/sda1 /a vfat rw 0 0\nrootfs / rootfs rw 0 0\n"), None);
-        let c = Config::parse(&["5614-T20".into(), "run=/tmp/wcp".into(), "cards=/proc/mounts".into(), "cardroot=".into()]).unwrap();
+        let c = Config::parse(&["5624-T20".into(), "run=/tmp/wcp".into(), "cards=/proc/mounts".into(), "cardroot=".into()]).unwrap();
         assert_eq!(c.short_mark(), "T20");
         assert_eq!(c.cardroot, "");
         assert!(Config::parse(&["m".into(), "etc=/etc".into()]).is_err());
@@ -1260,11 +1276,25 @@ mod tests {
     }
 
     #[test]
+    fn native_records_by_name_only() {
+        let d = tmp("native");
+        fs::write(d.join("hmi-history"), "h\n").unwrap();
+        fs::write(d.join("hmi-state"), "bad=0 nv=1\n").unwrap();
+        fs::write(d.join("hmi.undo"), "UNDO").unwrap();
+        fs::write(d.join("hmi-wait-ms"), "1500").unwrap();
+        std::os::unix::fs::symlink(d.join("hmi.undo"), d.join("hmi-bad")).unwrap();
+        let c = Config { mark: "5624-T20".into(), native: Some(d.clone()), cap: CAP, rate: RATE, ..Default::default() };
+        let p = plan(&c, 5);
+        let names: Vec<&str> = p.entries.iter().map(|e| e.name.split_once('/').unwrap().1).collect();
+        assert_eq!(names, ["radio/native-hmi-history.txt", "radio/native-hmi-state.txt"]);
+    }
+
+    #[test]
     fn page_has_the_button_and_sizes() {
-        let c = Config { mark: "5614-T20".into(), cap: CAP, rate: RATE, ..Default::default() };
+        let c = Config { mark: "5624-T20".into(), cap: CAP, rate: RATE, ..Default::default() };
         let p = plan(&c, 42);
         let h = page(&c, &p, 42);
-        assert!(h.contains("href=\"/logs.tar\"") && h.contains("Download logs") && h.contains("5614-T20") && h.contains("wcp-logs-T20-42.tar"));
+        assert!(h.contains("href=\"/logs.tar\"") && h.contains("Download logs") && h.contains("5624-T20") && h.contains("wcp-logs-T20-42.tar"));
         assert!(!h.contains("<script"));
     }
 

@@ -19,7 +19,7 @@ body:
     attributes:
       label: Radio
       description: Part number, hardware and software version from System information
-      placeholder: 6RD035187B, hardware 541, software 5614
+      placeholder: 6RD035187B, hardware 541, software 5624
     validations:
       required: true
   - type: input

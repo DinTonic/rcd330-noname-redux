@@ -5,9 +5,122 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ## [Unreleased]
 
-Nothing yet.
+## [1.1.0] - 2026-12-30
 
-## [1.0.1] - unreleased
+Built from VW's 5624 update only. Test builds 1.1.0-beta.1 to beta.8 ran in the car; the radio Bluetooth loop fix
+is proven in the emulator, not yet on a cold start in the car.
+
+### Firmware
+
+- 5614 is no longer a build base: the build takes VW's 5624 update only (`config/pins.env`, `./build.sh` with no
+  `FW=` finds it in `firmware/`) and refuses 5614. A radio on 5614 installs the 5624 package directly: it carries
+  VW's whole 5624 update. The emulator and the boot gate run 5624 only.
+
+### VW 5624
+
+- The build also accepts VW's stock 5624 update (`FW=…5624….tar ./build.sh`; see `firmware/README.md`), native screen
+  included. This project's part is tested in the emulator only (boot gate, native-screen safety cases, App-Connect,
+  Phones and Settings screens). The package installs over 5614 or 5624.
+- 5624 keeps 20 MiB free for VW's later updates (5614: 24 MiB): with 24 MiB the first car install had too little room
+  and installed only VW's part.
+- 5624: our files may take up to 8 MiB on flash (was 5 MiB): a car had 29660 KiB free after the whole 5624 update
+  with matching boot loader and kernel names (26752 with VW's: the updater then also keeps both on flash).
+- Install: when our part does not fit on a flash that also wrote the radio's boot loader or kernel (a radio coming
+  from an older VW version), `wcp-install.txt` says to flash the same package again; the next flash skips both and
+  has about 3 MiB more room. The note also lists the updater's folder `/sysupdate/system`.
+- The package names the boot loader and kernel a 5624 radio really runs (1.4.1, 5.1.10), so VW's updater no longer
+  writes the same boot loader and kernel again at every flash.
+
+### Wireless CarPlay
+
+- Screen latency: the radio gets `latencyMs` 30 in the screen stream SETUP instead of the iPhone's 75 (a cable's
+  frames are due about 29 ms ahead), so frames are due about 45 ms sooner. `latency=N` in `wcp-video.txt` sets
+  another value, `latency=0` keeps the iPhone's.
+
+- Car name: one name for Bluetooth, CarPlay and Wi-Fi. The Wi-Fi name is the car name with only A-Z, a-z, 0-9, spaces
+  and `-` kept (at most 32 characters; nothing left = the default); the default is now `RCD 330 Air XXXX` for Wi-Fi
+  too (was `RCD330-Air-XXXX`). It applies at the next start of wireless, never in a running session; the iPhone gets
+  it with the Wi-Fi details. `wcp-oldname` keeps `RCD330-TEST`.
+- Wi-Fi: the access point first tries the CarPlay profile of the commercial dongles: 20 MHz, no U-APSD, Apple's
+  element with the name, maker and model, and Interworking in the association answer (as Apple asks). An iPhone that
+  never joins it within 45 s drops it until the next install; `wcp-ap.txt` `wide` keeps the earlier 80 MHz first.
+- Keep-awake on by default: while the iPhone's screen is still, a small packet every 20 ms, against the late first
+  frame after a still spell. `wcp-ap.txt` `nokeepawake` turns it off.
+- Wi-Fi: the access point tells the iPhone to use a shorter backoff (7 to 63 slots) and a 3 ms send window for
+  normal data, where its video goes, so a frame goes out in one turn on the air. `wcp-ap.txt` `nowmmvideo` keeps the
+  standard rules.
+- Dongle pulled and plugged back in: while it is out, the check looks every second (was every 2 s, and it waited 2 s
+  more once the dongle was back), so wireless starts again about 3 s sooner.
+
+### On the radio's screen
+
+- Native screen: a start in which the screen never draws (the radio woken with its screen off, e.g. at unlocking) no
+  longer turns the native screen off. No drawing 60 s after the start, or no screen program 30 s after it, is no
+  verdict any more, and starts that end without drawing are never counted (no "two in a row" rule any more: a radio
+  woken with the screen off a few times reverted the screen on 5624). A screen that stays black: `wcp-rescue`.
+- Car name: the keyboard opened from the Car name row sometimes came up as the radio's own Bluetooth-name keyboard (a
+  timing race), with the radio's name filled in, and its OK then saved the typed text as the radio's own Bluetooth
+  name. The row's keyboard now stays ours until it closes: our name in the field, and its OK never saves the radio's
+  name. If your radio's own Bluetooth name was changed this way, set it back in the radio's Setup > Bluetooth > Name.
+- Pop-ups: "Restart now?" is two lines (it was cut off); other pop-up lines over about 38 characters are
+  shorter or wrapped at 38.
+
+### Install, safety and recovery
+
+- The radio's own Bluetooth re-init loop is stopped (on by default; emulator-tested only): when the radio's Bluetooth
+  chip fails its set-up, `wcp-btloop` changes one instruction of the running `/opt/bt` in memory only (never on
+  flash), so it tries once more and then stays in VW's own quiet off state instead of resetting the chip every ~15 s
+  all drive. Healthy starts are never changed; the stock instruction goes back at the first good set-up. The place is
+  found at build time in your own update (`src/wcp-btloop/spec.py`, pinned in `bt.pin`); no address is in the
+  repository. Card switches `wcp-btloopfix-off` / `wcp-btloopfix` (watch only / default again) and `wcp-nobtloop`;
+  log `wcp-btloop.txt`.
+
+- Install room check: our files are counted at the size the radio's file system stores them (LZO-compressed; about
+  1.1 MiB less than the raw count and still above the real use measured on three car installs), and an earlier
+  install's native-screen files that this install replaces count as free. The 24 MiB kept for the updater is
+  unchanged. The build image needs liblzo2 (rebuild it).
+- Install: a "bad" mark written only because the screen never drew is set aside, so the native screen comes back.
+- No more safe start: after two starts in a row in which the screen program showed nothing, the next start ran without
+  our plug-in and without wireless. A radio woken with its screen off (car unlocked) looks the same, so this cost a
+  drive its wireless CarPlay. Such starts are only logged now; the way back from a dark screen is `wcp-rescue`.
+
+### Logs and diagnostics
+
+- Screen log: `smotion` lines give the frame rate of the moving picture only (2-s windows of 300 kB/s or more: median,
+  lowest, lower quarter, windows under 50 fps) for cable and wireless alike, every 10 s and at the session's end, so a
+  download in the middle of a session has them too.
+
+- Keep-awake log: each probe answered after 50 ms or more (or not within 100 ms) gets a line with its send time in
+  ms; the round trip uses the kernel's arrival time, so a busy CPU does not add to it. The totals separate answered
+  late from lost (the earlier `unanswered` also counted answers that came after 100 ms). Hitch lines add their time
+  on the same clock and keep-awake's last answer before them.
+- Logs: a start whose screen has not drawn by 18 s writes what every program is doing (state, CPU, wait point; the
+  screen program's threads one by one) to `hmi-slow.txt`, again 15 s later and once it draws (log page:
+  `radio/hmi-slow.txt`).
+- Logs: no false "screen ask NOT answered" WARNING after the App key (carplayd's answer can go out just before the
+  radio's request comes in).
+- Logs: every name sent out (Bluetooth, iAP2, `/info`, Bonjour, Wi-Fi name, the car name keyboard's start text) gets
+  one "name out" line per change, saying where it came from. `result.log`'s Bluetooth lines show the name in use, not
+  the default.
+- Log page: the native screen's records (`hmi-history`, `hmi-state`, the marks) are in the download.
+- Wi-Fi: the iPhone's join line carries the wall clock, to line it up with `hostapd.log`.
+
+### Development
+
+- Build and tests: a warm full build takes about 1 min (independent stages in parallel; unchanged codecs skipped;
+  `WCP_REUSE=1` for quick local builds). The rehearsal checks start-up safety only, and its conditional parts run
+  when their code changed (`--all` runs everything). One emulator gate command, `tests/emulator/fast/gate.sh`, runs
+  both emulators at once and prints one PASS/FAIL table.
+- Build: the image's base, apt packages (one Ubuntu snapshot), pip packages (with hashes) and Ubuntu's source
+  packages are pinned; the BusyBox 1.20.2 download is retried.
+- Build: `wcpd` is rebuilt whenever its sources change, also when their file times are older than the last build
+  (another checkout on the same build volume shipped the old `wcpd`).
+- Emulator: dmaniaa's latest rcd330-fw and QEMU (the car-interface chip starts on its first access; more
+  tolerant of a slow start). The boot gate and `emulator/run.sh` warn when a newer upstream exists (checked in the
+  background once a day; `RCD330_NO_UPSTREAM_CHECK=1` turns it off); `emulator/check-upstream.sh` also counts the
+  HMI rebuild's files.
+
+## [1.0.1] - not released on its own (part of 1.1.0)
 
 Build fixes found by building 1.0.0 from a fresh clone, as a newcomer. The radio side is unchanged but for the
 RTL8821CU driver's build-time string.
@@ -79,5 +192,6 @@ VW 5614 update. What ran in the car is listed in [docs/status.md](docs/status.md
 - Boot-safety rehearsal under the radio's own shell version; a native macOS emulator of the whole radio; an emulator
   boot gate; CI for everything that needs no VW file.
 
-[Unreleased]: https://github.com/DinTonic/rcd330-noname-redux/compare/v1.0.0...develop
+[Unreleased]: https://github.com/DinTonic/rcd330-noname-redux/compare/v1.1.0...develop
+[1.1.0]: https://github.com/DinTonic/rcd330-noname-redux/releases/tag/v1.1.0
 [1.0.0]: https://github.com/DinTonic/rcd330-noname-redux/releases/tag/v1.0.0

@@ -1,6 +1,6 @@
 # Documentation
 
-Guides for wireless CarPlay on the Volkswagen RCD 330 "Noname" (`6RD035187B`, software 5614).
+Guides for wireless CarPlay on the Volkswagen RCD 330 "Noname" (`6RD035187B`, software 5624; a radio on 5614 installs it directly).
 
 ## Using it
 

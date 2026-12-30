@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Builds WCPTEST8, the build intermediate that scripts/package_full.py turns into WCPFULL (the only install package).
 
-usage: build.py <your radio's 5614 update .tar> <folder with the built files> [output folder]
+usage: build.py <VW's 5624 update .tar> <folder with the built files> [output folder]
 
 The folder must hold: the five .ko modules, hostapd, busybox, wcpd-audio, rtl8821c_fw.bin and rtl8821c_config.bin
 (Realtek Bluetooth firmware from linux-firmware), wcp-vmf (src/wcp-vmf/build.sh), plugin/wcpdev.so + plugin/wcpbind
-(src/plugin/build.sh) and wcp-multi (src/wcp-multi/build.sh: rtk-btfw, wcp-racecalm, wcp-eject and hmiprep in one
-program, shipped as ui/hmiprep; one program instead of four saves flash space). No SSH (flash space).
+(src/plugin/build.sh) and wcp-multi (src/wcp-multi/build.sh: rtk-btfw, wcp-racecalm, wcp-eject, wcp-btloop and hmiprep in one
+program, shipped as ui/hmiprep; one program instead of five saves flash space). No SSH (flash space).
 On the radio's flash (/opt/wcp, the root file system, where room is short: docs/developing.md "Flash budget"):
 run.sh, boot.sh, busybox, plugin/ (bound early in the test boot), MANIFEST.sha256, fast/ with the start-up
 programs uncompressed (wcpd, hostapd, wcp-vmf, the Bluetooth firmware, every module but 8821cu: run.sh checks
@@ -16,12 +16,12 @@ Wi-Fi driver 8821cu.ko (unpacked from the start's first second; ~2.4 s on the ra
 in the background.
 wcpd (fast/wcpd) is wcpd-audio: wcpd with the translator's audio decoders (scripts/build-all.sh codecs wcpd_audio; FFmpeg
 aac (float only, no aac_fixed) + libopus, docs/translator.md). Without wcp-audio.txt on the card it behaves exactly like the
-plain build (build/out/wcpd, kept for tests); the build refuses a wcpd-audio without the decoders.
+plain build (stage wcpd, not in the default build); the build refuses a wcpd-audio without the decoders.
 The radio's own stdplus.ini is copied from your update file with only AP_VER changed, so the
 updater accepts the package; it is never installed on the radio (only opt/wcp is listed).
 opt/wcp/ui/ holds the native screen's two files: hmiprep (the four-tool program) and hmi.patch.
-There is no separate remove package: the way back to stock is a flash of the plain VW 5614 update, which the updater
-accepts (WCPFULL leaves AP_VER 7.4.0.5 on the radio).
+There is no separate remove package: the way back to stock is a flash of the plain VW 5624 update, which the updater
+accepts (WCPFULL leaves AP_VER 8.8.9.3 on the radio).
 """
 import datetime, gzip, hashlib, io, lzma, os, re, sys, tarfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,7 +39,7 @@ FAST = [m + '.ko' for m in MODULES if m != '8821cu'] + ['wcpd', 'hostapd', 'wcp-
 # ui/ = the native screen's files, which WCPFULL's after-script links into /opt/wcpui.
 UI = ['hmiprep', 'hmi.patch']
 # hmi.patch: the native screen's patch (link + App-Connect tables; used only with /pss2/wcpui/nativeui), checked
-# against the 5614 hmi and copied next to hmiprep by src/hmiprep/build.sh (HMIPREP_PATCH; private, built from build/re, never
+# against VW's hmi and copied next to hmiprep by src/hmiprep/build.sh (HMIPREP_PATCH; private, built from build/re, never
 # committed; no VW bytes: old bytes only as SHA-256). HMIPREP_PATCH_OUT: another file (tests).
 # (flash space) ui/hmiprep is wcp-multi (src/wcp-multi/build.sh -> <folder>/wcp-multi): hmiprep, rtk-btfw,
 # wcp-racecalm and wcp-eject in one program, picked by the name it runs under (hmiprep for any other name), so the
@@ -65,7 +65,7 @@ for _n, _p in UISRC.items():
 # ui/hmiprep must be the four-tool program (a stand-alone hmiprep would leave the Bluetooth firmware loader, the
 # driver-CD eject and wcp-racecalm without a program)
 _mt = open(UISRC['hmiprep'], 'rb').read()
-for _u in (b'usage: hmiprep go', b'usage: rtk-btfw hciN', b'usage: wcp-eject', b'usage: wcp-racecalm'):
+for _u in (b'usage: hmiprep go', b'usage: rtk-btfw hciN', b'usage: wcp-eject', b'usage: wcp-racecalm', b'usage: wcp-btloop'):
     assert _u in _mt, '%s: not the four-tool program (wcp-multi; no %r)' % (UISRC['hmiprep'], _u)
 # uncompressed on flash: needed before (or for) the unpacking, and the start-up programs
 # (wcp-racecalm, run by the watcher from flash, is a name of ui/hmiprep, see UI)
@@ -129,9 +129,20 @@ def sh_parse(text):   # bash's normalised parse (comments and layout gone, strin
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert r.returncode == 0 and r.stdout, 'bash could not parse the script: %s' % r.stderr.decode()[:300]
     return r.stdout
+# The update file's software (CUSTM_PQ of its stdplus.ini: 5624, the only build base; scripts/package_full.py checks
+# the file itself)
+_fwt = tarfile.open(fw)
+orig = _fwt.extractfile('opt/stdplus.ini').read()
+_v = re.findall(rb'(?m)^CUSTM_PQ=([0-9]{4})\r?$', orig)
+assert len(_v) == 1 and _v[0] == b'5624', 'expected a 5624 update file (CUSTM_PQ); 5614 is no longer a build base'
+V = _v[0].decode()
+# the rescue card's package name when no stick is in (run.sh): this update's WCPFULL
+RESCUE = 'RESCUE_PACK=std_plus_pss-6.5inch_%s_VW_PQ_ROW_WCPFULL.tar\n' % V
 SHIPPED = {}
 for _n in OURS:
     _t = open(os.path.join(here, _n)).read()
+    if _n == 'run.sh':
+        assert _t.count(RESCUE) == 1, 'run.sh: no single ' + RESCUE.strip()
     _s = strip_sh(_t, _n)
     assert _s.startswith('#!/bin/sh\n') and _s.endswith('\n'), _n + ': shebang or last newline lost'
     assert sh_parse(_s) == sh_parse(_t), _n + ': the shipped (comment-free) text parses differently from the repo text'
@@ -153,11 +164,28 @@ _w = open(src('wcpd'), 'rb').read()
 # The marker is "FFmpeg libavcodec %u.%u.%u decoders" (FFmpeg is built without the
 # fixed-point decoder, flash space; the rehearsal runs the real wcpd's --codec-bench to see that only the float one is in)
 assert b'FFmpeg libavcodec %u.%u.%u decoders ' in _w and b'libopus ' in _w, src('wcpd') + ': no audio decoders in it'
-orig = tarfile.open(fw).extractfile('opt/stdplus.ini').read()
-assert orig.count(b'AP_VER=7.4.0.3') == 2, 'expected a 5614 update file (AP_VER 7.4.0.3)'
-# The package's stdplus.ini is never installed, so the radio keeps 7.4.0.3 and 7.4.9.9
+# The package's stdplus.ini is never installed, so the radio keeps 8.8.9.1 and 8.8.9.9
 # still differs from it (the updater only needs a different version).
-INI = orig.replace(b'AP_VER=7.4.0.3', b'AP_VER=7.4.9.9', 1)
+_ap = (b'AP_VER=8.8.9.1', 1, b'AP_VER=8.8.9.9')
+assert orig.count(_ap[0]) == _ap[1], 'expected a %s update file (%s)' % (V, _ap[0].decode())
+INI = orig.replace(_ap[0], _ap[2], 1)
+# the native screen's files were built for this update's hmi (not a stale build for another update): hmiprep carries
+# its SHA-256, and every byte line of hmi.patch inside the file matches its bytes
+_hmi = _fwt.extractfile('opt/hmi').read()
+_hsha = hashlib.sha256(_hmi).hexdigest().encode()
+assert _hsha in open(UISRC['hmiprep'], 'rb').read(), '%s: not built for this update\'s opt/hmi (%s): run the hmiprep and multi stages with this FW' % (UISRC['hmiprep'], V)
+if NATIVE:
+    _nb = 0
+    for _l in open(UISRC['hmi.patch'], 'rb').read().decode().splitlines():
+        _w = _l.split()
+        if len(_w) == 3 and re.fullmatch(r'[0-9a-f]+', _w[0]) and re.fullmatch(r'[0-9a-f]{64}', _w[1]):
+            _o = int(_w[0], 16); _ln = len(_w[2]) // 2
+            if _o + _ln <= len(_hmi):
+                assert hashlib.sha256(_hmi[_o:_o + _ln]).hexdigest() == _w[1], \
+                    '%s: not made for this update\'s opt/hmi (%s; line at %x): run the hmiprep stage with this FW' % (UISRC['hmi.patch'], V, _o)
+                _nb += 1
+    assert _nb > 0, UISRC['hmi.patch'] + ': no byte line inside the file'
+del _hmi
 CONFIG = b'kernel_update:0\nbootloader_update:0\nvip_update:0\nbt_update:0\nmiddleware_update:1\n[file]:[opt/wcp]\n'
 BEFORE = b'#!/bin/sh\necho before: nothing to do\n'
 # The plug-in's settings: logs in RAM (/tmp/wcp/devplugin.log, run.sh copies it to the card), every event logged.
@@ -227,5 +255,5 @@ INSTALL = script('after_install.sh')
 for k, v in ((b'@MANIFEST_SHA256@', hashlib.sha256(MANIFEST).hexdigest().encode()), (b'@MANIFEST_LINES@', b'%d' % len(P8))):
     assert INSTALL.count(k) == 1, k
     INSTALL = INSTALL.replace(k, v)
-build('std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPTEST8.tar', INSTALL, P8 + [('opt/wcp/MANIFEST.sha256', MANIFEST)],
+build('std_plus_pss-6.5inch_%s_VW_PQ_ROW_WCPTEST8.tar' % V, INSTALL, P8 + [('opt/wcp/MANIFEST.sha256', MANIFEST)],
       ['opt/wcp/plugin', 'opt/wcp/fast', 'opt/wcp/ui'])

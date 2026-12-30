@@ -1,7 +1,7 @@
 # hmi-locator: the native screen's patch, made from your own hmi
 
 The native screen (App-Connect tiles, Phones list, Settings page, pop-ups) is a patch to a RAM copy of the radio's `hmi`
-program. This folder makes that patch at build time from **your own copy** of VW's 5614 update. It holds no VW bytes,
+program. This folder makes that patch at build time from **your own copy** of VW's 5624 update (see below). It holds no VW bytes,
 no code words and no address table: every position is found by rules.
 
 `src/hmiprep/build.sh` runs it by itself (`make-patch <VW's hmi> <hmi.patch>`). You do not call it by hand.
@@ -11,10 +11,10 @@ no code words and no address table: every position is found by rules.
 | `make-patch` | the entry point: locate, generate, compile the native link, put the patch together |
 | `locate.py` | the rule evaluator (`--explain` prints how each value was found) |
 | `rules.loc`, `derive.loc` | the position rules (anchors: imports, strings, C++ classes, Qt meta data, call graph) |
-| `screens.loc` | our scene data: screen ids, tags, layouts, measured in the emulator |
+| `screens.loc` | our scene data: screen ids, tags, layouts, measured in the emulator; an `hmi <sha256>` part holds another known hmi's own values |
 | `hmiscan.py`, `armshape.py` | generic 32-bit ARM ELF reader and decoder |
 | `shapesum.py`, `shapes.txt` | code-shape checks as salted digests (the instructions themselves are not stored) |
-| `locator.pin` | SHA-256 of the locator's output for the known 5614 hmi |
+| `locator.pin` | SHA-256 of the locator's output, one line per known hmi |
 | `lint.py` | proves that no located value or stock word of your hmi is in any file of the repository; `make-patch` runs it every time (a hit = no native patch) |
 | `gen/` | the generators (scene parts, guards, the link's headers) and the join |
 
@@ -28,4 +28,9 @@ CarPlay works the same without the native screen (pair via Settings > General > 
 `src/native/link`; `HMI_LINK_SRC` points elsewhere. Without them `make-patch` stops with a message and the build
 keeps VW's screen.
 
-A new hmi version needs a new pin and new shape digests (`SHAPES_RECORD=<file>` once, review, commit both).
+A new hmi version needs its scene data (an `hmi <sha256>` part in `screens.loc`, where it differs), a new pin line and
+its shape digests (`SHAPES_RECORD=<file>` once, review, add the lines that differ).
+
+**Known hmi.** 5624, the only build base: every rule finds its place; its scene data (the `hmi <sha256>` part of
+`screens.loc`) differs from the shared values above it where tags, layouts and branch indexes moved. Tested in the
+emulator.

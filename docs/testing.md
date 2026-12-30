@@ -3,7 +3,7 @@
 | Tool | What it runs | Good for |
 |---|---|---|
 | Unit and host tests | `wcpd`'s Rust tests, `hmiprep`, `wcp-racecalm` and the plug-in on the build machine | Logic, protocols, crypto known-answer tests; also run by CI |
-| Rehearsal (`tests/rehearse.sh`) | The install and start scripts against fake radio files, under a current shell and under BusyBox 1.20.2 | Boot safety: no hang, no loop, the right files, every switch; minutes, in the build container |
+| Rehearsal (`tests/rehearse.sh`) | The install and start scripts against fake radio files; the start path under BusyBox 1.20.2 (the radio's shell), the package checks under a current shell | Boot safety: no hang, no loop, the right files, every switch; minutes, in the build container |
 | Native emulator (`emulator/`) | The radio's own kernel, car-interface chip firmware and software from your update file, in QEMU, on a Mac | Cold starts, the native screen, fallbacks, screenshots and taps; installing through the radio's updater (maintainer) |
 | Emulator boot gate (`tests/emulator/`) | Scripted emulator runs | The per-build boot gate |
 | Desk test (`tests/desk-test/`) | A real dongle on the Mac, passed into the emulated radio | Drivers, Bluetooth and the access point on the radio's own kernel |
@@ -16,7 +16,7 @@ the car-interface chip with real hardware, video timing, or the sound. Those are
 | Command | What |
 |---|---|
 | `cargo test --release` in `src/wcpd` (build container) | `wcpd`'s tests. Needs `lvalen91/carplayd` at the commit in `config/pins.env` (`scripts/fetch-deps.sh` gets it) |
-| `src/hmiprep/test/host_test.sh` | `hmiprep` against a made-up screen program; the hmiprep build runs it, CI too |
+| `src/hmiprep/test/host_test.sh` | `hmiprep` against a made-up screen program; the multi build runs it, CI too |
 | `sh src/wcp-racecalm/test/run_tests.sh` | `wcp-racecalm`'s matching, and its site finder on a made-up ARM program when a cross compiler is there |
 | `sh src/plugin/test/run_host_test.sh`, `run_cm_test.sh`, `run_cps_test.sh` | The plug-in (by hand; `run_cps_test.sh` needs `FW=`) |
 
@@ -46,14 +46,25 @@ The standing set for every build:
 | Install | `emulator/emu-fast.py install` | a |
 | Verify | `emulator/emu-fast.py verify-install` | a |
 | s3 | `emulator/emu-fast.py run tests/emulator/fast/boot.steps --no-snapshot` | b c f g |
-| s8 | a native seed, then `emulator/emu-fast.py run tests/emulator/fast/native.steps --no-snapshot --opt extra=<seed>` | b e |
-| s11 | this build installed over the previous release's native state, read from the install console | a e |
+| s8 | a native seed, then `emulator/emu-fast.py run tests/emulator/fast/native.steps --no-snapshot --opt extra=<seed>` (`--opt verdict=1` also waits for the 60 s verdict) | b e |
+| s11 | this build installed over the previous release's native state (`install --console-only --expect-native`): after-script status 0, native on, `/opt/hmi`'s SHA-256 = the patch's `result` line | a e |
+
+`tests/emulator/fast/gate.sh --seed <main seed> --s11-seed <previous native state>` runs the emulator steps on both
+emulator instances (install, verify-install and s3 on the first; s11, then s8 on the second) and prints one PASS/FAIL
+table. The conditional cases below turn on by themselves when their code changed since `origin/develop` (committed or
+not; no git or no `origin/develop` turns both on), and the gate says why; `--native` and `--early` force them,
+`--no-auto` skips the detection. It stops at once when the main seed's `nativeui-off` does not name the package's
+`hmi.patch`. `--dry-run` prints the plan.
 
 Only when the matching part changed:
 
 - `hmiprep` or the native part of the install: the fallback cases (crash, restore, both undo copies damaged, an
-  interrupted flash job, two starts that never drew, the rescue card).
+  interrupted flash job, starts that never drew changing nothing, the rescue card).
 - The early dongle start: `tests/emulator/fast/early.steps`.
+
+The rehearsal works the same way: `--full` runs three parts only when their code changed since the last passing
+rehearsal that ran them (the race poller and safety net, the native flash job, the early dongle start). Force them
+with `scripts/quick-build.sh --full --all` (or `RALL=1`; one part: `RNET=1`, `RFLASH=1`, `REARLY=1`).
 
 A starting state (seed) with the native screen switched off (`/pss2/wcpui/nativeui-off`) must name the patch of the
 build under test: the mark's first word is `patch=<sha256 of this package's wcp/ui/hmi.patch>`. The off mark is tied to one patch, so with an
@@ -65,11 +76,9 @@ a cold boot (`--no-snapshot`). A step that fails for the first time may be the s
 console log before you change code.
 
 **What a public clone can run today:** the rehearsal, and the emulator steps that need no install. The install step
-uses the updater test layer, which needs one maintainer-only part (below), and the installed state is what s3, s8 and
-s11 start from; s11 also uses a one-off check that is not in this repository yet. So the maintainer runs the emulator
-part of the gate before `develop` goes into a car, and says so in the pull request.
-<!-- TODO(publish): make s11's check public or describe it (emulator/emu-fast.py and tests/emulator/fast run the
-     gate in this layout; the maintainer's s11 compares the installed /opt/hmi with the patch's result line). -->
+uses the updater test layer, which needs one maintainer-only part (below), and the installed state is what s3 and s8
+start from; s11 needs a saved native state of the previous build. So the maintainer runs the emulator part of the gate
+before `develop` goes into a car, and says so in the pull request.
 
 ## Native emulator (macOS)
 
@@ -86,17 +95,24 @@ well under a minute.
 
 ```bash
 brew install meson ninja pkgconf glib pixman libusb dtc   # once
-FW=/fw/<your 5614 update>.tar emulator/docker-build.sh     # inside the build container (see below), once
+FW=/fw/<your 5624 update>.tar emulator/docker-build.sh     # inside the build container (see below), once
 emulator/build.sh                                          # on the Mac: copy out of the build volume, configure, build
 ```
 
 `emulator/docker-build.sh` runs inside the build container, in the same Docker volume as the main build
 (`rcd330-native-build`; for example `docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build
--v ~/rcd330:/fw:ro -w /work rcd330-build-native ...`). It clones rcd330-fw and qemu-rcd330 at the commits written in the
+-v "$PWD/firmware":/fw:ro -w /work rcd330-build-native ...`). It clones rcd330-fw and qemu-rcd330 at the commits written in the
 script and stages the radio's kernel, root file system and car-interface chip image from your update into the volume.
 `emulator/build.sh` then copies the sources and that staged cache out of the volume (`RCD330_EMU_VOL` /
 `RCD330_EMU_IMG` choose another volume or image; `--recopy` copies again) and builds QEMU natively in
-`~/rcd330-native-emu` (`RCD330_NATIVE_DIR` chooses another place). Your update file is expected in `~/rcd330`.
+`~/rcd330-native-emu` (`RCD330_NATIVE_DIR` chooses another place). Your update file is expected in `firmware/` (or one
+subfolder of it; `RCD330_FW_DIR` chooses another folder).
+
+The emulator runs VW's 5624 update (cache folder `std_plus_pss-6.5inch_5624_VW_PQ_ROW`); `emulator/run.sh`,
+`emulator/emu-fast.py`, the layer kits and `tests/emulator/fast/gate.sh` (package default: the 5624 WCPFULL in `out/`)
+all use it. The gate's seeds must be 5624 ones, their `opt/stdplus.ini` naming the boot loader and kernel a real radio runs
+(`uboot_1.4.1`, `uImage_5.1.10`, what VW's updater writes there when its screen opens; the gate starts straight in the
+update, so a seed with VW's 5624 names makes the emulator rewrite the kernel, which a radio would not).
 
 **`~/rcd330-native-emu` holds files made from VW's update: never publish, attach or upload it.**
 
@@ -129,7 +145,8 @@ only the device you are testing. Devices you never want passed through (your own
 ### Updating the emulator
 
 `emulator/check-upstream.sh` lists dmaniaa's commits newer than the versions pinned in `emulator/docker-build.sh`
-(read-only). To update: read the new commits, stage them beside the current ones (`EMU_FW_REV` / `EMU_QEMU_REV` with
+(read-only). The boot gate and `emulator/run.sh` print a short warning when a newer upstream exists (the
+last result at once, renewed in the background once a day; `RCD330_NO_UPSTREAM_CHECK=1` turns it off). To update: read the new commits, stage them beside the current ones (`EMU_FW_REV` / `EMU_QEMU_REV` with
 `EMU_ROOTFS_ONLY=1`, into another volume folder), build that natively with `RCD330_VOLUME_EMULATOR=<folder>` and
 `RCD330_NATIVE_DIR=<another dir>`, boot it and run the boot gate before you change the pins.
 

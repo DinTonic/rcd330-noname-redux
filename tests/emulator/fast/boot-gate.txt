@@ -5,7 +5,7 @@ the way back (Setup -> update) stays open. Everything else (wireless sessions, s
 speed, reconnect, Siri) is tested by hand in the car.
 
 SIZE RULE: every build runs only
-  the rehearsal, install, verify-install, s3, s8 and s11 (about 6-7 min).
+  the rehearsal, install, verify-install, s3, s8 and s11 (tests/emulator/fast/gate.sh).
 Only when that code changed:
   s9, s10a-d and the never-drew case   when hmiprep or the native part of the install (full_after.sh) changed
   s6b                                  when the early dongle start changed
@@ -23,43 +23,61 @@ What the gate covers:
 
 1. Build and rehearsal (Docker, one build at a time)
 
-   scripts/quick-build.sh --full
-     runs tests/rehearse.sh in parallel groups (plain sh), plus the start-path groups again under BusyBox 1.20.2
-     (the radio's own shell, build/bb120):
-       plain   safestart | normal verify | early | install lines boot watch archive diag realbin | limits package full space
-               report | wphones
-       1.20.2  safestart | normal verify | early | boot diag watch archive limits | wphones install lines full report
+   scripts/quick-build.sh --full            (--full --all, or RALL=1: every conditional part below too)
+     runs tests/rehearse.sh in parallel groups. The start path runs only under BusyBox 1.20.2 (the radio's own
+     shell, build/bb120); realbin, package and space under the plain shell:
+       1.20.2  safestart | normal | wphones | verify | install lines boot | watch archive diag limits | full report
+               | early (only when it changed)
+       plain   realbin package space
      what each section covers:
-       install lines boot watch archive diag realbin   a b c f (the install, launch.sh lines, boot.sh, the watcher,
-                                                        archives and modules checked before use, the real ARM busybox)
+       install lines boot watch archive diag realbin   a b c f (the install, launch.sh lines, boot.sh and its early
+                                                        exits, the watcher, archives and modules checked before use,
+                                                        the real ARM busybox, the RAM limits)
        limits package full space report                 a c (time limits, pid checks, WCPFULL member by member, the
                                                         space check, the report that cannot hang the install)
        wphones                                          b c d e (the one start line, launch.sh run whole: vmf,
                                                         hal_init, sysupdate, mfid, pwr_agent bare whatever hmiprep
-                                                        returns)
-       normal verify                                    b c f (normal mode on/off, the card switches, the stat record
-                                                        never lets a changed module through)
-       early                                            b c f (early dongle start: one insmod per module, a damaged
-                                                        module, no dongle, the off switch, a stuck one)
-       safestart                                        b c e g (safe start, early start order, the carplay_App race
-                                                        poller and its safety net, a hung watcher)
+                                                        returns; the footprint)
+       normal                                           b c d (start with and without the dongle, no card, wcp-off,
+                                                        nativeui-off/stockhmi, wcp-rescue)
+       verify                                           c f (the stat record never lets a changed module through)
+       safestart                                        b c e g (nothing follows from stuck starts, no restart
+                                                        while hmi shows nothing)
+     Only when their code changed since the last passing rehearsal that ran them (stamps in
+     build/rehearse-stamps.txt; no stamp = run; a changed tests/rehearse.sh runs all three):
+       net    (RNET=1 forces)    safestart's race poller and safety net, the watcher's waits, the start order:
+                                 src/boot/run.sh or boot.sh changed                       c g
+       flash  (RFLASH=1 forces)  wphones' flash job with VW's hmi: hmiprep, multi, the built after-script,
+                                 the shipped hmi.patch                                    d e
+       early  (REARLY=1 forces)  the early section: src/boot/run.sh or boot.sh changed    b c f
+     --check <sections> runs the named sections whole.
      Passes only with 0 FAIL, every run ended, and the 1.20.2 runs present (a missing build/bb120 fails the rehearsal).
+     One section-times line per group.
 
    Host checks inside the normal build (no extra command): scripts/package.py and scripts/package_full.py (stock members
-   byte for byte, AP_VER, manifest, <= 6144 KiB), src/plugin/build.sh's link checks, hmiprep's host test (through
+   byte for byte, AP_VER, manifest, <= 8192 KiB), src/plugin/build.sh's link checks, hmiprep's host test (through
    src/wcp-multi/build.sh), wcp-racecalm's tests, the wcp-vmf glibc check.
    Run by hand when src/plugin/ changed (no build script runs them yet; a first run may show old failures):
-     sh src/plugin/test/run_host_test.sh; FW=<5614 update> sh src/plugin/test/run_cps_test.sh; sh src/plugin/test/run_cm_test.sh
+     sh src/plugin/test/run_host_test.sh; FW=<5624 update> sh src/plugin/test/run_cps_test.sh; sh src/plugin/test/run_cm_test.sh
 
-2. Emulator (native Mac emulator; lock order: Docker lock first, then the emulator lock; steps 1-2 hold Docker until
-   the layers are cached). Every run is a cold boot: --no-snapshot on every run.
+2. Emulator (native Mac emulator; lock order: Docker lock first, then the emulator locks). Every run is a cold boot:
+   --no-snapshot on every run.
+
+   One command runs the whole standing set (both instances, one PASS/FAIL table, exit 1 on any FAIL):
+     tests/emulator/fast/gate.sh --seed <main seed.tar> --s11-seed <previous build's native state.tar>
+         [--native] [--early] [--no-auto] [--verdict] [--out <dir>] [--dry-run]
+   instance 1: install (main seed), verify-install, s3; instance 2 beside it: s11 (console only), then s8 once the
+   install passed. --native adds s9, s10a-d and never-drew (split over both instances), --early adds s6b; both turn on
+   by themselves when their code changed since origin/develop (--no-auto: only when given). --verdict makes s8 wait
+   for the 60 s verdict. The seeds hold VW files and live outside the repository; the main seed's nativeui-off must
+   name this package's hmi.patch (gate.sh stops otherwise). The lines below are the same steps by hand.
 
    E="emulator/emu-fast.py"; F=tests/emulator/fast; S=build/emu-fast/seeds
    (one fresh seed folder per run: seeds.sh refuses a folder that is not empty, so each line removes it first)
 
    Standing set: steps 1, 2, 3, 8 and 11 (with the rehearsal above).
    step  command                                                                    covers
-   1     $E install                                                                 a
+   1     RCD330_EMU_SEED=<main seed> $E install --force                             a
    2     $E verify-install                                                          a
    instance 1
    3     $E run $F/boot.steps --no-snapshot                                         b c f g
@@ -70,7 +88,10 @@ What the gate covers:
    (each native seed has a prestart script that emu-fast.py's --opt prestart=1 runs in launch.sh right before our
     start line: hmiprep apply install as the WCPFULL install does it, then an earlier start's leftovers)
    8     rm -rf $S/nat && sh $F/seeds.sh n38 $S/nat && $E run $F/native.steps --no-snapshot --opt extra=$S/nat
-                                                                                    b e     changed hmi on flash, undo twice, verdict GOOD
+                                                                                    b e     changed hmi on flash, undo twice, hmi alive
+                                                                                            10 s after the App screen
+                                                                                            (--opt verdict=1: waits for
+                                                                                            the verdict, GOOD)
    9     rm -rf $S/cr && sh $F/seeds.sh n38 $S/cr && $E run $F/native-crash.steps --no-snapshot --opt extra=$S/cr
                                                                                     e       crash: VW's file back on flash
    10a-d rm -rf $S/rs && sh $F/seeds.sh n38-restore $S/rs && $E run $F/native-restore.steps --no-snapshot --opt extra=$S/rs
@@ -82,27 +103,33 @@ What the gate covers:
                                                                                             undo copies damaged ("restore
                                                                                             impossible"), flash job killed
                                                                                             (VW's file), wcp-rescue
+         never-drew: rm -rf $S/nv && sh $F/seeds.sh n38-nv $S/nv && $E run $F/native-restore.steps --no-snapshot --opt extra=$S/nv --opt case=nv
          (steps 9 and 10a-d, and the never-drew case: only when hmiprep or the native part of the install changed;
-          seeds n38-cut, n38-undo1 and n38-nv are kept for those builds)
+          gate.sh --native splits them over both instances; seeds n38-cut and n38-undo1 are kept for those builds)
    11    install case: this build installed by the radio's updater over the previous build's native state (that
          build's emulator install + VW's hmi changed by its own hmiprep, the native switch, its record, both undo
-         copies); read from the install console: after-script 0, native on, /opt/hmi = the independently computed
-         changed file (the patch's "result" line)                                   a e
+         copies), on instance 2 beside step 1:
+           RCD330_EMU_INSTANCE=2 RCD330_EMU_SEED=<previous native state> $E install --force --console-only \
+               --expect-native --out <dir>
+         console only: no installed state kept (steps 2-10 always use step 1's). Read from the install console:
+         after-script 0, native on, /opt/hmi changed, and its SHA-256 (TEST-HMI, in the install report) = the
+         patch's "result" line                                                      a e
    (stick=update in steps 6 and 10d = a clone of the stick this package's install used; "install" keeps it with the
     state)
+   Each install ends once our after-script has written its last line (wcp-install.txt), flag.ini no longer says
+   FLAG_UPDATE_HOST and nothing is busy; the old 60 s rules stay as the fallback. The package goes onto the stick under
+   its release name (wcp-rescue's update_info.ini names it; s10d). Each instance builds its layers in its own volume folder (build/update-test[-iN]).
 
    Kept suites, outside the standing set:
    4     $E run $F/boot.steps --no-snapshot --opt cpdelay=5                         c g  (the lost carplay_App race)
    5     $E run $F/hmi-stuck.steps --no-snapshot                                    c
    6     $E run $F/update-menu.steps --no-snapshot --opt stick=update               d
-   7     rm -rf $S/ss && sh $F/seeds.sh safe-start $S/ss && $E run $F/safe-start.steps --no-snapshot --opt extra=$S/ss
-                                                                                    b c
 
    A step that fails for the first time may be the step's text, not the build: read the console log before changing
    code. Checks marked --warn in a suite only note a WARN until their first run shows they read right; the gate suites
    have no --warn check left, and a new --warn needs a written reason beside it.
-   What the suites check beyond the main menu (hard checks): bt alive (one live process, not a zombie; also in the
-   safe start), connect_mgr alive with wcpcm mapped in normal mode, the shutdown pass with status 0 exactly (step 3
+   What the suites check beyond the main menu (hard checks): bt alive (one live process, not a zombie),
+   connect_mgr alive with wcpcm mapped in normal mode, the shutdown pass with status 0 exactly (step 3
    only; SKIP with cpdelay=5), the watcher count skips run.sh's own subshells (same command line, parent run.sh) and
    zombies (the emulator's init does not reap orphans, so an unreaped "[launch.sh]" is expected); the native
    suites read this boot's line in /pss2/wcpui/hmi-history; update-menu: no flag.ini before
@@ -117,4 +144,4 @@ restart (rcS stop runs launch.sh again) is in the rehearsal and in the last step
 Not in the gate (kept): wcpd's host unit tests, WCP_CARGO_TEST=1 scripts/build-all.sh wcpd_audio (or cargo test
 --release [--features codecs] in src/wcpd/, inside the container; the codecs ones need stage_codecs' host half).
 
-Rough time: the whole standing set (rehearsal to s11) about 6-7 min, with both emulator instances in parallel.
+Rough time: the whole standing set (rehearsal to s11) about 5 min, with both emulator instances in parallel.

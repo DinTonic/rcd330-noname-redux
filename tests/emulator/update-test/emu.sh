@@ -6,7 +6,7 @@
 #
 #   emu.sh prepare                 build the test radio's file system (once, a few minutes)
 #   emu.sh layer none              boot it as stock
-#   emu.sh layer label             stock, but /pss1/stdplus.ini says CUSTM_PQ/MQB=5614-WCP (name check)
+#   emu.sh layer label             stock, but /pss1/stdplus.ini says CUSTM_PQ/MQB=5624-WCP (name check)
 #   emu.sh layer flash <pkg.tar> [state.tar]
 #                                  boot into the radio's own update mode with <pkg.tar> on a USB stick,
 #                                  optionally starting from the files in state.tar (made by 'state')
@@ -52,8 +52,15 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 HERE=$ROOT/tests/emulator/update-test
 B=$ROOT/build
 E=$B/emulator/rcd330-fw
-ID=std_plus_pss-6.5inch_5614_VW_PQ_ROW_T
+FWV=5624   # the update the test radio runs
+ID=std_plus_pss-6.5inch_${FWV}_VW_PQ_ROW_T
 O=$B/update-test
+# UT_WORK (set by ../native.sh per instance): another work folder in the volume
+case "${UT_WORK:-}" in
+'') ;;
+/work/build/update-test|/work/build/update-test-i[0-9]) O=$UT_WORK ;;
+*) echo "UT_WORK: /work/build/update-test[-iN] only" >&2; exit 1 ;;
+esac
 
 ARGS=; STATEFLAG=0; STICK=0
 for a in "$@"; do
@@ -66,7 +73,7 @@ if [ "${NATIVE:-0}" = 1 ] && [ -z "${NATIVE_CACHE:-}" ]; then   # Mac side
     case "${1:-} ${2:-}" in
     "layer none") native_none ;;
     "layer flash"|"layer probe")
-        N=$(basename "${3:?package name, e.g. std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPTEST8.tar}")
+        N=$(basename "${3:?package name, e.g. std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar}")
         S=; [ "$STATEFLAG" = 0 ] || S=/native-cache/update-state.tar
         native_in_docker tests/emulator/update-test/emu.sh layer "$2" "/work/build/packages/$N" $S ;;
     "layer installed")
@@ -88,7 +95,7 @@ if [ "${NATIVE:-0}" = 1 ] && [ -z "${NATIVE_CACHE:-}" ]; then   # Mac side
     esac
     exit 0
 fi
-if [ -n "${NATIVE_CACHE:-}" ]; then ID=std_plus_pss-6.5inch_5614_VW_PQ_ROW; fi   # native: the normal radio's stage
+if [ -n "${NATIVE_CACHE:-}" ]; then ID=$NATIVE_ID; fi   # native: the normal radio's stage
 C=$E/build/cache/$ID
 cd "$E"
 
@@ -137,7 +144,7 @@ gonefix() {   # a state from a whole update (WCPFULL, stock): the files the gues
 
 case "${1:-}" in
 prepare)
-    ln -sf "$(readlink original-fw/std_plus_pss-6.5inch_5614_VW_PQ_ROW.tar)" "original-fw/$ID.tar"
+    ln -sf "$(readlink original-fw/std_plus_pss-6.5inch_${FWV}_VW_PQ_ROW.tar)" "original-fw/$ID.tar"
     BUSYBOX_BIN="$B/busybox-full-emulator/busybox" ./tools/build_rootfs.sh --fw "original-fw/$ID.tar" >/dev/null
     cp "$C/rootfs.cpio.gz" "$C/rootfs.base.cpio.gz"
     echo "prepared $C" ;;
@@ -149,7 +156,7 @@ layer)
         cp "$C/rootfs.base.cpio.gz" "$C/rootfs.cpio.gz"; touch "$C/rootfs.cpio.gz"; echo "layer: none"; exit 0 ;;
     label)
         mkdir -p "$O/layer/pss1"
-        sed -e 's/^CUSTM_PQ=5614\(\r\{0,1\}\)$/CUSTM_PQ=5614-WCP\1/' -e 's/^CUSTM_MQB=5614\(\r\{0,1\}\)$/CUSTM_MQB=5614-WCP\1/' \
+        sed -e "s/^CUSTM_PQ=$FWV\\(\\r\\{0,1\\}\\)\$/CUSTM_PQ=$FWV-WCP\\1/" -e "s/^CUSTM_MQB=$FWV\\(\\r\\{0,1\\}\\)\$/CUSTM_MQB=$FWV-WCP\\1/" \
             "$C/stage/pss1/stdplus.ini" > "$O/layer/pss1/stdplus.ini"
         [ "$(diff "$C/stage/pss1/stdplus.ini" "$O/layer/pss1/stdplus.ini" | grep -c '^>')" = 2 ] ;;
     flash)

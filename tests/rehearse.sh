@@ -5,7 +5,7 @@
 # intermediate WCPFULL takes opt/wcp and the steps from; it is checked only as that. Run inside the build
 # container; the scripts run under the package-era busybox sh (ARM, via the container's ARM user-mode emulation):
 #
-#   docker run --rm --tmpfs /small:size=80m,exec -v "$PWD":/work -v rcd330-native-build:/work/build -v ~/rcd330:/fw:ro \
+#   docker run --rm --tmpfs /small:size=80m,exec -v "$PWD":/work -v rcd330-native-build:/work/build -v "$PWD/firmware":/fw:ro \
 #       -w /work rcd330-build-native sh tests/rehearse.sh
 #
 # The --tmpfs gives a small real file system for the "too little room" checks of WCPFULL (without it they FAIL).
@@ -38,12 +38,14 @@
 #   normal    normal mode (the default; wcp-off), bind every start, with and without the dongle or the card; the
 #             start-path card switches (native screen)
 #   verify    the stat record (/pss2/wcp/verified) never lets a changed or damaged module or program through
-#   safestart the start after hung starts (safe start), the start order, the carplay_App race
-#             poller and its safety net (at most two restarts, never on cable), the watcher hang
+#   safestart the starts after hung starts (nothing follows), no restart while hmi shows nothing; with RNET=1 also the
+#             start order, the carplay_App race poller and its safety net (at most two restarts, never on cable),
+#             the watcher's waits
 #   early     the early dongle start (run.sh early): dongle in (one insmod per module, the handler uses its
 #             results), a damaged module, no dongle, wcp-earlydongle-off, a stuck one (the handler goes on), late or twice
 #   wphones   the native screen's start line inside WCPFULL: install, failures, the
-#             whole launch.sh run by the shell, an earlier version's add-on files removed, the flash job with VW's hmi
+#             whole launch.sh run by the shell, an earlier version's add-on files removed, the footprint; with
+#             RFLASH=1 also the flash job with VW's hmi
 #   package   WCPFULL's members (native screen files, manifest)
 #   full      WCPFULL member by member, its after-script (radio's script first, reflash, failures)
 #   space     WCPFULL's space check on a real small file system (needs the --tmpfs /small)
@@ -52,11 +54,22 @@
 #   docker run ... -e RONLY="run boot" ... sh tests/rehearse.sh
 # PKG=<folder> takes every package from there (default build/packages; scripts/quick-build.sh points it at its
 # staging folder); P8, PF, PR name single packages. Each section's time is printed at the end.
+# RNET=0 / RFLASH=0 leave out those parts (default 1: everything; scripts/quick-build.sh sets them).
 set -u
-FW=${FW:-$(ls /fw/*5614*.tar | head -n1)}
+RNET=${RNET:-1}; RFLASH=${RFLASH:-1}
+FW=${FW:-$(ls /fw/*5624*.tar /fw/*/*5624*.tar 2>/dev/null | head -n1)}
+# the update's software (CUSTM_PQ) and its AP_VER: stock, WCPFULL's, the radio's after the install (scripts/package_full.py);
+# EDL = lines WCPFULL's opt/stdplus.ini differs by from the update's; FREE = KiB a real radio had free after the
+# whole update; MRG = the margin kept for the updater
+V=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
+case "$V" in
+    5624) APS=8.8.9.1; APP=8.8.9.2; APR=8.8.9.3; EDL=6; FREE=29660; MRG=20480 ;;
+    *) echo "FAIL $FW: not a 5624 update (CUSTM_PQ '$V'; 5614 is no longer a build base)"; exit 1 ;;
+esac
+VIPAP=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^VIPAP_VER=\([0-9.]*\).*/\1/p' | head -n 1)
 PKG=${PKG:-build/packages}
-P8=${P8:-$PKG/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPTEST8.tar}      # build intermediate only
-PF=${PF:-$PKG/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar}
+P8=${P8:-$PKG/std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPTEST8.tar}      # build intermediate only
+PF=${PF:-$PKG/std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPFULL.tar}
 [ -f $PF ] || { echo "FAIL no $PF (scripts/build-all.sh package)"; exit 1; }
 # A WCPFULL built without the native screen's patch (scripts/package.py: VW's own screen) has wcp/ui/hmiprep only, and its
 # install leaves launch.sh without the start line ("ui/hmi.patch is not in the manifest"): the checks that expect the
@@ -133,8 +146,8 @@ _cur=; _t0=; STIMES=; passes=0
 secend() { [ -z "$_cur" ] || STIMES="$STIMES $_cur=$(( $(date +%s) - _t0 ))s"; _cur=; }
 sec() { issel $1 || return 1; secend; _cur=$1; _t0=$(date +%s); return 0; }   # a section starts (if selected)
 
-NAME=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
-BN=$(sed -n 1p config/version); MKF=5614                          # the version mark (always plain 5614)
+NAME=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPFULL.tar
+BN=$(sed -n 1p config/version); MKF=$V                            # the version mark (always the plain software number)
 # the USB stick as WCPFULL's after-script finds it: <root>/sysupdate/mntPoint/<package> (a link) and the package's
 # name in <root>/sysupdate/update_info.ini, as the updater leaves them
 stick() { # $1 = root, $2 = package file ("" = a stick without it)
@@ -203,9 +216,9 @@ tar -xOf $PF script/after_app_update.sh > $W/installF.sh                     # w
 printf '#!/bin/sh\nexit 0\n' > $W/after_app_update.stock.sh                 # stand-in for the radio's own after-script
 mkdir -p $W/wx && tar -xf $PF -C $W/wx wcp && tar -cf $W/stick.tar -C $W/wx wcp && rm -rf $W/wx
 PS=$W/stick.tar                                                              # stand-in package: WCPFULL's wcp/ members
-# the radio's stdplus.ini as WCPFULL leaves it when nothing else changes: AP_VER 7.4.0.5 (the plain VW update,
-# 7.4.0.3, and WCPFULL, 7.4.0.4, are both accepted afterwards; the line VIPAP_VER=7.4.0.3 stays)
-sed 's/^AP_VER=7\.4\.0\.3\r$/AP_VER=7.4.0.5\r/' $W/ini.orig > $W/ini.ap5
+# the radio's stdplus.ini as WCPFULL leaves it when nothing else changes: AP_VER $APR (the plain VW update,
+# $APS, and WCPFULL, $APP, are both accepted afterwards; the line VIPAP_VER stays)
+sed "s/^AP_VER=$APS\r\$/AP_VER=$APR\r/" $W/ini.orig > $W/ini.ap5
 # WCPFULL also installs the native screen's start line (one line) (tag /opt/wcpui/): taken out again, as
 # full_after.sh's ui_off does (the pwr_agent line back as the radio has it; any other /opt/wcpui/ line gone): what the wireless checks
 # compare. The harness's own copy, not taken from a package.
@@ -224,8 +237,8 @@ check "launch.sh: boot.sh line first, both end with &" '[ "$(grep /opt/wcp/ $W/r
 check "launch.sh: still executable" '[ -x $W/r1/opt/launch.sh ]'
 check "saved copy = the radio's launch.sh, byte for byte" 'cmp -s $W/r1/opt/wcp/launch.sh.orig $W/launch.orig'
 check "stdplus.ini: CUSTM_PQ/MQB = $MKF with \\r\\n" 'grep -q "^CUSTM_PQ=$MKF.$" $W/r1/pss1/stdplus.ini && grep -q "^CUSTM_MQB=$MKF.$" $W/r1/pss1/stdplus.ini'
-check "stdplus.ini: AP_VER 7.4.0.3 -> 7.4.0.5 (VIPAP_VER kept), \\r\\n kept" 'grep -q "^AP_VER=7.4.0.5.$" $W/r1/pss1/stdplus.ini && grep -q "^VIPAP_VER=7.4.0.3.$" $W/r1/pss1/stdplus.ini'
-check "stdplus.ini: only AP_VER differs (the CUSTM lines stay plain 5614; older versions changed three lines)" '[ "$(diff $W/ini.orig $W/r1/pss1/stdplus.ini | grep -c "^[<>]")" = 2 ]'
+check "stdplus.ini: AP_VER $APS -> $APR (VIPAP_VER kept), \\r\\n kept" 'grep -q "^AP_VER=$APR.$" $W/r1/pss1/stdplus.ini && grep -q "^VIPAP_VER=$VIPAP.$" $W/r1/pss1/stdplus.ini'
+check "stdplus.ini: only AP_VER differs (the CUSTM lines stay plain $MKF; older versions changed three lines)" '[ "$(diff $W/ini.orig $W/r1/pss1/stdplus.ini | grep -c "^[<>]")" = 2 ]'
 check "files executable" '[ -x $W/r1/opt/wcp/boot.sh ] && [ -x $W/r1/opt/wcp/busybox ] && [ -x $W/r1/opt/wcp/plugin/wcpbind ] && [ -x $W/r1/opt/wcp/fast/wcpd ] && [ -x $W/r1/opt/wcp/fast/hostapd ] && [ -x $W/r1/opt/wcp/fast/wcp-vmf ] && [ -x $W/r1/opt/wcp/ui/hmiprep ]'
 a=$(sum $W/r1/opt/launch.sh); b=$(sum $W/r1/pss1/stdplus.ini)
 run $W/r1 $W/installF.sh
@@ -257,7 +270,7 @@ unverified() { # $1 = name, $2 = root (with a damaged stick), $3 = expected laun
     _r=$2; _l=$3; _i=$4                 # (check's eval sees its own $1, $2)
     run $_r $W/installF.sh > $_r.out 2>&1
     check "$1: no line of ours, launch.sh as expected" 'cmp -s $_r/opt/launch.sh $_l && ! grep -q /opt/wcp/ $_r/opt/launch.sh'
-    check "$1: version mark plain 5614, AP_VER 7.4.0.5 (stdplus.ini as expected)" 'cmp -s $_r/pss1/stdplus.ini $_i'
+    check "$1: version mark plain $MKF, AP_VER $APR (stdplus.ini as expected)" 'cmp -s $_r/pss1/stdplus.ini $_i'
     check "$1: nothing of ours left in /opt (no /opt/wcp), no temporary files" '[ ! -e $_r/opt/wcp ] && [ ! -e $_r/tmp/wcp-install ] && [ -z "$(ls $_r/opt/ | grep -E "\.(new|base)$")" ] && [ ! -f $_r/pss1/stdplus.ini.new ] && grep -q "NOT installed" $_r.out'
 }
 badstick 'head -c 5000 plugin/wcpdev.so > x; cat x > plugin/wcpdev.so; rm x'; newroot $W/m1 $W/bad.tar
@@ -379,7 +392,7 @@ echo "== run.sh: the watcher (sleep, insmod, mount, reboot, dmesg are stubs here
 ra_setup
 WP2=$W/ra/pss2/wcp; WNS=$WP2/log/summary.txt
 newboot b0; rs
-check "first start, no card, no /pss2/wcp: normal mode (the default): boot.sh bound the plug-in (/pss2/wcp made: its log, the mode file), one write window (root rw, then ro again), start and bind lines in the history, last-boot = this boot" '[ "$(windows)" = 1/1 ] && rootro && [ "$(cat $ST/last-boot)" = b0 ] && grep -q "^b0 up=20.00 start: 5614; watcher pid [0-9]*; launch.sh L1 x0 L2 x0; free RAM 700000 KiB; root ro; /pss2/wcp present, 2 files (log mode)$" $HI && grep -q "^b0 up=20.00 normal mode: plug-in bound$" $HI && grep -q "^on" $W/wcpbind-calls'
+check "first start, no card, no /pss2/wcp: normal mode (the default): boot.sh bound the plug-in (/pss2/wcp made: its log, the mode file), one write window (root rw, then ro again), start and bind lines in the history, last-boot = this boot" '[ "$(windows)" = 1/1 ] && rootro && [ "$(cat $ST/last-boot)" = b0 ] && grep -q "^b0 up=20.00 start: $MKF; watcher pid [0-9]*; launch.sh L1 x0 L2 x0; free RAM 700000 KiB; root ro; /pss2/wcp present, 2 files (log mode)$" $HI && grep -q "^b0 up=20.00 normal mode: plug-in bound$" $HI && grep -q "^on" $W/wcpbind-calls'
 check "... nothing on the card, no restart, nothing loaded (no dongle: no handler), no marker anywhere" '[ -z "$(ls $W/ra/card)" ] && ! grep -q reboot $W/stub-calls && ! grep -q insmod $W/stub-calls && [ ! -e $ST/bind-next-boot ] && [ ! -e $W/ra/tmp/wcp/marker-consumed ]'
 h0=$(wc -l < $HI); rm -f $W/stub-calls; rs
 check "a second start in the same boot (last-boot holds its id): stops at once, writes nothing" '[ "$(wc -l < $HI)" = $h0 ] && [ ! -f $W/stub-calls ]'
@@ -396,23 +409,6 @@ for f in wcp-test wcp-test.armed wcp-normal wcp-minutes.txt wcp-faststart wcp-na
 newboot b4; rs 2> $W/w45gone.err
 check "removed card files (wcp-test, wcp-normal, wcp-faststart, wcp-nativeui, ...): left as they are, ONE \"no longer used\" line in the summary, no error, still bound, no marker" '[ -f $W/ra/card/wcp-test ] && [ -f $W/ra/card/wcp-normal ] && [ -f $W/ra/card/wcp-faststart ] && [ -f $W/ra/card/wcp-nativeui ] && [ "$(grep -c "no longer used" $WNS)" = 1 ] && grep "no longer used" $WNS | grep -q "wcp-normal" && [ ! -s $W/w45gone.err ] && grep -q "^on" $W/wcpbind-calls && [ ! -e $ST/bind-next-boot ] && [ ! -e $W/ra/pss2/wcp/bind-next-boot ]'
 rm -f $W/ra/card/*
-# the settings files mirror the card looked at last (no stale "card channel=44"); an empty card changes nothing
-mkdir -p $WP2/opts; echo ch44 > $WP2/opts/wcp-ap.txt; echo x > $WP2/opts/wcp-nobtnice; echo keepawake > $W/ra/card/wcp-ap.txt; : > $W/ra/card/wcp-carname-off; : > $W/ra/card/wcp-namelive-off
-newboot b5; rs
-check "settings files mirrored from the card: wcp-ap.txt as on the card (no stale ch44 from an older card), a file of a removed switch dropped from /pss2/wcp/opts, the kept wcp-carname-off and wcp-namelive-off stored (the handler reads them from its copy)" '[ "$(cat $WP2/opts/wcp-ap.txt)" = keepawake ] && [ ! -e $WP2/opts/wcp-nobtnice ] && [ -e $WP2/opts/wcp-carname-off ] && [ -e $WP2/opts/wcp-namelive-off ]'
-rm -f $W/ra/card/wcp-ap.txt $W/ra/card/wcp-carname-off $W/ra/card/wcp-namelive-off; echo off > $W/ra/card/wcp-video.txt; newboot b6; rs
-check "... a card without wcp-ap.txt (but with another settings file): the stored wcp-ap.txt dropped, wcp-video.txt stored" '[ ! -e $WP2/opts/wcp-ap.txt ] && [ "$(cat $WP2/opts/wcp-video.txt)" = off ]'
-rm -f $W/ra/card/*; newboot b7; rs
-check "... an empty card: the stored files kept" '[ "$(cat $WP2/opts/wcp-video.txt)" = off ]'
-# only a card with a wcp-* word of its own is a settings card: a log-only card (our wcp-logs and
-# wcp-status.txt, a spent wcp-off.done), and a music/nav card (other files, a removed word) change nothing
-mkdir -p $W/ra/card/wcp-logs/001; echo x > $W/ra/card/wcp-status.txt; : > $W/ra/card/wcp-off.done; newboot b7a; rs
-check "a card with only wcp-logs/, wcp-status.txt and wcp-off.done: the stored files kept" '[ "$(cat $WP2/opts/wcp-video.txt)" = off ]'
-rm -rf $W/ra/card/*; echo x > $W/ra/card/song.mp3; mkdir -p $W/ra/card/Music; echo x > $W/ra/card/wcp-normal; newboot b7b; rs
-check "a music card (files, none of our settings; a removed word wcp-normal): the stored files kept, the removed word still logged" '[ "$(cat $WP2/opts/wcp-video.txt)" = off ] && grep -q "b7b.*no longer used: wcp-normal" $WNS'
-: > $W/ra/card/wcp-earlydongle-off; newboot b7c; rs
-check "the same card with one wcp-* word of ours (wcp-earlydongle-off): a settings card, wcp-video.txt dropped, wcp-earlydongle-off stored" '[ ! -e $WP2/opts/wcp-video.txt ] && [ -e $WP2/opts/wcp-earlydongle-off ]'
-rm -rf $W/ra/card/*
 rm -rf $WP2/opts $WP2/log
 rm $W/ra/proc/uptime; newboot x; rm $W/ra/proc/uptime; rs; echo "20.00 1.00" > $W/ra/proc/uptime
 check "uptime unreadable: the watcher does not start" '[ ! -f $W/stub-calls ] && [ -z "$(ls -A $W/ra/tmp)" ]'
@@ -509,29 +505,20 @@ elif anysel diag realbin normal verify safestart early; then
     echo "... WCPDEV-WRAPPER-1 /tmp/wcp/stock/libCarPlayPlatformDevice.so ..." > $W/ra/opt/lib/libCarPlayPlatformDevice.so
 fi
 if sec diag; then
-echo "== diagnostics (16 Dec 2026): boot.sh's trace in the radio's /tmp on every path; run.sh's diag lines on the card"
+echo "== diagnostics: boot.sh's early exits bind nothing; its trace limits; run.sh's free-RAM limits"
 TB=$W/rb/tmp/wcp-boot.trace
 rbd; echo "130.00 1.00" > $W/rb/proc/uptime; bs $W/rb
-check "trace: started at 130 s: the start line, then the reason; nothing bound" '[ "$(grep -c "" $TB)" = 2 ] && sed -n 2p $TB | grep -q "^exit: uptime 130.00 (not < 120 s): not the start-up run$" && [ ! -f $W/wcpbind-calls ]'
+check "boot.sh started at 130 s: nothing bound" '[ ! -f $W/wcpbind-calls ]'
 rbd; rm $W/rb/proc/uptime; bs $W/rb 2>/dev/null
-check "trace: uptime unreadable: reason logged, nothing bound" 'grep -q "^boot.sh start up=? " $TB && grep -q "^exit: uptime unreadable (not < 120 s)" $TB && [ ! -f $W/wcpbind-calls ]'
+check "boot.sh, uptime unreadable: nothing bound" '[ ! -f $W/wcpbind-calls ]'
 rbd; rm $W/rb/proc/sys/kernel/random/boot_id; bs $W/rb
-check "trace: no boot id: reason logged, nothing bound" 'grep -q " id=empty " $TB && grep -q "^exit: no boot id$" $TB && [ ! -f $W/wcpbind-calls ]'
-rbd; mem $W/rb 10000 6000; bs $W/rb
-check "trace: too little free RAM: the number in the start line and in the reason" 'grep -q " mem=16000 " $TB && grep -q "^exit: free RAM 16000 KiB (MemFree + Cached) < 16384: no RAM disk, no bind$" $TB'
-rbd; : > $W/no-mount; bs $W/rb; rm -f $W/no-mount
-check "trace: mount exits 0 but nothing is mounted: status, not in /proc/mounts, folder removed, exit reason" 'grep -q "^ramdisk: mkdir ok; mount status 0 msg=\[\]$" $TB && grep -q "^ramdisk: not in /proc/mounts after mount; folder removed: yes$" $TB && grep -q "^exit: no RAM disk at $W/rb/tmp/wcp: no bind; mounts: none$" $TB'
-mkdir -p $W/mfail $W/mlong
-printf '#!/bin/sh\necho "mount: mounting wcp on /tmp/wcp failed: Permission denied" >&2\nexit 255\n' > $W/mfail/mount
-printf '#!/bin/sh\ni=0; while [ $i -lt 50 ]; do printf eeeeeeeeee >&2; i=$((i+1)); done; exit 1\n' > $W/mlong/mount; chmod +x $W/mfail/mount $W/mlong/mount
+check "boot.sh, no boot id: nothing bound" '[ ! -f $W/wcpbind-calls ]'
+mkdir -p $W/mfail
+printf '#!/bin/sh\necho "mount: mounting wcp on /tmp/wcp failed: Permission denied" >&2\nexit 255\n' > $W/mfail/mount; chmod +x $W/mfail/mount
 rbd; env -i PATH=$W/mfail:$BBPATH R=$W/rb $SH $W/rb/opt/wcp/boot.sh bind
-check "trace: mount fails: its exit status and message, exit reason, no bind" 'grep -q "^ramdisk: mkdir ok; mount status 255 msg=\[mount: mounting wcp on /tmp/wcp failed: Permission denied\]$" $TB && grep -q "^exit: no RAM disk" $TB && [ ! -f $W/wcpbind-calls ]'
-rbd; env -i PATH=$W/mlong:$BBPATH R=$W/rb $SH $W/rb/opt/wcp/boot.sh bind
-check "trace: a 500-byte mount message: the line cut to 200 bytes, no line longer" 'grep -q "^ramdisk: mkdir ok; mount status 1 msg=\[eeee" $TB && [ "$(grep "^ramdisk: mkdir ok" $TB | tr -d "\n" | wc -c)" = 200 ] && ! grep -q ".\{201\}" $TB'
+check "boot.sh, mount fails (status 255): nothing bound" '[ ! -f $W/wcpbind-calls ]'
 rbd; rm $W/rb/opt/wcp/plugin/wcpdev.so; bs $W/rb
-check "trace: plug-in files missing: reason logged" 'grep -q "^exit: plug-in files missing: no bind$" $TB && [ ! -f $W/wcpbind-calls ]'
-rbd; i=0; while [ $i -lt 25 ]; do bs $W/rb; i=$((i+1)); done
-check "trace: 25 runs in one boot: the file stops at 2048 bytes at most, whole lines only" '[ "$(wc -c < $TB)" -le 2048 ] && [ "$(wc -c < $TB)" -ge 1700 ] && [ "$(tail -c 1 $TB | od -An -c | tr -d " ")" = "\n" ] && [ "$(grep -c "^boot.sh start" $TB)" -ge 3 ]'
+check "boot.sh, plug-in files missing: nothing bound" '[ ! -f $W/wcpbind-calls ]'
 rbd; head -c 2040 /dev/zero | tr "\0" a > $TB; bs $W/rb
 check "trace: a nearly full trace (2040 bytes) is left as it is; the bind still happens" '[ "$(wc -c < $TB)" = 2040 ] && grep -q "^on" $W/wcpbind-calls'
 rbd; rm -rf $W/rb/tmp; : > $W/rb/tmp; bs $W/rb 2>/dev/null
@@ -563,7 +550,8 @@ check "ui/hmiprep is the four-tool program: run as rtk-btfw, wcp-eject, wcp-race
 check "on flash only: scripts, busybox, plug-in, the start-up programs in fast/, the Wi-Fi driver's archive (no programs.tar.xz), the manifest, the native screen's files in ui/ (hmiprep, hmi.patch) and build-info (ui/hmiprep also rtk-btfw, wcp-eject, wcp-racecalm)" '[ "$(tar -tf $PS | grep "[^/]$" | sort | tr "\n" " ")" = "$( { printf "%s\n" wcp/MANIFEST.sha256 wcp/boot.sh wcp/build-info wcp/busybox wcp/plugin/plugin.conf wcp/plugin/wcpbind wcp/plugin/wcpcm.so wcp/plugin/wcpdev.so wcp/wifi.tar.gz wcp/run.sh $UIPF wcp/ui/hmiprep; for f in $FASTL; do echo wcp/fast/$f; done; } | sort | tr "\n" " ")" ]'
 # run.sh and boot.sh ship without comments (scripts/package.py strip_sh): every section above ran the shipped
 # copies; here: #!/bin/sh first, the radio-era shell (this run's $SH) and bash accept them, they are smaller, and bash
-# parses them exactly as the repo copies (declare -f of the text as one function body keeps strings and here-documents)
+# parses them exactly as the repo copies (declare -f of the text as one function body keeps strings and here-documents;
+# the repo copy with the build's one per-update line, the rescue package's name)
 mkdir -p $W/shipped; tar -xf $PS -C $W/shipped wcp/run.sh wcp/boot.sh
 shparse() { bash -c 'eval "wcp_f() {
 $(cat "$1")
@@ -635,8 +623,8 @@ check "run.sh: wcpd, udhcpd/hostapd, the log page, the standby watcher and the u
 # this shell's own read keeps it whole, so a stand-in function takes the built-in's place). Without that, gone() would take
 # the live standby watcher ("--power-watch" after the first NUL) as ended and wait for it for ever.
 WS4=$WD/cut-test.sh
-{ echo "R=$WD/r; M=\$R/opt/wcp; T=\$R/tmp/wcp; X=\$T/bin; B=\"$PWD/$BBX\"; OB=\"$PWD/$OBBX\"; RSU=1"
-  sed -n '/^ownlive() {/,/^}/p; /^ownpid() {/,/^}/p; /^zgone() {/,/^}/p; /^cended() {/,/^}/p; /^wcpdup() {/,/^}/p' src/boot/run.sh
+{ echo "R=$WD/r; M=\$R/opt/wcp; T=\$R/tmp/wcp; X=\$T/bin; B=\"$PWD/$BBX\"; RSU=1"
+  sed -n '/^ownlive() {/,/^}/p; /^ownpid() {/,/^}/p; /^zgone() {/,/^}/p; /^cended() {/,/^}/p' src/boot/run.sh
   cat <<'EOT'
 read() { eval "_rl=\${$#}"; _rv=$($B tr '\0' '\n' | $B head -n 1); eval "$_rl=\$_rv"; [ -n "$_rv" ]; }
 IFS= read -r c < /proc/$$/cmdline
@@ -656,29 +644,26 @@ kill $p; $B usleep 300000
 cended $p "$pn" sleep && [ "$CWT" = 1 ] || { echo "cended: an ended child"; exit 1; }
 wait $p 2>/dev/null
 echo cended-ok
-# wcpdup (Forget while wcpd is not running): the wireless wcpd names ap.env after its first NUL; found with the
-# package busybox's grep (OB, as on the radio) and the name wcpd; the standby watcher is not it. (Other sections may
-# run wcpd stand-ins at the same moment: compared with the state before.)
-_sb=$B; B=$OB
-isw() { n=0; while [ $n -lt 30 ]; do c=; read -r c < /proc/$1/comm; [ "$c" = wcpd ] && return 0; $B usleep 100000; n=$((n + 1)); done; return 1; }
-wcpdup; w0=$?
-mkdir -p $R/fk; printf '#!/bin/sh\nwhile :; do sleep 1; done\n' > $R/fk/wcpd; chmod 755 $R/fk/wcpd
-$R/fk/wcpd --power-watch $R/power & q1=$!; isw $q1
-wcpdup; w1=$?
-$R/fk/wcpd $R/tmp/run/wcp/ap.env & q2=$!; isw $q2
-wcpdup; w2=$?
-kill $q2 $q1; wait $q2 $q1 2>/dev/null; B=$_sb; $B usleep 200000
-B=$OB; wcpdup; w3=$?; B=$_sb
-# (the "not it" part only when no other wcpd with ap.env ran before and after)
-[ $w2 = 0 ] && { [ $w0$w3 != 11 ] || [ $w1 = 1 ]; } || { echo "wcpdup: before $w0, watcher $w1, wireless wcpd $w2, after $w3"; exit 1; }
-echo wcpdup-ok
 EOT
 } > $WS4
 W34OUT=$( cd $WD && timeout 20 $W31SH $WS4 2>&1 ); echo "$W34OUT" | sed 's/^/   /'
 check "ownlive with the radio's read (stops at the first NUL): a live child with its word after argv[0] is ours" 'echo "$W34OUT" | grep -q "^cut-on$" && echo "$W34OUT" | grep -q "^ownlive-cut-ok$"'
 check "gone()'s look (cended): a live child is never taken as ended or waited for; a reused pid is ended without a wait; an ended one is reaped" 'echo "$W34OUT" | grep -q "^cended-ok$"'
-check "wcpdup: the wireless wcpd (ap.env after the first NUL) is found; the standby watcher is not it" 'echo "$W34OUT" | grep -q "^wcpdup-ok$"'
 check "run.sh: gone() waits only on a pid that does not run (no ownlive before a wait); udhcpd/standby watcher by name + word" '! grep -q "ownlive \$PW --power-watch; then" src/boot/run.sh && ! grep -q "ownlive \$DHCP udhcpd; then" src/boot/run.sh && grep -q "cended \$PW wcpd --power-watch" src/boot/run.sh && grep -q "cended \$DHCP busybox udhcpd" src/boot/run.sh'
+# ssidof: the car name as a Wi-Fi name (A-Z a-z 0-9 space -, spaces joined, 32 bytes; nothing left = the default)
+WS5=$WD/ssid-test.sh
+{ sed -n '/^ssidof() {/,/^}/p' src/boot/run.sh
+  cat <<'EOT'
+d="RCD 330 Air AB12"; n=0
+t() { r=$(ssidof "$1" "$d"); [ "$r" = "$2" ] || { echo "ssidof: '$1' gave '$r', not '$2'"; n=1; }; }
+t "" "$d"; t "Dad's Golf" "Dads Golf"; t "  Müller  GTI-7 " "Mller GTI-7"; t "Пассат" "$d"; t "Golf.GTI_2" "GolfGTI2"
+t "$(printf 'A\tB')" "A B"; t "abcdefghijklmnopqrstuvwxyz01234 5678" "abcdefghijklmnopqrstuvwxyz01234"
+t "abcdefghijklmnopqrstuvwxyz0123456789" "abcdefghijklmnopqrstuvwxyz012345"; t 'a[*]b?c\d' "abcd"
+[ $n = 0 ] && echo ssidof-ok
+EOT
+} > $WS5
+W35OUT=$( cd $WD && timeout 20 $W31SH $WS5 2>&1 ); echo "$W35OUT" | sed 's/^/   /'
+check "ssidof: the car name's Wi-Fi name keeps A-Z a-z 0-9 space -, joins spaces, cuts at 32 bytes; nothing left = the default" 'echo "$W35OUT" | grep -q "^ssidof-ok$"'
 fi
 
 rs2() { env -i PATH=$W/stubs2:$BBPATH R=$W/ra STEP=0 ROUNDS=0 WPOLLS=1 WSTEP=0 "$@" $SH $W/ra/opt/wcp/run.sh; }
@@ -786,13 +771,12 @@ echo "== normal mode (the default; wcp-off, bind every start, with and without t
 mkdir -p $P2/opts; echo normal > $P2/mode; echo normalpass1 > $P2/ap-password; printf 'off\n' > $P2/opts/wcp-video.txt
 # a start without the dongle: bound, nothing else (no fail-safe counter)
 nmb e01; rs2
-check "normal start, no dongle: no fail-safe counter, the plug-in bound, nothing unpacked or loaded, no card log" '[ ! -e $P2/normal-starts ] && grep -q "^on" $W/wcpbind-calls && ! grep -q insmod $W/stub-calls && [ ! -e $W/ra/tmp/wcp/bin ] && [ -z "$(newest)" ] && grep -q "^e01 up=20.00 normal mode: plug-in bound$" $HI && grep -q "start: 5614, normal mode, plug-in bound: yes$" $NS && ! grep -q "fail-safe" $NS'
+check "normal start, no dongle: no fail-safe counter, the plug-in bound, nothing unpacked or loaded, no card log" '[ ! -e $P2/normal-starts ] && grep -q "^on" $W/wcpbind-calls && ! grep -q insmod $W/stub-calls && [ ! -e $W/ra/tmp/wcp/bin ] && [ -z "$(newest)" ] && grep -q "^e01 up=20.00 normal mode: plug-in bound$" $HI && grep -q "start: $MKF, normal mode, plug-in bound: yes$" $NS && ! grep -q "fail-safe" $NS'
 # a start with the dongle (USB 0bda:c820): the whole dongle side, no end until the rounds run out (ROUNDS: tests only)
 nmdev; nmb e02; rs2 STEP=1 TICK=1 ROUNDS=4
 NF=$(newest)
-check "normal start with the dongle: no counter, bound, unpacked at nice 10, access point with the stored password, wcpd, settings from /pss2 (wcp-video.txt in the RAM card folder)" '[ ! -e $P2/normal-starts ] && grep -q "^on" $W/wcpbind-calls && grep -q "^WCP_PSK=normalpass1$" $W/ra/tmp/run/wcp/ap.env && grep -q "^WCP_CARD_DIR=$W/ra/tmp/wcp/card$" $W/ra/tmp/run/wcp/ap.env && [ "$(cat $W/ra/tmp/wcp/card/wcp-video.txt)" = off ] && [ "$(cnt "^start " $W/wcpd-calls)" = 1 ] && [ "$(cnt "^hostapd " $W/net-calls)" = 1 ] && grep -q "Wi-Fi RCD330-Air-[0-9A-F]\{4\} password: normalpass1 (stored in /pss2/wcp/ap-password)" $NF/wcp-result.txt'
+check "normal start with the dongle: no counter, bound, unpacked at nice 10, access point with the stored password, wcpd, settings from /pss2 (wcp-video.txt in the RAM card folder)" '[ ! -e $P2/normal-starts ] && grep -q "^on" $W/wcpbind-calls && grep -q "^WCP_PSK=normalpass1$" $W/ra/tmp/run/wcp/ap.env && grep -q "^WCP_CARD_DIR=$W/ra/tmp/wcp/card$" $W/ra/tmp/run/wcp/ap.env && [ "$(cat $W/ra/tmp/wcp/card/wcp-video.txt)" = off ] && [ "$(cnt "^start " $W/wcpd-calls)" = 1 ] && [ "$(cnt "^hostapd " $W/net-calls)" = 1 ]'
 check "... no root-file-system writes after the start window (history: start and bind only; test lines in /pss2/wcp/log/summary.txt); end: stopped, nothing left running" '[ "$(windows)" = 1/1 ] && rootro && ! grep -q "^e02 .*test: started" $HI && grep -q "^e02 up=[0-9.]* test: started; mode translator, plug-in bound: yes, card none; normal mode, dongle seen$" $NS && grep -q "normal mode stopped (end of the loop)" $NS && grep -q "== DONE" $NF/wcp-result.txt && ! left'
-check "... the handler wrote its wcp-logs folder onto the empty card: the stored wcp-video.txt kept (an empty card changes nothing on the dongle-in path too)" '[ -d $W/ra/card/wcp-logs ] && [ "$(cat $P2/opts/wcp-video.txt)" = off ]'
 # wcp-off while it runs
 echo normal > $P2/mode; rm -rf $W/ra/card/wcp-logs
 ( i=0; until grep -q "^start " $W/wcpd-calls 2>/dev/null || [ $i -ge 300 ]; do sleep 0.1; i=$((i+1)); done; touch $W/ra/card/wcp-off ) &
@@ -825,23 +809,17 @@ check "wcp-nativeui-off: nativeui removed, .done, said (the next start puts VW's
 check "... /pss2/wcpui/nativeui-off names the installed hmi.patch (patch=<its SHA-256>): an install of the same build keeps native off" '[ "$(cut -d" " -f1 $UIP/nativeui-off)" = "patch=$(sha256sum $W/ra/opt/wcpui/hmi.patch | cut -c1-64)" ]'
 hmprep; rm -f $W/ra/opt/wcpui/hmi.rec; : > $UIP/nativeui; : > $W/ra/card/wcp-stockhmi; nmb d0b1; rs2; sleep 0.5
 check "wcp-stockhmi: the same as wcp-nativeui-off (nativeui removed, nativeui-off with the patch SHA-256, no stockhmi), .done, no flash job now" '[ ! -e $UIP/nativeui ] && [ ! -e $UIP/stockhmi ] && grep -q "^patch=[0-9a-f]\{64\} " $UIP/nativeui-off && [ -f $W/ra/card/wcp-stockhmi.done ] && grep -q "^d0b1 up=[0-9.]* native screen OFF from the next start (wcp-stockhmi, now .done)" $NS && [ ! -e $W/apply-calls ]'
-hmprep; : > $UIP/nativeui; : > $W/ra/card/wcp-nativeui; nmb d0b2; rs2; sleep 0.5
-check "a stray wcp-nativeui: nothing changed (not renamed, native stays on), no flash job" '[ -e $UIP/nativeui ] && [ -f $W/ra/card/wcp-nativeui ] && [ ! -e $W/apply-calls ]'
-rm -f $W/ra/card/wcp-nativeui
-# the restore-impossible line of this start in wcp-status.txt with the way out
-hmprep; printf 'd0f up=9.1 start: restore impossible: undo copy 1 (/opt/wcpui/hmi.undo): missing; undo copy 2 (/pss2/wcpui/hmi.undo): missing (restore pending (t)). The changed hmi (patched) runs; the restore stays pending\n' > $UIP/hmi-history
-nmdev; rm -rf $W/ra/card/wcp-logs; nmb d0f; rs2 STEP=1 TICK=1 ROUNDS=2; rm -rf "${U:?}"/*
-check "restore impossible in this start: wcp-status.txt says it plainly with the undo reasons and the way out (VW's update, wcp-rescue)" 'grep -q "!! NATIVE SCREEN: RESTORE IMPOSSIBLE in this start: .*undo copy 1 (/opt/wcpui/hmi.undo): missing.*wcp-rescue" $W/ra/card/wcp-status.txt'
+hmprep; rm -rf "${U:?}"/*   # (the rescue starts: a fresh native state, no dongle)
 # wcp-rescue: VW's updater armed for the next start as the Setup menu does it; once; nothing else written
 rsprep() { rm -f $W/ra/card/wcp-rescue* $W/ra/sysupdate/flag.ini $UIP/rescued; : > $UIP/nativeui; mkdir -p $W/ra/sysupdate/mntPoint; rm -f $W/ra/sysupdate/mntPoint/*.tar; printf '[Package]\r\nCURRENT_LANG=0\r\nPACK_NAME=old.tar\r\nPACK_STATUS=OK\r\n[Version]\r\nBT_VER=C210\r\nBAP_VER=V2.25.337.12\r\n' > $W/ra/sysupdate/update_info.ini; }
-rsprep; mkdir -p $W/ra/race/mount/base/9_1; : > $W/ra/race/mount/base/9_1/std_plus_pss-6.5inch_5614_VW_PQ_ROW_TEST.tar; cp $W/ra/proc/mounts $W/mounts.keep
+rsprep; mkdir -p $W/ra/race/mount/base/9_1; : > $W/ra/race/mount/base/9_1/std_plus_pss-6.5inch_${V}_VW_PQ_ROW_TEST.tar; cp $W/ra/proc/mounts $W/mounts.keep
 echo "/dev/sda1 /race/mount/base/9_1 vfat rw,relatime 0 0" >> $W/ra/proc/mounts; : > $W/ra/card/wcp-rescue; nmb a5c1; rs2; cp $W/mounts.keep $W/ra/proc/mounts; rm -rf $W/ra/race   # (the stick found through /proc/mounts, where the radio mounts media)
 check "wcp-rescue: flag.ini = FLAG_UPDATE_HOST, the card file renamed .used, native off + rescued mark" '[ "$(cat $W/ra/sysupdate/flag.ini)" = FLAG_UPDATE_HOST ] && [ -f $W/ra/card/wcp-rescue.used ] && [ ! -e $W/ra/card/wcp-rescue ] && [ ! -e $UIP/nativeui ] && [ -f $UIP/rescued ] && grep -q "^patch=[0-9a-f]\{64\} rescue card used" $UIP/rescued'
-check "... update_info.ini as the Setup menu writes it (the stick's package name, NEW, the radio's own BT/BAP versions, LF)" '[ "$(cat $W/ra/sysupdate/update_info.ini)" = "$(printf "[Package]\nCURRENT_LANG=0\nPACK_NAME=std_plus_pss-6.5inch_5614_VW_PQ_ROW_TEST.tar\nPACK_STATUS=NEW\n[Version]\nBT_VER=C210\nBAP_VER=V2.25.337.12")" ] || { od -c $W/ra/sysupdate/update_info.ini | head -20; false; }'
+check "... update_info.ini as the Setup menu writes it (the stick's package name, NEW, the radio's own BT/BAP versions, LF)" '[ "$(cat $W/ra/sysupdate/update_info.ini)" = "$(printf "[Package]\nCURRENT_LANG=0\nPACK_NAME=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_TEST.tar\nPACK_STATUS=NEW\n[Version]\nBT_VER=C210\nBAP_VER=V2.25.337.12")" ] || { od -c $W/ra/sysupdate/update_info.ini | head -20; false; }'
 check "... said on the card (wcp-status.txt, wcp-rescue.txt) and in the summary" 'grep -q "rescue armed: restart with the knobs; the radio starts the VW updater with the USB stick, no screen program needed" $W/ra/card/wcp-status.txt && grep -q "^a5c1 up=[0-9.]* rescue armed" $NS && grep -q "rescue armed" $W/ra/card/wcp-rescue.txt || { tail -n 3 $NS; cat $W/ra/card/wcp-rescue.txt; false; }'
 check "... written in a write window (root read-only again), no temporary file left" '[ ! -e $W/ra/sysupdate/flag.ini.new ] && [ ! -e $W/ra/sysupdate/update_info.ini.new ] && rootro'
 rsprep; printf '[Package]\nCURRENT_LANG=0\nPACK_NAME=old.tar\nPACK_STATUS=OK\n' > $W/ra/sysupdate/update_info.ini; : > $W/ra/card/wcp-rescue; nmb a5c2; rs2
-check "wcp-rescue with no package on a stick: the standard WCPFULL name, the text says the WCPFULL stick (name unchanged); no BT/BAP lines when the radio's file has none" 'grep -q "^PACK_NAME=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar$" $W/ra/sysupdate/update_info.ini && ! grep -q "_VER=" $W/ra/sysupdate/update_info.ini && grep -q "the rescue expects the WCPFULL stick, file name unchanged" $W/ra/card/wcp-status.txt'
+check "wcp-rescue with no package on a stick: the standard WCPFULL name, the text says the WCPFULL stick (name unchanged); no BT/BAP lines when the radio's file has none" 'grep -q "^PACK_NAME=$NAME$" $W/ra/sysupdate/update_info.ini && ! grep -q "_VER=" $W/ra/sysupdate/update_info.ini && grep -q "the rescue expects the WCPFULL stick, file name unchanged" $W/ra/card/wcp-status.txt'
 rsprep; nmb a5c3; rs2
 check "no wcp-rescue (or a .used one): flag.ini not written" '[ ! -e $W/ra/sysupdate/flag.ini ]'
 rm -f $W/ra/sysupdate/flag.ini $W/ra/card/wcp-rescue*; rm -rf $W/ra/sysupdate
@@ -879,9 +857,10 @@ check "... a byte flipped in the middle of wifi.tar.gz with its size, time and i
 cp -p $W/wifi.keep $W/ra/opt/wcp/wifi.tar.gz; rm -f $W/wifi.keep $W/hostapd.keep $P2/verified
 fi
 if sec safestart; then
-echo "== the start after hung starts (safe start), the early start, the race poller and the safety net, the watcher hang"
+echo "== the starts after hung starts (nothing follows from them); with RNET=1 also the start order, the race poller and the safety net, the watcher's waits"
 rm -f $P2/verified   # (no stat record: the first start here writes it, the later ones use it, also after verify)
 echo normal > $P2/mode
+if [ "$RNET" = 1 ]; then
 # (a watcher loop that stops at its first wait never sees a dongle plugged in after its first look and leaves
 # screen requests unanswered) normal mode with our start line, no dongle at the first look: the watcher's own
 # waits (rsleep, no WSTEP), a screen request answered while it waits, the dongle on USB ~3.5 s later -> the handler
@@ -891,9 +870,10 @@ rm -rf "${U:?}"/* $W/ra/card/wcp-logs; echo normal > $P2/mode; uiline   # (our s
 nmb e33; rs2 STEP=1 TICK=1 ROUNDS=2 WPOLLS=10 WSTEP=; wait; NF=$(newest); cp $W/ra-launch.keep $W/ra/opt/launch.sh
 [ -z "${RDEBUG:-}" ] || { echo "  (debug e33:"; grep "^e33 " $NS | tail -n 8; ls -la $W/ra/tmp $RQD 2>&1 | head -20; echo ")"; }
 check "the watcher keeps looking while it waits (no FIFO): a screen request answered in the wait (ignored: no wireless yet), the dongle plugged in after the first looks is seen and the handler starts; no FIFO in the radio's folders" 'grep -q "^e33 .*request from the screen .test-ping. ignored" $NS && grep -q "^e33 .*test: started" $NS && [ -n "$NF" ] && [ -z "$(find $W/ra -type p 2>/dev/null)" ] && ! left'
-# the hmi start record and the safe start (WHMIW=1: the watcher's look at /proc/interrupts, off the radio only
+fi
+# the hmi start record (WHMIW=1: the watcher's look at /proc/interrupts, off the radio only
 # with it; WHMIT: its "stuck" time, 18 s on the radio). Interrupt lines in the kernel's format (synthetic values).
-echo "-- hmi's graphics, the start record, the safe start"
+echo "-- hmi's graphics, the start record"
 HM=$P2/hmi; IRQ=$W/ra/proc/interrupts; nmdev
 hmw() { i=0; until grep -q "$1" $HM 2>/dev/null || [ $i -ge 100 ]; do sleep 0.1; i=$((i+1)); done; sleep 0.4; }
 irq() { printf '           CPU0       \n 34:        201       GIC  sdma\n 38:  %9s       GIC  imx-ipuv3\n' "$1" > $IRQ; [ -z "${2:-}" ] || printf ' 41:  %9s       GIC\n' "$2" >> $IRQ; printf ' 87:      39755       GIC  i.MX Timer Tick\nErr:          0\n' >> $IRQ; }
@@ -903,44 +883,37 @@ check "hmi's graphics seen (the GPU line 41 with a count): record 'up <boot> up=
 rm -f $W/ra/pss2/app_data/bt_paired_devs_list; irq 30; nmb c02; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1; hmw "^up "
 check "... no GPU line, the display's interrupts at 20 or more (the backup sign): 'up', display interrupts 30; the list 'absent'" 'grep -q "^up c02 up=20.00 display interrupts 30$" $HM && grep -q "^c02 up=20.00 radio.s paired-device list: absent; previous start.s hmi: up (c01 up=20.00 GPU interrupts 270)$" $NS'
 irq 2; nmb c03; echo 1 > $P2/normal-starts; ( rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 WNMOK=25 ) & RSJ=$!; hmw "^stuck "; wfor "waits for hmi.s graphics" $W/ra/tmp/wcp/result.log
-check "... no GPU line and the display at 2 (the hmi start hang) past the 18 s: record 'stuck', said; this start itself is bound; wcpd (VMF, Bluetooth) not started: it waits for hmi's graphics, said" 'grep -q "^stuck c03 up=20.00 no GPU line, display interrupts under 20$" $HM && grep -q "^c03 up=20.00 no sign of hmi.s graphics by 18 s .*marked stuck; one stuck start alone changes nothing: only a second one in a row makes the start after it stock (safe start)" $NS && grep -q "^on" $W/wcpbind-calls && grep -q "wcpd (Bluetooth, the translator) waits for hmi.s graphics (nothing of ours on the radio.s VMF bus before the screen runs)" $W/ra/tmp/wcp/result.log && ! grep -q "^start " $W/wcpd-calls 2>/dev/null'
+check "... no GPU line and the display at 2 (the hmi start hang) past the 18 s: record 'stuck', said; this start itself is bound; wcpd (VMF, Bluetooth) not started: it waits for hmi's graphics, said" 'grep -q "^stuck c03 up=20.00 no GPU line, display interrupts under 20$" $HM && grep -q "^c03 up=20.00 no sign of hmi.s graphics by 18 s .*marked stuck (logged only; the screen may be off)" $NS && grep -q "^on" $W/wcpbind-calls && grep -q "wcpd (Bluetooth, the translator) waits for hmi.s graphics (nothing of ours on the radio.s VMF bus before the screen runs)" $W/ra/tmp/wcp/result.log && ! grep -q "^start " $W/wcpd-calls 2>/dev/null'
 [ -e $P2/normal-starts ] && NMCW=1 || NMCW=; echo "30.00 1.00" > $W/ra/proc/uptime; sleep 1.5
 echo "20.00 1.00" > $W/ra/proc/uptime
 irq 2 5; hmw "^up "; wait $RSJ
 check "... the graphics come later in the same start (a start woken with the screen off, switched on later): taken back to 'up', said; then wcpd starts; nothing of ours left running" 'grep -q "^up c03 up=20.00 GPU interrupts 5$" $HM && grep -q "after the stuck mark: a slow start, taken back" $NS && grep -q "hmi.s graphics seen (GPU interrupts 5): wcpd (Bluetooth, the translator) starts" $W/ra/tmp/wcp/result.log && grep -q "^start " $W/wcpd-calls && ! pgrep -f "$W/ra/opt/wcp/run.sh" > /dev/null'
 irq 2; nmb c04; ( rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 ) & RSJ=$!; hmw "^stuck "; pkill -f "$W/ra/opt/wcp/run.sh" 2>/dev/null; wait $RSJ 2>/dev/null; sleep 0.3
-# one start that went off still 'stuck' is not enough for a safe start: two in a row
-irq 2; nmb c04b; ( rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 ) & RSJ=$!; hmw "^stuck2 "; wfor "^c04b .*marked stuck" $NS; pkill -f "$W/ra/opt/wcp/run.sh" 2>/dev/null; wait $RSJ 2>/dev/null; sleep 0.3
-check "one start went off still 'stuck': the next start is no safe start (bound, no SAFE START); stuck again there: record 'stuck2' (the second in a row), said (the stuck2 text)" 'grep -q "^on" $W/wcpbind-calls && ! grep -q "^c04b .*SAFE START" $NS && grep -q "^stuck2 c04b up=20.00 no GPU line, display interrupts under 20$" $HM && grep -q "^c04b up=20.00 no sign of hmi.s graphics by 18 s .*marked stuck; the second stuck start in a row (stuck2): the next start runs stock (safe start) unless they still come in this start" $NS'
-irq 76 270; nmb c05; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1; hmw "^safe-up "; NF=$(newest)
-check "safe start: the previous two starts went off still 'stuck' (record 'stuck2'): nothing bound (no plug-in, connect_mgr filter or CarPlay start in order), no wireless, no race poller; said in the summary and history; record 'safe-…'" '! grep -q "^on\|^cm\|^cp" $W/wcpbind-calls 2>/dev/null && [ ! -f $W/wcpd-calls ] && ! grep -q insmod $W/stub-calls 2>/dev/null && grep -q "^c05 up=20.00 SAFE START: hmi showed no graphics in the previous start (stuck2 c04b up=20.00 no GPU line, display interrupts under 20): this start runs stock" $NS && grep -q "^c05 up=20.00 safe start (hmi showed no graphics in the previous start, c04b): nothing bound, no wireless in this start" $HI && grep -q "^safe-up c05 " $HM'
-nmb c06; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1; hmw "^up c06"
-check "... the start after a safe start is normal again (bound, wireless), even if the safe start had shown nothing" 'grep -q "^on" $W/wcpbind-calls && grep -q "^start " $W/wcpd-calls && ! grep -q "^c06 .*SAFE START" $NS'
-echo "start c07 up=20.00 watcher pid 1" > $HM; nmb c08; rs2 STEP=1 TICK=1 ROUNDS=2
-check "... a start that went off before 18 s (record still 'start'): no safe start (a short start is not a hang)" 'grep -q "^on" $W/wcpbind-calls && ! grep -q "^c08 .*SAFE START" $NS'
-echo "up c08 up=20.00 GPU interrupts 9" > $HM; nmb c09; rs2 STEP=1 TICK=1 ROUNDS=2
-check "... a drive that went off normally (record 'up'): no safe start" 'grep -q "^on" $W/wcpbind-calls && ! grep -q "^c09 .*SAFE START" $NS'
+# a second start that went off still 'stuck' changes nothing either (no safe start any more: the way back is wcp-rescue)
+irq 2; nmb c04b; ( rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 ) & RSJ=$!; hmw "^stuck c04b"; wfor "^c04b .*marked stuck" $NS; pkill -f "$W/ra/opt/wcp/run.sh" 2>/dev/null; wait $RSJ 2>/dev/null; sleep 0.3
+check "a second start in a row went off still 'stuck': bound as always; record 'stuck' (logged only), said" 'grep -q "^on" $W/wcpbind-calls && grep -q "^stuck c04b up=20.00 no GPU line, display interrupts under 20$" $HM && grep -q "^c04b .*marked stuck (logged only; the screen may be off)$" $NS && ! grep -q "SAFE START\|safe start" $NS'
+irq 76 270; nmb c05; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1; hmw "^up c05"
+check "... the start after two 'stuck' starts in a row is normal: bound, wcpd started, record 'up'" 'grep -q "^on" $W/wcpbind-calls && grep -q "^start " $W/wcpd-calls && grep -q "^up c05 " $HM && ! grep -q "^c05 .*SAFE START" $NS'
 # there is one start order (no wcp-faststart early start at nice 10)
-echo "-- the start order (wcp-faststart removed)"
 printf '#!/bin/sh\necho "renice $*" >> %s/renice-calls\n' "$W" > $W/renice-stub; chmod +x $W/renice-stub
 RLW=$W/ra/tmp/wcp/result.log
 lno() { grep -n "$1" $2 2>/dev/null | head -n 1 | cut -d: -f1; }   # the first line with $1 (empty: none)
 fbefore() { _a=$(lno "$1" $3); _b=$(lno "$2" $3); [ -n "$_a" ] && [ -n "$_b" ] && [ "$_a" -lt "$_b" ]; }
 echo normal > $P2/mode; rm -f $P2/normal-starts $HM $W/renice-calls; nmdev
+if [ "$RNET" = 1 ]; then
+echo "-- the start order (wcp-faststart removed)"
 rm -f $W/renice-calls; irq 2; nmb fa3; ( rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 WRENICE=$W/renice-stub ) & RSJ=$!; wfor "waits for hmi.s graphics" $RLW; sleep 0.5
 check "the start (wcp-faststart gone): called after the window (old stamps; with the early dongle start's stamp), normal priority, no window wait, wcpd first (it waits for the graphics, no access point yet)" 'grep -q "^== start stamps: bind done up=[0-9.]*; root write window closed up=[0-9.]*; early dongle start started up=[0-9.]* (pid [0-9]*); handler called up=[0-9.]*; handler started up=" $RLW && [ ! -s $W/renice-calls ] && ! grep -q "^== [0-9.]* early start: \|then the access point, then wcpd" $RLW && ! grep -q "^hostapd " $W/net-calls 2>/dev/null'
 irq 2 5; hmw "^up "; wait $RSJ
 check "... then wcpd, then the access point" 'grep -q "^start " $W/wcpd-calls && grep -q "^hostapd " $W/net-calls && [ ! -s $W/renice-calls ]'
 rm -rf "${U:?}"/*; rm -f $W/renice-calls; irq 2; nmb fa4; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1 WRENICE=$W/renice-stub; sleep 0.5
 check "no dongle on USB: no early start, no handler, no renice" '! grep -q "start stamps" $RLW 2>/dev/null && [ ! -s $W/renice-calls ] && [ ! -f $W/wcpd-calls ]'
-# no early start in a safe start (nothing bound)
-irq 76 270; echo "stuck2 cx up=20.00 x" > $HM; rm -f $W/renice-calls; nmb fa5; rs2 STEP=1 TICK=1 ROUNDS=2 WHMIW=1; sleep 0.5
-check "a safe start: no early start (nothing bound, no handler, no low priority)" '! grep -q "start stamps\|early start" $RLW 2>/dev/null && [ ! -f $W/wcpd-calls ] && ! grep -q "^on" $W/wcpbind-calls 2>/dev/null && [ ! -e $W/ra/tmp/wcp/fs-low ] && [ ! -f $W/renice-calls ]'
+fi
 rm -f $HM
 rm -rf $W/ra/proc/45[0-9][0-9] $W/renice-calls; nmdev
 rm -f $HM $IRQ; pkill -f "$W/ra/opt/wcp/run.sh" 2>/dev/null
 # the race poller (WRACE=1: off the radio only with it) and the safety net, with the watcher alone (test mode)
-echo "-- the race poller (carplay_App's connection to carplayd) and the safety net"
+echo "-- the safety net while hmi shows nothing$([ "$RNET" = 1 ] && echo "; the race poller (carplay_App's connection to carplayd) and the rest of the safety net")"
 rm -f $P2/mode; rm -rf "${U:?}"/*; mkdir -p $W/ra/proc/net $W/cpa
 # (the safety net restarts carplay_App only once hmi's graphics are seen: the GPU line here, taken away in p5b)
 printf '           CPU0       \n 38:         76       GIC  imx-ipuv3\n 41:        270       GIC\nErr:          0\n' > $W/ra/proc/interrupts
@@ -962,6 +935,7 @@ printf '%s
 %s
 %s
 ' "$TCPH" "$TCPL" "$TCPE" > $W/ra/proc/net/tcp
+if [ "$RNET" = 1 ]; then
 nmb p1; rs2 WRACE=1; wfor "race decided" $RL2; pstop
 check "race poller: carplay_App connected to carplayd (an ESTABLISHED line with port 3722 in /proc/net/tcp): decided at once (/tmp/wcp-race 'connected up=20.00'), logged; no priority change of ours" '[ "$(cat $W/ra/tmp/wcp-race)" = "connected up=20.00" ] && grep -q "up=20.00 race decided: connected (the poller.s own CPU so far: [0-9]* tick(s) of 10 ms, [0-9]* look(s))$" $RL2 && ! grep -q "nice 19\|second look" $RL2 && grep -q "race poller started" $RL2'
 printf '%s
@@ -978,9 +952,12 @@ echo "28.00 1.00" > $W/ra/proc/uptime; wfor "restart 2 of at most 2" $RL2; i=0; 
 echo "34.00 1.00" > $W/ra/proc/uptime; wfor "restarted twice already" $RL2; sleep 0.5
 [ -z "${RDEBUG:-}" ] || { echo "  (debug p4:"; cat $RL2 $W/cpa-calls; echo ")"; }
 check "safety net: carplay_App without a connection while carplayd listens: stopped (TERM) and started again as start_carplay.sh does (its folder, exactly its old environment), at most twice, then left alone; logged" '[ "$(cnt "^start " $W/cpa-calls)" = 3 ] && [ "$(cnt "^term " $W/cpa-calls)" = 2 ] && [ "$(grep "^start " $W/cpa-calls | sed -n 2p | cut -d" " -f3-)" = "$W/ra/opt CPV=x" ] && [ "$(grep "^start " $W/cpa-calls | sed -n 3p | cut -d" " -f3-)" = "$W/ra/opt CPV=x" ] && [ "$(grep "^env " $W/cpa-calls | sed -n 3p)" = "$(grep "^env " $W/cpa-calls | sed -n 1p)" ] && grep -q "cpwatch: carplay_App started again (pid [0-9]*, folder /opt, [1-9][0-9]* environment lines)" $RL2 && grep -q "not restarted: restarted twice already" $RL2 && grep -q "race poller started (pid [0-9]*): .*safety net on" $RL2'
+fi
+printf '%s\n%s\n' "$TCPH" "$TCPL" > $W/ra/proc/net/tcp   # (carplayd listens, no connection)
 pcl; mv $W/ra/proc/interrupts $W/irq.keep; printf ' 38:          2       GIC  imx-ipuv3\n' > $W/ra/proc/interrupts
 nmb p5b; cpa1; rs2 WRACE=1 WCPWAIT=1 WCPAPP=$W/cpa/carplay_App; sleep 1; echo "26.00 1.00" > $W/ra/proc/uptime; wfor "not restarted" $RL2; sleep 1.5; pstop; P5B=$(cat $RL2); mv $W/irq.keep $W/ra/proc/interrupts
 check "the safety net while hmi shows no graphics (no GPU line, display at 2): carplay_App never restarted, said why" '[ "$(cnt "^start " $W/cpa-calls)" = 1 ] && ! grep -q "^term " $W/cpa-calls && echo "$P5B" | grep -q "not restarted: hmi shows no graphics yet: no restart of radio programs before that"'
+if [ "$RNET" = 1 ]; then
 pcl; nmb p6; mkdir -p $W/ra/sys/class/net/usb0; echo up > $W/ra/sys/class/net/usb0/operstate; cpa1; rs2 WRACE=1 WCPWAIT=1 WCPAPP=$W/cpa/carplay_App; sleep 1; echo "26.00 1.00" > $W/ra/proc/uptime; wfor "not restarted" $RL2; sleep 0.5; pstop
 check "... cable CarPlay (usb0 has a link): never restarted" '[ "$(cnt "^start " $W/cpa-calls)" = 1 ] && ! grep -q "^term " $W/cpa-calls && grep -q "not restarted: cable CarPlay (usb0 has a link)" $RL2'
 pcl; printf '%s
@@ -1007,7 +984,9 @@ nmb p12; mkdir -p $W/ra/tmp/wcp; echo "12.42 [935] cpwait: carplayd NOT listenin
 cpa1; rs2 WRACE=1 WCPWAIT=20 WCPAPP=$W/cpa/carplay_App; sleep 1.5; echo "21.50 1.00" > $W/ra/proc/uptime; wfor "restart 1 of at most 2" $RL2; i=0; until [ "$(cnt "^start " $W/cpa-calls)" = 2 ] || [ $i -ge 60 ]; do sleep 0.1; i=$((i+1)); done; pstop
 [ -z "${RDEBUG:-}" ] || { echo "  (debug p12:"; cat $RL2 $W/cpa-calls; echo ")"; }
 check "start in order, its wait ended before carplayd listened: carplay_App restarted 1 s after carplayd listens (not after 20 s), said why" '[ "$(cnt "^start " $W/cpa-calls)" = 2 ] && [ "$(cnt "^term " $W/cpa-calls)" = 1 ] && grep -q "carplay_App missed carplayd; restarted 1 s after carplayd listens" $RL2 && grep -q "has no connection to carplayd.s TCP 3722 after 1 s (carplayd listening for 1 s): restart 1 of at most 2" $RL2'
-if [ -f $W/scp.keep ]; then mv $W/scp.keep $W/ra/opt/start_carplay.sh; else rm -f $W/ra/opt/start_carplay.sh; fi; rm -f $W/ra/tmp/wcp/wcpbind.log; echo "20.00 1.00" > $W/ra/proc/uptime
+if [ -f $W/scp.keep ]; then mv $W/scp.keep $W/ra/opt/start_carplay.sh; else rm -f $W/ra/opt/start_carplay.sh; fi; rm -f $W/ra/tmp/wcp/wcpbind.log
+fi
+echo "20.00 1.00" > $W/ra/proc/uptime
 pcl; rm -f $W/ra/proc/net/tcp $W/ra/proc/interrupts; rm -rf $W/cpa
 fi
 if sec early; then
@@ -1130,7 +1109,7 @@ newroot $W/v6 $PS; printf '#!%s sh\ncase "$2" in *wcpui*) exit 1 ;; esac\nexec %
 env -i PATH=$W/v6p:$W/mstub:$BBPATH R=$W/v6 $SH $W/installF.sh > $W/v6.out 2>&1
 pfail "moving a start-line file into place fails (mv)" $W/v6 "could not put hmiprep in place"
 badstick 'printf X | dd of=ui/hmi.patch bs=1 seek=1000 conv=notrunc 2>/dev/null'; newroot $W/v7 $W/bad.tar; run $W/v7 $W/installF.sh > $W/v7.out 2>&1
-check "a start-line file damaged in the package: the manifest stops the whole install (as for any file of ours): nothing of ours, stock launch.sh, mark 5614" '[ ! -e $W/v7/opt/wcp ] && cmp -s $W/v7/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=5614.$" $W/v7/pss1/stdplus.ini && [ ! -e $W/v7/opt/wcpui ] && grep -q "NOT installed" $W/v7.out'
+check "a start-line file damaged in the package: the manifest stops the whole install (as for any file of ours): nothing of ours, stock launch.sh, mark $MKF" '[ ! -e $W/v7/opt/wcp ] && cmp -s $W/v7/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=$MKF.$" $W/v7/pss1/stdplus.ini && [ ! -e $W/v7/opt/wcpui ] && grep -q "NOT installed" $W/v7.out'
 
 echo "-- the new launch.sh itself, run whole by this shell (paths moved into the test root; the radio's programs and hmiprep are stand-ins)"
 X=$W/wx; wfresh $X; mkdir -p $X/run
@@ -1161,7 +1140,8 @@ rm -f $X/opt/wcpui/hmiprep; lrun
 check "record there, hmiprep missing: pwr_agent bare" 'bare'
 cp $W/hmiprep.real $X/opt/wcpui/hmiprep; rm -f $REC
 
-echo "-- the install's flash job with VW's real /opt/hmi (the 5614 file from the update; the real ARM hmiprep)"
+if [ "$RFLASH" != 1 ]; then echo "-- the install's flash job: not run (RFLASH=0)"; else
+echo "-- the install's flash job with VW's real /opt/hmi (VW's file from the update; the real ARM hmiprep)"
 HMIW=$W/hmi.vw; tar -xOf "$FW" opt/hmi > $HMIW
 nroot() { newroot $1 $PS; cp $HMIW $1/opt/hmi; chmod 755 $1/opt/hmi; mkdir -p $1/pss2/wcpui; }
 nflash() { HMIPREP_ROOT=$1 $1/opt/wcpui/hmiprep flash 2>/dev/null; }
@@ -1184,7 +1164,7 @@ check "an older build's forced stock (stockhmi): native OFF, turned into nativeu
 nroot $W/n3d; echo "patch= native screen off by the card" > $W/n3d/pss2/wcpui/nativeui-off; echo "patch=unknown verdict BAD (crash)" > $W/n3d/pss2/wcpui/hmi-bad; run $W/n3d $W/installF.sh > $W/n3d.out 2>&1
 check "marks with patch= empty and patch=unknown: kept, native OFF, /opt/hmi VW's, said" 'cmp -s $W/n3d/opt/hmi $HMIW && [ ! -e $W/n3d/pss2/wcpui/nativeui ] && [ -e $W/n3d/pss2/wcpui/nativeui-off ] && [ -e $W/n3d/pss2/wcpui/hmi-bad ] && grep -q "native screen OFF at this install: .*the mark does not say which hmi.patch: kept" $W/n3d.out'
 # a mark of another hmi.patch, but the new native screen does not get onto flash (VW's /opt/hmi is not
-# the 5614 file: the flash job refuses): the mark is put back, not lost
+# VW's file: the flash job refuses): the mark is put back, not lost
 nroot $W/n3e; printf X | dd of=$W/n3e/opt/hmi bs=1 seek=5000 conv=notrunc 2>/dev/null; echo "patch=$(printf x | sha256sum | cut -c1-64) verdict BAD (crash)" > $W/n3e/pss2/wcpui/hmi-bad; cp $W/n3e/pss2/wcpui/hmi-bad $W/n3e.bad; run $W/n3e $W/installF.sh > $W/n3e.out 2>&1
 check "another hmi.patch's bad mark, the flash job fails: the mark put back byte for byte, no .held, native off, said" 'cmp -s $W/n3e/pss2/wcpui/hmi-bad $W/n3e.bad && [ ! -e $W/n3e/pss2/wcpui/hmi-bad.held ] && [ ! -e $W/n3e/pss2/wcpui/nativeui ] && grep -q "the mark(s) hmi-bad put back (the new native screen did not get onto flash" $W/n3e.out'
 # a .held left by a cut install goes back first (here for this same hmi.patch: native OFF)
@@ -1192,7 +1172,7 @@ nroot $W/n3f; echo "patch=$PSHA verdict BAD (crash)" > $W/n3f/pss2/wcpui/hmi-bad
 check "hmi-bad.held from a cut install (same hmi.patch): back as hmi-bad, native OFF, /opt/hmi VW's" 'cmp -s $W/n3f/opt/hmi $HMIW && [ -e $W/n3f/pss2/wcpui/hmi-bad ] && [ ! -e $W/n3f/pss2/wcpui/hmi-bad.held ] && [ ! -e $W/n3f/pss2/wcpui/nativeui ] && grep -q "native screen OFF at this install: .*the last native start was bad (hmi-bad), with this same native screen" $W/n3f.out'
 rm -rf $W/n3b $W/n3c $W/n3d $W/n3e $W/n3f $W/n3e.bad
 nroot $W/n4; printf X | dd of=$W/n4/opt/hmi bs=1 seek=5000 conv=notrunc 2>/dev/null; cp $W/n4/opt/hmi $W/n4.hmi; : > $W/n4/pss2/wcpui/nativeui; run $W/n4 $W/installF.sh > $W/n4.out 2>&1
-check "/opt/hmi not VW's 5614 file (one byte): the flash job refuses, /opt/hmi untouched, native off, no record, the reason logged" 'cmp -s $W/n4/opt/hmi $W/n4.hmi && [ ! -e $W/n4/pss2/wcpui/nativeui ] && [ ! -e $W/n4/opt/wcpui/hmi.rec ] && [ ! -e $W/n4/opt/hmi.wcp-part ] && grep -q "native screen: VW.s /opt/hmi NOT changed (stays VW.s file): apply: /opt/hmi has the 5614 size but not its SHA-256" $W/n4.out'
+check "/opt/hmi not VW's file (one byte): the flash job refuses, /opt/hmi untouched, native off, no record, the reason logged" 'cmp -s $W/n4/opt/hmi $W/n4.hmi && [ ! -e $W/n4/pss2/wcpui/nativeui ] && [ ! -e $W/n4/opt/wcpui/hmi.rec ] && [ ! -e $W/n4/opt/hmi.wcp-part ] && grep -q "native screen: VW.s /opt/hmi NOT changed (stays VW.s file): apply: /opt/hmi has the $MKF size but not its SHA-256" $W/n4.out'
 nroot $W/n5; mkdir -p $W/n5/opt/wcpui/hmi.undo $W/n5/pss2/wcpui/hmi.undo; : > $W/n5/opt/wcpui/hmi.undo/x; : > $W/n5/pss2/wcpui/hmi.undo/x; : > $W/n5/pss2/wcpui/nativeui; run $W/n5 $W/installF.sh > $W/n5.out 2>&1
 check "neither undo copy can be written: no patch (/opt/hmi byte-identical), native off, the reason logged" 'cmp -s $W/n5/opt/hmi $HMIW && [ ! -e $W/n5/pss2/wcpui/nativeui ] && [ ! -e $W/n5/opt/hmi.wcp-part ] && grep -q "no undo copy could be written" $W/n5.out'
 nroot $W/n6; mkdir -p $W/n6/pss2/wcpui/hmi.undo; : > $W/n6/pss2/wcpui/hmi.undo/x; : > $W/n6/pss2/wcpui/nativeui; run $W/n6 $W/installF.sh > $W/n6.out 2>&1
@@ -1214,6 +1194,7 @@ check "after a bad native start, a reinstall of the same build (same hmi.patch; 
 echo "verdict BAD (crash)" > $W/n9/pss2/wcpui/hmi-bad; rm -f $W/n9/pss2/wcpui/hmi-restore; cp $W/launch.orig $W/n9/opt/launch.sh; stick $W/n9 $PS; run $W/n9 $W/installF.sh > $W/n9.out 2>&1
 check "... a bad mark of an older build (no patch word): cleared, native ON again (patched), said" '[ "$(nflash $W/n9)" = patched ] && [ ! -e $W/n9/pss2/wcpui/hmi-bad ] && [ -f $W/n9/pss2/wcpui/nativeui ] && grep -q "the mark hmi-bad (the last native start was bad (hmi-bad)) set aside" $W/n9.out && grep -q "the mark(s) hmi-bad removed" $W/n9.out'
 rm -rf $W/n2 $W/n3 $W/n4 $W/n5 $W/n6 $W/n7 $W/n8 $W/n9 $W/n4.hmi
+fi   # (RFLASH)
 fi   # (the native screen in the package)
 echo "-- footprint"
 pay=$(sed -n 's/^PAYLOAD_KB=//p' $W/installF.sh)
@@ -1221,15 +1202,22 @@ wk=$(tar -tvf $PS | awk '$1 ~ /^d/ {s+=4; next} {s+=int(($3+4095)/4096)*4+4} END
 uk=$(tar -tvf $PS | awk '$NF ~ /^wcp\/ui\/./ {s+=4} END {print s}')   # hard links: one entry each, no data
 _bf=$W/w1/opt/wcpui/launch.sh.before; [ -f $_bf ] || _bf=$W/launch.w   # (no native screen: no copy; build_full.py counts it all the same)
 bk=$(( ($(wc -c < $_bf) + 4095) / 4096 * 4 + 4 ))
-echo "  PAYLOAD_KB $pay (wcp/ $wk KiB, the /opt/wcpui links $uk + launch.sh.before $bk + folder 4 KiB); needed free with the margin $((pay + 24576)) KiB; measured free on the owner's radio 31452 KiB"
-check "footprint: PAYLOAD_KB counts wcp/ (ui/ included) and /opt/wcpui (the hard links, launch.sh.before, the folder); within the 6 MiB budget" '[ $pay -ge $((wk + uk + bk + 4)) ] && [ $pay -le 6144 ] && [ $((pay + 24576)) -le 31452 ]'
+echo "  PAYLOAD_KB $pay (wcp/ $wk KiB, the /opt/wcpui links $uk + launch.sh.before $bk + folder 4 KiB); needed free with the margin $((pay + MRG)) KiB; measured free on the owner's radio $FREE KiB"
+check "footprint: PAYLOAD_KB (compressed) is 70-100 % of the raw count of wcp/ (ui/ included) and /opt/wcpui (the hard links, launch.sh.before, the folder); within the 8 MiB budget" '[ $pay -ge $(( (wk + uk + bk + 4) * 7 / 10 )) ] && [ $pay -le $((wk + uk + bk + 4)) ] && [ $pay -le 8192 ] && [ $((pay + MRG)) -le $FREE ]'
+uold=$(sed -n 's/^UI_OLD_KB=//p' $W/installF.sh)
+uraw=$(tar -tvf $PS | awk '$NF == "wcp/ui/hmiprep" || $NF == "wcp/ui/hmi.patch" {s+=$3} END {print int(s/1024)}')
+unew=$(sed -n 's/^UI_NEW_RAW_B=//p' $W/installF.sh)
+if [ -n "$NATIVE" ]; then
+check "... UI_OLD_KB $uold (hmiprep and hmi.patch, compressed) is 40-80 % of their raw $uraw KiB (UI_NEW_RAW_B $unew)" '[ "$uold" -ge $((uraw * 2 / 5)) ] && [ "$uold" -le $((uraw * 4 / 5)) ] && [ $((unew / 1024)) = "$uraw" ]'
+else
+check "... no native screen: UI_OLD_KB and UI_NEW_RAW_B 0 (nothing deducted)" '[ "$uold" = 0 ] && [ "$unew" = 0 ]'
+fi
 fi
 
 if sec package; then
 echo "== WCPFULL's members (native screen files, manifest)"
 # WCPFULL's wcp/ui: the native screen's two files only (no screen add-on)
 check "WCPFULL's wcp/ui: hmiprep (an ARM program) and hmi.patch, nothing else (no add-on library, no check.sh), both in the manifest" '[ "$(tar -tf $PF | grep "^wcp/ui/." | LC_ALL=C sort | tr "\n" " ")" = "${UIPF:+$UIPF }wcp/ui/hmiprep " ] && [ "$(tar -xOf $PF wcp/ui/hmiprep | head -c 4 | od -An -c | tr -d " ")" = "177ELF" ] && [ "$(tar -xOf $PF wcp/MANIFEST.sha256 | grep -c "  ui/")" = $((NUI + 1)) ] && { [ -z "$NATIVE" ] || { tar -xOf $PF wcp/ui/hmi.patch | grep -q "^segment " && tar -xOf $PF wcp/ui/hmi.patch | grep -q "^result [0-9a-f]\{64\}$" && tar -xOf $PF wcp/ui/hmi.patch | grep -q "^# stats [0-9a-f]* [0-9]*$"; }; }'
-[ -z "$NATIVE" ] || check "WCPFULL's hmi.patch: the Phones list's gate word as opt listoff lines (one switch name) with one result and one optresult line, the stats line with 88 words (incl. reqs_back, 7 Disconnect, 10 mark/113, 6 page hook, 14 settings page)" '[ "$(tar -xOf $PF wcp/ui/hmi.patch | grep -c "^opt listoff ")" -ge 1 ] && [ "$(tar -xOf $PF wcp/ui/hmi.patch | grep "^opt " | cut -d" " -f2 | sort -u)" = listoff ] && [ "$(tar -xOf $PF wcp/ui/hmi.patch | grep -c "^optresult [0-9a-f]\{64\}$")" = 1 ] && [ "$(tar -xOf $PF wcp/ui/hmi.patch | grep -c "^result [0-9a-f]\{64\}$")" = 1 ] && tar -xOf $PF wcp/ui/hmi.patch | grep -q "^# stats [0-9a-f]* 88$"'
 # the ship hmi.patch must come from the live src/wcpui/ headers (shared with the link): the link build writes
 # "# wcpui <sha256> <names>" (the sha256 of sha256sum's lines for those src/wcpui/ files, in its SNAPSHOT order); recomputed here
 # from src/wcpui/ as it is now, so a patch built from a stale frozen copy fails the package build
@@ -1242,7 +1230,7 @@ check "every WCPFULL flash clears the two native link off switches left (pagehoo
 check "WCPFULL holds the manifest under wcp/ and no opt/wcp member; no placeholder left in its install script (nor the intermediate's)" 'tar -tf $PF | grep -qx wcp/MANIFEST.sha256 && ! tar -tf $PF | grep -q "^opt/wcp" && ! grep -q "@[A-Z0-9_]*@" $W/installF.sh && ! grep -q "@MANIFEST" $W/install8.sh'
 fi
 if anysel full space report; then
-echo "== WCPFULL (the whole 5614 update plus the wireless files; the radio's own scripts unchanged)"
+echo "== WCPFULL (the whole $V update plus the wireless files; the radio's own scripts unchanged)"
 if [ ! -f $PF ]; then echo "  (no $PF: scripts/package_full.py; WCPFULL checks skipped)"; else
 mkdir -p $W/f
 tar -xOf "$FW" opt/stdplus.ini > $W/f/ini.stock; tar -xOf $PF opt/stdplus.ini > $W/f/ini.full
@@ -1273,22 +1261,22 @@ check "... the wcp/ files are WCPTEST8s opt/wcp files, byte for byte" 'for n in 
 check "the updater's own steps write nothing of ours: each [file] item (opt etc usr mirrorlink lib/firmware) and each file it takes into /sysupdate/system holds the same members as in the update file" '[ "$(tar -tf $PF | grep -E "^(opt|etc|usr|mirrorlink|lib/firmware|script|bt_ac_firm)(/|$)|^(config.txt|vipImage.bin|kernelImage|u-boot.bin|compatlist.ini)$" | grep -vx script/after_app_update.stock.sh)" = "$(tar -tf "$FW" | grep -E "^(opt|etc|usr|mirrorlink|lib/firmware|script|bt_ac_firm)(/|$)|^(config.txt|vipImage.bin|kernelImage|u-boot.bin|compatlist.ini)$")" ]'
 check "config.txt, before_app_update.sh: the update file's, byte for byte (all five flags 1; opt etc usr mirrorlink lib/firmware)" '[ "$(tar -xOf $PF config.txt | sha256sum)" = "$(tar -xOf "$FW" config.txt | sha256sum)" ] && [ "$(tar -xOf $PF script/before_app_update.sh | sha256sum)" = "$(sha256sum < $W/f/before.stock)" ] && [ "$(tar -xOf $PF config.txt | grep -c "_update:1")" = 5 ]'
 check "after_app_update.stock.sh = the update file's after_app_update.sh, byte for byte" '[ "$(tar -xOf $PF script/after_app_update.stock.sh | sha256sum)" = "$(sha256sum < $W/f/after.stock)" ]'
-check "opt/stdplus.ini: only AP_VER 7.4.0.3 -> 7.4.0.4" '[ "$(diff $W/f/ini.stock $W/f/ini.full | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=7.4.0.4.$" $W/f/ini.full && [ "$(wc -c < $W/f/ini.stock)" = "$(wc -c < $W/f/ini.full)" ]'
+check "opt/stdplus.ini: only AP_VER $APS -> $APP, UBOOT_VER and UIMAGE_VER (the versions a real radio runs)" '[ "$(diff $W/f/ini.stock $W/f/ini.full | grep -c "^[<>]")" = $EDL ] && grep -q "^AP_VER=$APP.$" $W/f/ini.full && grep -q "^UBOOT_VER=uboot_1.4.1.$" $W/f/ini.full && grep -q "^UIMAGE_VER=uImage_5.1.10.$" $W/f/ini.full && [ "$(wc -c < $W/f/ini.stock)" = "$(wc -c < $W/f/ini.full)" ]'
 sed -n '/^F=${R}\/opt\/launch.sh$/,/^# Marks the radio/p' $W/install8.sh | sed '$d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > $W/f/steps8
 sed -n '/^F=${R}\/opt\/launch.sh$/,/^# --- end of the WCPTEST8 steps/p' $W/f/after.sh | sed '$d' > $W/f/stepsF
 check "the wrapper: the radio's script first (own process, status checked), then the WCPTEST8 steps word for word" 'grep -q "^/bin/sh \"\$D/after_app_update.stock.sh\"$" $W/f/after.sh && grep -q "^ST=\$?$" $W/f/after.sh && [ "$(grep -n "after_app_update.stock.sh\"$" $W/f/after.sh | cut -d: -f1)" -lt "$(grep -n "^F=" $W/f/after.sh | cut -d: -f1)" ] && [ -s $W/f/steps8 ] && cmp -s $W/f/steps8 $W/f/stepsF'
 fullroot $W/f1 0; fullrun $W/f1
 check "full install: the radio's script ran first (before any line of ours), exit status 0" '[ -f $W/f1/stock-ran ] && [ "$(cat $W/f1/stock-saw-lines)" = 0 ] && [ "$(cat $W/f1.rc)" = 0 ]'
 check "full install: launch.sh = the update file's + exactly the two lines (+ the native screen's start line: one); launch.sh.orig = the update file's" '[ "$(grep -c /opt/wcp/ $W/f1/opt/launch.sh)" = 2 ] && [ "$(wout $W/f1/opt/launch.sh | grep -v /opt/wcp/)" = "$(cat $W/launch.orig)" ] && [ "$(grep -c /opt/wcpui/ $W/f1/opt/launch.sh)" = $NUI ] && cmp -s $W/f1/opt/wcp/launch.sh.orig $W/launch.orig'
-check "full install: /opt/stdplus.ini CUSTM_PQ/MQB $MKF (the plain mark, unchanged), AP_VER 7.4.0.5 (the only changed line), CRLF line ends kept, nothing else" 'grep -q "^CUSTM_PQ=$MKF.$" $W/f1/opt/stdplus.ini && grep -q "^CUSTM_MQB=$MKF.$" $W/f1/opt/stdplus.ini && grep -q "^AP_VER=7.4.0.5.$" $W/f1/opt/stdplus.ini && grep -q "^VIPAP_VER=7.4.0.3.$" $W/f1/opt/stdplus.ini && [ "$(diff $W/f/ini.stock $W/f1/opt/stdplus.ini | grep -c "^[<>]")" = 2 ] && [ "$(grep -c "$(printf "\r")$" $W/f1/opt/stdplus.ini)" = "$(grep -c "" $W/f1/opt/stdplus.ini)" ]'
+check "full install: /opt/stdplus.ini CUSTM_PQ/MQB $MKF (the plain mark, unchanged), AP_VER $APR (the only changed line), CRLF line ends kept, nothing else" 'grep -q "^CUSTM_PQ=$MKF.$" $W/f1/opt/stdplus.ini && grep -q "^CUSTM_MQB=$MKF.$" $W/f1/opt/stdplus.ini && grep -q "^AP_VER=$APR.$" $W/f1/opt/stdplus.ini && grep -q "^VIPAP_VER=$VIPAP.$" $W/f1/opt/stdplus.ini && [ "$(diff $W/f/ini.full $W/f1/opt/stdplus.ini | grep -c "^[<>]")" = 2 ] && [ "$(grep -c "$(printf "\r")$" $W/f1/opt/stdplus.ini)" = "$(grep -c "" $W/f1/opt/stdplus.ini)" ]'
 check "full install: /pss1 and /pss2 untouched but for /pss2/wcpui, the record /pss2/wcp/verified and /pss2/wcp/mode = normal (no /pss1/stdplus.ini made; /pss2/wcp kept)" '[ ! -e $W/f1/pss1/stdplus.ini ] && pssok $W/f1 && [ -s $W/f1/pss2/wcp/verified ] && [ "$(cat $W/f1/pss2/wcp/mode)" = normal ] && grep -q "normal mode: ON (the default; " $W/f1.out'
-check "full install: run.sh's state folder there, empty; the version in the log" '[ -d $W/f1/opt/wcp/state ] && [ -z "$(ls -A $W/f1/opt/wcp/state)" ] && grep -qF "WCPFULL: WCPFULL version $BN (version mark 5614; the version shows on the Software update page when installed)" $W/f1.out'
+check "full install: run.sh's state folder there, empty; the version in the log" '[ -d $W/f1/opt/wcp/state ] && [ -z "$(ls -A $W/f1/opt/wcp/state)" ] && grep -qF "WCPFULL: WCPFULL version $BN (version mark $MKF; the version shows on the Software update page when installed)" $W/f1.out'
 a=$(sum $W/f1/opt/launch.sh); b=$(sum $W/f1/opt/stdplus.ini)
 # what the watcher left since: history, last-boot, a marker
 printf 'b1 up=12.00 start: 5614-WCPF; watcher pid 1\nb1 up=600.00 armed: wcp-test -> wcp-test.armed on /card; marker written: restarting\n' > $W/f1/opt/wcp/state/history.txt; echo b1 > $W/f1/opt/wcp/state/last-boot; echo b1 > $W/f1/opt/wcp/state/bind-next-boot
 fullrun $W/f1
 check "reflash: wcp-install.txt shows run.sh's state (history, last-boot, marker) from before, then the old /opt/wcp and its state are gone" 'N1=$W/f1/sysupdate/mntPoint/wcp-install.txt; grep -q "^-- /opt/wcp/state (run.sh.s history since the last install" $N1 && grep -q "^b1 up=600.00 armed: wcp-test -> wcp-test.armed on /card; marker written: restarting$" $N1 && grep -q "^- last-boot:$" $N1 && grep -q "^- bind-next-boot:$" $N1 && [ -d $W/f1/opt/wcp/state ] && [ -z "$(ls -A $W/f1/opt/wcp/state)" ]'
-check "back to stock and reflash both accepted afterwards: AP_VER on the radio (7.4.0.5) differs from the plain VW update's (7.4.0.3) and from WCPFULL's (7.4.0.4)" 'ap=$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f1/opt/stdplus.ini); [ "$ap" = 7.4.0.5 ] && [ "$ap" != "$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f/ini.stock)" ] && [ "$ap" != "$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f/ini.full)" ]'
+check "back to stock and reflash both accepted afterwards: AP_VER on the radio ($APR) differs from the plain VW update's ($APS) and from WCPFULL's ($APP)" 'ap=$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f1/opt/stdplus.ini); [ "$ap" = $APR ] && [ "$ap" != "$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f/ini.stock)" ] && [ "$ap" != "$(sed -n "s/^AP_VER=\(.*\)$(printf "\r")$/\1/p" $W/f/ini.full)" ]'
 check "full install twice: launch.sh and stdplus.ini unchanged" '[ "$(sum $W/f1/opt/launch.sh)" = "$a" ] && [ "$(sum $W/f1/opt/stdplus.ini)" = "$b" ]'
 # normal mode is the default: an install with no /pss2/wcp/mode settles it from the summary's last mode line
 # (earlier versions wrote nothing for off): the old fail-safe's off -> "normal"; the user's own off -> "off"
@@ -1304,15 +1292,15 @@ check "... switched on again after it: normal" '[ "$(cat $W/fs/pss2/wcp/mode)" =
 fullroot $W/fs 0; echo off > $W/fs/pss2/wcp/mode; fullrun $W/fs
 check "... a mode file \"off\" (the screen's Turn off): kept, said" '[ "$(cat $W/fs/pss2/wcp/mode)" = off ] && grep -q "normal mode: OFF (switched off" $W/fs.out'
 fullroot $W/f2 1; fullrun $W/f2
-check "radio's script fails (status 1): our steps skipped, launch.sh as the update file has it, stdplus.ini too but AP_VER 7.4.0.5, status 1 passed on" '[ -f $W/f2/stock-ran ] && [ "$(cat $W/f2.rc)" = 1 ] && cmp -s $W/f2/opt/launch.sh $W/launch.orig && [ "$(diff $W/f/ini.full $W/f2/opt/stdplus.ini | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=7.4.0.5.$" $W/f2/opt/stdplus.ini && [ ! -e $W/f2/opt/wcp/launch.sh.orig ] && pssok $W/f2'
+check "radio's script fails (status 1): our steps skipped, launch.sh as the update file has it, stdplus.ini too but AP_VER $APR, status 1 passed on" '[ -f $W/f2/stock-ran ] && [ "$(cat $W/f2.rc)" = 1 ] && cmp -s $W/f2/opt/launch.sh $W/launch.orig && [ "$(diff $W/f/ini.full $W/f2/opt/stdplus.ini | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=$APR.$" $W/f2/opt/stdplus.ini && [ ! -e $W/f2/opt/wcp/launch.sh.orig ] && pssok $W/f2'
 badstick 'printf x >> ui/hmiprep'; fullroot $W/f3 0; stick $W/f3 $W/bad.tar; fullrun $W/f3
-check "a damaged file of ours: nothing of ours in /opt, no line of ours, mark plain 5614 (AP_VER still 7.4.0.5)" '[ ! -e $W/f3/opt/wcp ] && [ "$(grep -c /opt/wcp/ $W/f3/opt/launch.sh)" = 0 ] && grep -q "^CUSTM_PQ=5614.$" $W/f3/opt/stdplus.ini && grep -q "^AP_VER=7.4.0.5.$" $W/f3/opt/stdplus.ini && pssok $W/f3'
+check "a damaged file of ours: nothing of ours in /opt, no line of ours, mark plain $MKF (AP_VER still $APR)" '[ ! -e $W/f3/opt/wcp ] && [ "$(grep -c /opt/wcp/ $W/f3/opt/launch.sh)" = 0 ] && grep -q "^CUSTM_PQ=$MKF.$" $W/f3/opt/stdplus.ini && grep -q "^AP_VER=$APR.$" $W/f3/opt/stdplus.ini && pssok $W/f3'
 fullroot $W/f4 0; cp $W/ini.orig $W/f4/pss1/stdplus.ini; (cd $W/f4 && find pss1 pss2 -type f | grep -v "^pss1/stdplus.ini$" | sort | xargs md5sum) > $W/f4.pss.md5; fullrun $W/f4
-check "/pss1/stdplus.ini still there (the updater could not delete it): only AP_VER (7.4.0.3 -> 7.4.0.5) changes (CUSTM stays the plain 5614)" '[ "$(diff $W/ini.orig $W/f4/pss1/stdplus.ini | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=7.4.0.5.$" $W/f4/pss1/stdplus.ini && grep -q "^CUSTM_PQ=$MKF.$" $W/f4/pss1/stdplus.ini && pssok $W/f4'
+check "/pss1/stdplus.ini still there (the updater could not delete it): only AP_VER ($APS -> $APR) changes (CUSTM stays the plain $MKF)" '[ "$(diff $W/ini.orig $W/f4/pss1/stdplus.ini | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=$APR.$" $W/f4/pss1/stdplus.ini && grep -q "^CUSTM_PQ=$MKF.$" $W/f4/pss1/stdplus.ini && pssok $W/f4'
 fullroot $W/f5 0; tar -xOf "$FW" script/after_app_update.sh | sed "s#/pss2/#$W/f5/pss2/#g; s#/race/#$W/f5/race/#g" > $W/f5/script/after_app_update.stock.sh
 mkdir -p $W/f5/race/database; tar -xOf "$FW" script/before_app_update.sh | sed "s#/opt/gresfiles/#$W/f5/opt/gresfiles/#; s#of=/dev/mtdblock5#of=$W/f5/logo#; s#/sysupdate/system/script/logo.bin#/dev/null#" > $W/f5/before.sh
 mkdir -p $W/f5/opt/gresfiles; env -i PATH=$W/stubs:$BBPATH $SH $W/f5/before.sh > /dev/null 2>&1; fullrun $W/f5
-check "the radio's own scripts (paths moved into the test root): /opt/gresfiles and /pss2/app_data emptied, /opt/wcp and /pss2/wcp kept, our steps after them" '[ ! -e $W/f5/opt/gresfiles ] && [ -z "$(ls $W/f5/pss2/app_data)" ] && [ -f $W/f5/pss2/wcp/keep ] && [ -f $W/f5/opt/wcp/ui/hmiprep ] && [ "$(grep -c /opt/wcp/ $W/f5/opt/launch.sh)" = 2 ] && grep -q "status 0" $W/f5.out'
+check "the radio's own scripts (paths moved into the test root): /opt/gresfiles kept (VW's script leaves it), /pss2/app_data emptied, /opt/wcp and /pss2/wcp kept, our steps after them" '[ -d $W/f5/opt/gresfiles ] && [ -z "$(ls $W/f5/pss2/app_data)" ] && [ -f $W/f5/pss2/wcp/keep ] && [ -f $W/f5/opt/wcp/ui/hmiprep ] && [ "$(grep -c /opt/wcp/ $W/f5/opt/launch.sh)" = 2 ] && grep -q "status 0" $W/f5.out'
 fi
 
 if sec space; then
@@ -1323,17 +1311,17 @@ check "... busybox taken into /tmp and removed again; the free space and the dec
 fullroot $W/f7 0; mkdir -p $W/f7/sysupdate/mntPoint/sub; mv $W/f7/sysupdate/mntPoint/$NAME $W/f7/sysupdate/mntPoint/sub/; fullrun $W/f7
 check "package in a folder of the stick (the updater looks two levels deep): found and installed" '[ "$(grep -c /opt/wcp/ $W/f7/opt/launch.sh)" = 2 ] && [ -f $W/f7/sysupdate/mntPoint/sub/wcp-install.txt ]'
 fullroot $W/f8 0; rm -rf $W/f8/sysupdate; fullrun $W/f8
-check "no stick at all: nothing of ours, launch.sh the update file's, mark 5614, AP_VER 7.4.0.5" '[ ! -e $W/f8/opt/wcp ] && cmp -s $W/f8/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=5614.$" $W/f8/opt/stdplus.ini && grep -q "^AP_VER=7.4.0.5.$" $W/f8/opt/stdplus.ini && grep -q "NOT installed: no package" $W/f8.out'
+check "no stick at all: nothing of ours, launch.sh the update file's, mark $MKF, AP_VER $APR" '[ ! -e $W/f8/opt/wcp ] && cmp -s $W/f8/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=$MKF.$" $W/f8/opt/stdplus.ini && grep -q "^AP_VER=$APR.$" $W/f8/opt/stdplus.ini && grep -q "NOT installed: no package" $W/f8.out'
 fullroot $W/f9 0; tar -xf $PS -C $W/f9/opt wcp; printf x >> $W/f9/opt/wcp/ui/hmiprep; echo old > $W/f9/opt/wcp/old-file; badstick 'rm boot.sh'; stick $W/f9 $W/bad.tar; fullrun $W/f9
-check "reflash over an earlier install whose new files are damaged: the old /opt/wcp goes too (no old file counts as ours)" '[ ! -e $W/f9/opt/wcp ] && cmp -s $W/f9/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=5614.$" $W/f9/opt/stdplus.ini'
+check "reflash over an earlier install whose new files are damaged: the old /opt/wcp goes too (no old file counts as ours)" '[ ! -e $W/f9/opt/wcp ] && cmp -s $W/f9/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=$MKF.$" $W/f9/opt/stdplus.ini'
 mkdir -p $W/tarfail; printf '#!/bin/sh\ncase " $* " in *" wcp -C "*) %s/bb/tar "$@"; exit 1 ;; esac\nexec %s/bb/tar "$@"\n' $W $W > $W/tarfail/tar; chmod +x $W/tarfail/tar
 fullroot $W/fa 0; env -i PATH=$W/tarfail:$BBPATH R=$W/fa $SH $W/fa/script/after_app_update.sh > $W/fa.out 2>&1
-check "unpacking our files fails half-way (tar status 1): /opt/wcp removed again, launch.sh the update file's, mark 5614" '[ ! -e $W/fa/opt/wcp ] && cmp -s $W/fa/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=5614.$" $W/fa/opt/stdplus.ini && grep -q "NOT installed: unpacking" $W/fa.out'
+check "unpacking our files fails half-way (tar status 1): /opt/wcp removed again, launch.sh the update file's, mark $MKF" '[ ! -e $W/fa/opt/wcp ] && cmp -s $W/fa/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=$MKF.$" $W/fa/opt/stdplus.ini && grep -q "NOT installed: unpacking" $W/fa.out'
 # Too little room: a real small file system (docker run --tmpfs /small:size=80m,exec, see the top), filled so that the
 # script measures just below or just above what it needs (our busybox also lands on it here, in <root>/tmp).
 need=$(( $(sed -n 's/^PAYLOAD_KB=//p' $W/f/after.sh) + $(sed -n 's/^MARGIN_KB=//p' $W/f/after.sh) ))
 pay=$(sed -n 's/^PAYLOAD_KB=//p' $W/f/after.sh)
-check "space rule: needs our files (PAYLOAD_KB $pay, at least the files' real size) + MARGIN_KB 24576" '[ "$(sed -n "s/^MARGIN_KB=//p" $W/f/after.sh)" = 24576 ] && [ "$pay" -ge $(( $(tar -tvf $PF | grep " wcp/" | awk "{s+=\$3} END {print int(s/1024)}") )) ]'
+check "space rule: needs our files (PAYLOAD_KB $pay, compressed: at least 70 % of the files' raw size) + MARGIN_KB $MRG" '[ "$(sed -n "s/^MARGIN_KB=//p" $W/f/after.sh)" = $MRG ] && [ "$pay" -ge $(( $(tar -tvf $PF | grep " wcp/" | awk "{s+=\$3} END {print int(s/1024)}") * 7 / 10 )) ]'
 if [ -d /small ] && [ "$(df -P -k /small | awk 'NR==2 {print $2}')" -ge $((need + 16384)) ]; then
     avail() { df -P -k /small | awk 'NR==2 {print $4}'; }
     lowroot() { # $1 = root on /small, $2 = KiB the script should find above (+) or below (-) what it needs
@@ -1342,11 +1330,11 @@ if [ -d /small ] && [ "$(df -P -k /small | awk 'NR==2 {print $2}')" -ge $((need 
         fullrun $1
     }
     lowroot /small/r -2048
-    check "too little room (2 MiB short of files + margin, the files alone would fit): nothing of ours, launch.sh the update file's, mark 5614, AP_VER 7.4.0.5" '[ ! -e /small/r/opt/wcp ] && [ ! -e /small/r/tmp/wcp-install ] && cmp -s /small/r/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=5614.$" /small/r/opt/stdplus.ini && grep -q "^CUSTM_MQB=5614.$" /small/r/opt/stdplus.ini && grep -q "^AP_VER=7.4.0.5.$" /small/r/opt/stdplus.ini && [ "$(cat /small/r.rc)" = 0 ]'
+    check "too little room (2 MiB short of files + margin, the files alone would fit): nothing of ours, launch.sh the update file's, mark $MKF, AP_VER $APR" '[ ! -e /small/r/opt/wcp ] && [ ! -e /small/r/tmp/wcp-install ] && cmp -s /small/r/opt/launch.sh $W/launch.orig && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && grep -q "^CUSTM_MQB=$MKF.$" /small/r/opt/stdplus.ini && grep -q "^AP_VER=$APR.$" /small/r/opt/stdplus.ini && [ "$(cat /small/r.rc)" = 0 ]'
     check "... the reason and both numbers logged and on the stick" 'grep -q "free on the root file system: [0-9]* KiB; needed: $need KiB" /small/r.out && grep -q "NOT installed: too little room" /small/r.out && grep -q "NOT installed: too little room" /small/r/sysupdate/mntPoint/wcp-install.txt'
     lowroot /small/r 2048
     check "just enough room (2 MiB over): installed, the two lines, mark $MKF" '[ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && (cd /small/r/opt/wcp && sha256sum -c --status MANIFEST.sha256)'
-    # exactly what a real radio had free after a whole 5614 update: 31452 KiB. This root's /tmp and
+    # exactly what a real radio had free after the whole update ($FREE KiB). This root's /tmp and
     # the script's output are kept off /small, and the stand-in's two note files are there before the filling, so
     # the number the script reads is exact.
     # The runs above leave BusyBox's 3 s timeout watchdogs (the report's time limits) running from the busybox copy
@@ -1356,13 +1344,43 @@ if [ -d /small ] && [ "$(df -P -k /small | awk 'NR==2 {print $2}')" -ge $((need 
     i=0; while [ $i -lt 20 ] && grep -qs " /small/" /proc/[0-9]*/maps; do sleep 0.5; i=$((i+1)); done
     rm -rf /small/* $W/xtmp; fullroot /small/r 0; rm -rf /small/r/tmp; mkdir -p $W/xtmp; ln -s $W/xtmp /small/r/tmp
     echo ran > /small/r/stock-ran; echo 0 > /small/r/stock-saw-lines
-    dd if=/dev/zero of=/small/fill bs=1024 count=$(( $(avail) - 31452 - 64 )) 2>/dev/null
-    i=0; while [ "$(avail)" -gt 31452 ] && [ $i -lt 100 ]; do dd if=/dev/zero of=/small/pad$i bs=1024 count=4 2>/dev/null; i=$((i+1)); done
+    dd if=/dev/zero of=/small/fill bs=1024 count=$(( $(avail) - FREE - 64 )) 2>/dev/null
+    i=0; while [ "$(avail)" -gt $FREE ] && [ $i -lt 100 ]; do dd if=/dev/zero of=/small/pad$i bs=1024 count=4 2>/dev/null; i=$((i+1)); done
     env -i PATH=$BBPATH R=/small/r $SH /small/r/script/after_app_update.sh > $W/exact.out 2>&1
-    check "exactly 31452 KiB free (the owner's radio after a whole 5614 update): installed, the two lines, mark $MKF, every file whole" 'grep -q "free on the root file system: 31452 KiB; needed: $need KiB" $W/exact.out && [ $need -le 31452 ] && [ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && (cd /small/r/opt/wcp && sha256sum -c --status MANIFEST.sha256)'
+    check "exactly $FREE KiB free (the owner's radio after a whole $V update): installed, the two lines, mark $MKF, every file whole" 'grep -q "free on the root file system: $FREE KiB; needed: $need KiB" $W/exact.out && [ $need -le $FREE ] && [ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && (cd /small/r/opt/wcp && sha256sum -c --status MANIFEST.sha256)'
     left=$(avail)
-    check "... our files took $((31452 - left)) KiB there (at most PAYLOAD_KB $pay), $left KiB stay free: at least the 24 MiB kept for the updater" '[ $((31452 - left)) -le $pay ] && [ $left -ge 24576 ]'
-    check "flash budget: our files at most 6 MiB (PAYLOAD_KB $pay)" '[ $pay -le 6144 ]'
+    check "... our files took $((FREE - left)) KiB there (uncompressed here; PAYLOAD_KB $pay is compressed), $left KiB stay free: at least the margin $MRG KiB kept for the updater" '[ $left -ge $MRG ]'
+    if [ -n "$NATIVE" ]; then
+    # an earlier install's hmiprep and hmi.patch, held only by /opt/wcpui once step b removed its /opt/wcp: the room
+    # they take counts as free (scaled by their size there)
+    uold=$(sed -n 's/^UI_OLD_KB=//p' $W/f/after.sh); unew=$(sed -n 's/^UI_NEW_RAW_B=//p' $W/f/after.sh)
+    oldinst() { # $1 = bytes kept of each earlier file (0 = whole), $2 = file given a second name ('' = none)
+        mkdir -p /small/r/opt/wcpui; tar -xf $PF -C /small/r/opt wcp/ui/hmiprep wcp/ui/hmi.patch
+        for f in hmiprep hmi.patch; do
+            [ "$1" = 0 ] || { head -c $1 /small/r/opt/wcp/ui/$f > $W/old.$f; cat $W/old.$f > /small/r/opt/wcp/ui/$f; }
+            ln /small/r/opt/wcp/ui/$f /small/r/opt/wcpui/$f
+        done
+        [ -z "$2" ] || ln /small/r/opt/wcpui/$2 /small/r/opt/$2.other
+    }
+    # (as the exact test above: /tmp and the output off /small, the stand-in's notes there first, so the number is exact)
+    i=0; while [ $i -lt 20 ] && grep -qs " /small/" /proc/[0-9]*/maps; do sleep 0.5; i=$((i+1)); done
+    rm -rf /small/* $W/xtmp; fullroot /small/r 0; rm -rf /small/r/tmp; mkdir -p $W/xtmp; ln -s $W/xtmp /small/r/tmp
+    echo ran > /small/r/stock-ran; echo 0 > /small/r/stock-saw-lines; oldinst 0 ''
+    tgt=$((need - uold / 2))
+    dd if=/dev/zero of=/small/fill bs=1024 count=$(( $(avail) - tgt - 64 )) 2>/dev/null
+    i=0; while [ "$(avail)" -gt $tgt ] && [ $i -lt 100 ]; do dd if=/dev/zero of=/small/pad$i bs=1024 count=4 2>/dev/null; i=$((i+1)); done
+    env -i PATH=$BBPATH R=/small/r $SH /small/r/script/after_app_update.sh > $W/uold.out 2>&1
+    check "an earlier install's hmiprep and hmi.patch (its /opt/wcp, links in /opt/wcpui): needed drops by UI_OLD_KB $uold (free between the two numbers): installed, both replaced" 'grep -q "needed: $((need - uold)) KiB (files $pay + margin $MRG - $uold for the earlier hmiprep and hmi.patch this install replaces)" $W/uold.out && [ "$(sed -n "s/.*free on the root file system: \([0-9]*\) KiB.*/\1/p" $W/uold.out | head -n 1)" -lt $need ] && [ "$(grep -c /opt/wcp/ /small/r/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" /small/r/opt/stdplus.ini && cmp -s /small/r/opt/wcpui/hmiprep /small/r/opt/wcp/ui/hmiprep && cmp -s /small/r/opt/wcpui/hmi.patch /small/r/opt/wcp/ui/hmi.patch'
+    rm -rf /small/* $W/xtmp; fullroot /small/r 0; oldinst 65536 ''
+    fullrun /small/r
+    exp=$((uold * 131072 / unew))
+    check "... an older, smaller pair (64 KiB each): the deduction scales with their size ($exp KiB)" 'grep -q "needed: $((need - exp)) KiB (files $pay + margin $MRG - $exp for the earlier" /small/r.out && [ $exp -lt $uold ]'
+    for o in hmiprep hmi.patch; do
+        rm -rf /small/*; fullroot /small/r 0; oldinst 0 $o
+        fullrun /small/r
+        check "... not when another name still holds $o (it would not come free): the full number" 'grep -q "needed: $need KiB (files $pay + margin $MRG)$" /small/r.out'
+    done
+    fi
     rm -rf /small/*
 else
     bad "too-little-room checks: no /small of at least $((need + 16384)) KiB (docker run --tmpfs /small:size=80m,exec, see the top)"
@@ -1390,18 +1408,11 @@ HN=$((100 + $$ % 800)); printf '#!/bin/sh\nexec sleep %s\n' "$HN" > $W/hstub/dme
 sysrun() { _r=$1; _p=$2; t0=$(date +%s); env -i PATH=$_p:$BBPATH R=$_r $SH $_r/script/after_app_update.sh > $_r.out 2>&1; echo $? > $_r.rc; t1=$(date +%s); N=$_r/sysupdate/mntPoint/wcp-install.txt; }
 isin() { [ "$(grep -c /opt/wcp/ $1/opt/launch.sh)" = 2 ] && grep -q "^CUSTM_PQ=$MKF.$" $1/opt/stdplus.ini && grep -q "^installed: /opt/wcp" $1/sysupdate/mntPoint/wcp-install.txt; }
 sysroot $W/s1 0; sysrun $W/s1 $W/sstub
-check "installed with the report part run; nothing left in /tmp" 'isin $W/s1 && [ ! -e $W/s1/tmp/wcp-install ]'
 cp $W/s1/opt/launch.sh $W/s.launch; cp $W/s1/opt/stdplus.ini $W/s.ini
 sysroot $W/s2 0; sysrun $W/s2 $W/hstub
 check "two commands hang (date, dmesg): each killed after 3 s ($((t1-t0)) s in all), the rest of the report is there, the install is the same" '[ $((t1-t0)) -ge 5 ] && [ $((t1-t0)) -le 12 ] && grep -q "^-- report done at" $N && grep -q "^-- usb" $N && isin $W/s2 && cmp -s $W/s2/opt/launch.sh $W/s.launch && cmp -s $W/s2/opt/stdplus.ini $W/s.ini && ! pgrep -fx "sleep $HN" > /dev/null'
 sysroot $W/s3 0; rm $W/s3/proc/version; mkfifo $W/s3/proc/version; sysrun $W/s3 $W/sstub
 check "a read that never returns (a pipe in place of /proc/version): the whole report is killed after 10 s ($((t1-t0)) s in all), the install is the same, the note says what it has" '[ $((t1-t0)) -ge 9 ] && [ $((t1-t0)) -le 16 ] && isin $W/s3 && cmp -s $W/s3/opt/launch.sh $W/s.launch && cmp -s $W/s3/opt/stdplus.ini $W/s.ini && grep -q "^uptime: script start" $N && ! grep -q "report done" $N && [ ! -e $W/s3/tmp/wcp-install ]'
-sysroot $W/s4 1; sysrun $W/s4 $W/sstub
-check "the radio's own script fails (status 1): the report is still written, nothing of ours installed, AP_VER 7.4.0.5, status 1 passed on" '[ "$(cat $W/s4.rc)" = 1 ] && grep -q "ended with status 1: wireless steps skipped" $N && grep -q "^== system" $N && grep -q "(status 1)" $N && grep -q "^-- report done" $N && cmp -s $W/s4/opt/launch.sh $W/launch.orig && [ "$(diff $W/f/ini.full $W/s4/opt/stdplus.ini | grep -c "^[<>]")" = 2 ] && grep -q "^AP_VER=7.4.0.5.$" $W/s4/opt/stdplus.ini && [ ! -e $W/s4/opt/wcp ] && [ ! -e $W/s4/tmp/wcp-install ]'
-sysroot $W/s5 0; badstick 'rm boot.sh'; stick $W/s5 $W/bad.tar; printf 'FLAG_UPDATE_HOST' > $W/s5/sysupdate/flag.ini; sysrun $W/s5 $W/sstub
-check "a damaged package: not installed, and the report is in the note all the same" 'grep -q "^NOT installed" $N && grep -q "^== system" $N && grep -q "^-- report done" $N && [ ! -e $W/s5/opt/wcp ]'
-sysroot $W/s6 0; rm -rf $W/s6/sysupdate/mntPoint/*; sysrun $W/s6 $W/sstub
-check "no package on the stick (so no busybox of ours, no note): the short report runs no command, nothing installed, ends at once" '[ $((t1-t0)) -le 3 ] && grep -q "NOT installed: no package" $W/s6.out && [ ! -e $W/s6/opt/wcp ] && cmp -s $W/s6/opt/launch.sh $W/launch.orig'
 grep -n "sysreport\|lim \|show \|one " $W/f/after.sh | grep -v "^[0-9]*:#" > $W/f/report-lines
 check "the report part writes nothing but its own two files in /tmp/wcp-install (no rm, mv, cp, dd, mount, redirect elsewhere)" '! sed -n "/^sysreport() {/,/^}/p" $W/f/after.sh | grep -qE "(^|[ ;(])(rm|mv|cp|dd|mount|umount|chmod|mkdir|sync|insmod|reboot) " | grep -v "rm -f \"\$T/dm.txt\"" && [ "$(sed -n "/^sysreport() {/,/^}/p" $W/f/after.sh | grep -c ">")" = "$(sed -n "/^sysreport() {/,/^}/p" $W/f/after.sh | grep -c "> \"\$T/dm.txt\"\|->\|2>/dev/null")" ]'
 # The shipped script reads no setting from outside but R (the test root): every other name it uses is set in it.

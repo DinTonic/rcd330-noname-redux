@@ -6,15 +6,18 @@
 #
 # On the Mac, from the repo (it starts the rcd330-build-native container itself; inside the container it runs directly):
 #   scripts/quick-build.sh --check watch,archive,diag   build, rehearse those sections (~70 s in all), then out/
-#   scripts/quick-build.sh --full                  build, the boot-safety rehearsal + RSHELL in parallel groups, then out/
+#   scripts/quick-build.sh --full                  build, the boot-safety rehearsal in parallel groups, then out/
+#   scripts/quick-build.sh --full --all            the same with every conditional part (below)
 #   scripts/quick-build.sh --check watch --no-flash --out build/quick-try    build and check only
 #   scripts/quick-build.sh --status                which programs are up to date, then stop
 # Options:
 #   --check <sections>  rehearsal sections (tests/rehearse.sh, header: install lines boot watch archive diag
-#                       realbin limits normal verify safestart early wphones package full space report; groups run, wcpfull)
+#                       realbin limits normal verify safestart early wphones package full space report; groups run, wcpfull);
+#                       a named section runs whole
 #   --full              the whole rehearsal: only the boot-safety checks (the radio still boots after a knob restart,
 #                       with no hang and no boot loop; features are tested by hand on the radio); required before
 #                       every build that goes to the radio
+#   --all               with --full: the conditional parts too, changed or not (RALL=1 does the same)
 #   --no-flash          nothing goes to build/packages or out/ (config/version is put back as it was whenever
 #                       nothing goes to out/)
 #   --out <dir>         staging folder (default build/quick; in the build volume)
@@ -34,11 +37,19 @@
 #   (no screen add-on: wcpui/ holds only the headers the native link shares)
 #   hmiprep   src/hmiprep/ (native screen 0a) + src/native/locator, /hmi-link (the link's sources), src/wcpui/ (or a ready-made
 #             /re-native/hmi.patch) -> build/hmiprep/hmiprep + hmi.patch                 rebuilt (build-all.sh hmiprep)
-#   multi     src/wcp-multi, hmiprep/, src/rtk-btfw, src/wcp-eject, src/wcp-racecalm -> wcp-multi (the four tools in one
-#             program, shipped as ui/hmiprep)                                     rebuilt (build-all.sh multi; after hmiprep)
+#   multi     src/wcp-multi, hmiprep/, src/rtk-btfw, src/wcp-eject, src/wcp-racecalm, src/wcp-btloop -> wcp-multi (the tools in
+#             one program, shipped as ui/hmiprep)                                     rebuilt (build-all.sh multi; after hmiprep)
 # The state is kept in build/quick-stamps.txt: per program a hash of its sources and of its outputs. A program without
 # a line there counts as up to date only if no source file is newer than its outputs (then its line is written).
 # Markdown files are not counted as sources.
+#
+# Rehearsal: the start-path sections run under the radio's BusyBox (RSHELL) only; realbin, package and space under
+# the plain shell. Conditional parts run only when their code changed since the last passing rehearsal that ran them
+# (build/rehearse-stamps.txt; no stamp or code not found = run; a changed tests/rehearse.sh runs all of them):
+#   net    safestart's race poller, safety net, e33, fa3/fa4   src/boot/run.sh and boot.sh (whole)
+#   flash  wphones' flash job                                   hmiprep, multi, the built after-script, the shipped hmi.patch
+#   early  the early section                                    src/boot/run.sh and boot.sh (whole)
+# Force one with RNET=1, RFLASH=1 or REARLY=1; all with --all or RALL=1.
 #
 # Gate for out/ (the config/version payload logic of scripts/package_full.py): build_full.py records the payload first
 # built under a build number and warns when a later build differs. This script refuses out/ on that warning (raise
@@ -59,7 +70,7 @@ if [ "$ROOT" != /work ]; then   # on the Mac: the same command inside the build 
     RE=${WCP_RE:-$ROOT/build/re}
     REPH=()
     # the native screen's patch (private: link + App-Connect tables, made in build/re/native-hmi), mounted at
-    # /re-native; src/hmiprep/build.sh checks it against the 5614 hmi and ships it as hmi.patch (build.py refuses without it)
+    # /re-native; src/hmiprep/build.sh checks it against VW's hmi and ships it as hmi.patch (build.py refuses without it)
     # Without it the package keeps VW's own screen (scripts/package.py prints why); with it a build that lost the patch
     # stops (WCP_NATIVE_REQUIRED=1), so a maintainer build never drops the native screen unnoticed.
     # The locator (src/native/locator/make-patch) makes the patch from your own hmi when the native link's sources are
@@ -82,28 +93,33 @@ if [ "$ROOT" != /work ]; then   # on the Mac: the same command inside the build 
     else
         echo "quick-build: Docker is busy ($(cat "$DLK/owner" 2>/dev/null)); not waiting, run it again later" >&2; exit 3
     fi
-    # the update file, found as ./build.sh finds it: FW=/path/on/this/machine, else the one .tar in firmware/, else
-    # ~/rcd330/*5614*.tar; its folder is mounted at /fw and FW passed as its path in the container
+    # the update file, found as ./build.sh finds it: FW=/path/on/this/machine, else firmware/$FIRMWARE_FILE or
+    # firmware/*/$FIRMWARE_FILE, else ~/rcd330/$FIRMWARE_FILE; its folder is mounted at /fw and FW passed as its path
+    # in the container
     if [ -n "${FW:-}" ]; then FWH=$FW
     else
-        shopt -s nullglob; set_fw=("$ROOT"/firmware/*.tar "$HOME"/rcd330/*5614*.tar); shopt -u nullglob
-        FWH=${set_fw[0]:-}
+        FWF=$(sed -n 's/^FIRMWARE_FILE=//p' "$ROOT/config/pins.env")
+        FWH=
+        for f in "$ROOT"/firmware/"$FWF" "$ROOT"/firmware/*/"$FWF" "$HOME"/rcd330/"$FWF"; do [ -f "$f" ] && { FWH=$f; break; }; done
     fi
-    [ -n "$FWH" ] && [ -f "$FWH" ] || { echo "quick-build: no 5614 update: put it in firmware/ or set FW=/path/to/update.tar" >&2; exit 1; }
+    [ -n "$FWH" ] && [ -f "$FWH" ] || { echo "quick-build: no 5624 update: put it in firmware/ or set FW=/path/to/update.tar" >&2; exit 1; }
     FWD=$(cd "$(dirname "$FWH")" && pwd); FW=/fw/$(basename "$FWH")
     docker run --rm --tmpfs /small:size=80m,exec -v "$ROOT":/work -v "$VOL":/work/build -v "$FWD":/fw:ro ${REPH[@]+"${REPH[@]}"} \
         -v "$ROOT/build/packages":/mac-packages -e FW="$FW" -e RDEBUG="${RDEBUG:-}" -e RSERIAL="${RSERIAL:-}" \
+        -e RALL="${RALL:-}" -e RNET="${RNET:-}" -e RFLASH="${RFLASH:-}" -e REARLY="${REARLY:-}" \
+        -e WCP_REUSE="${WCP_REUSE:-}" -e WCP_CODECS_FORCE="${WCP_CODECS_FORCE:-}" -e WCP_CARGO_TEST="${WCP_CARGO_TEST:-}" \
         -e WCP_COMMIT="$WCP_COMMIT" -e WCP_BUILD_DATE="${WCP_BUILD_DATE:-}" -e WCP_NATIVE_REQUIRED="${WCP_NATIVE_REQUIRED:-$NATREQ}" \
         -w /work "$IMG" bash scripts/quick-build.sh "$@"
     exit $?
 fi
 cd /work
 T0=$(date +%s)
-CHECK=; FULL=; FLASH=1; STG=build/quick; ADOPT=; STATUS=
+CHECK=; FULL=; FLASH=1; STG=build/quick; ADOPT=; STATUS=; RALL=${RALL:-}
 while [ $# -gt 0 ]; do
     case "$1" in
     --check) CHECK=${2:?--check needs sections}; shift ;;
     --full) FULL=1 ;;
+    --all) RALL=1 ;;
     --no-flash) FLASH= ;;
     --out) STG=${2:?--out needs a folder}; shift ;;
     --adopt) ADOPT=${2:?--adopt needs names or all}; shift ;;
@@ -116,11 +132,14 @@ done
 [ -z "$CHECK" ] || [ -z "$FULL" ] || { echo "--check or --full, not both" >&2; exit 2; }
 STG=$(realpath -m "$STG")   # the staging folder's *.tar are deleted first: never one of these places
 case "$STG/" in /work/out/*|/work/build/packages/*|/mac-packages/*|/fw/*|/work/|/work/build/|/) echo "--out: not $STG" >&2; exit 2 ;; esac
-FW=${FW:-$(ls /fw/*5614*.tar 2>/dev/null | head -n1)}
-[ -f "$FW" ] || { echo "no 5614 update file (firmware/, FW=... or ~/rcd330/*5614*.tar)" >&2; exit 1; }
+FW=${FW:-$(ls /fw/*5624*.tar /fw/*/*5624*.tar 2>/dev/null | head -n1 || true)}
+[ -f "$FW" ] || { echo "no 5624 update file (firmware/, FW=... or ~/rcd330)" >&2; exit 1; }
 export FW
-NAME=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
-N8=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPTEST8.tar
+# the update's software (CUSTM_PQ: 5624) names the packages; package_full.py checks the file's pin
+V=$(tar -xOf "$FW" opt/stdplus.ini | sed -n 's/^CUSTM_PQ=\([0-9]*\).*/\1/p' | head -n 1)
+[ "$V" = 5624 ] || { echo "quick-build: $FW: not a 5624 update (CUSTM_PQ '$V'; 5614 is no longer a build base)" >&2; exit 1; }
+NAME=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPFULL.tar
+N8=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_WCPTEST8.tar
 O=build/out
 STAMPS=build/quick-stamps.txt
 el() { echo "$(( $(date +%s) - T0 )) s"; }
@@ -130,12 +149,12 @@ say() { echo "quick-build: $*"; }
 comp_src() {
     case "$1" in
     wcpd) echo src/wcpd ;; codec) echo src/wcpd/codec ;; vmf) echo src/wcp-vmf tests/emulator/glibc213_compat.c ;;
-    plugin) echo src/plugin ;; userland) echo config/busybox.config config/busybox-full-emulator.config src/wcp-eject src/rtk-btfw ;;
-    hostapd) echo config/hostapd.config config/hostapd-country-wait.patch ;;
+    plugin) echo src/plugin ;; userland) echo config/busybox.config config/busybox-full-emulator.config config/pins.env src/wcp-eject src/rtk-btfw ;;
+    hostapd) echo config/hostapd.config config/hostapd-country-wait.patch config/pins.env ;;
     kernel) echo kernel/config-modules kernel/patches tools/symvers kernel/linux-commit.txt kernel/rtl8821cu-commit.txt ;;
     racecalm) echo src/wcp-racecalm ;;
     hmiprep) echo src/hmiprep /re-native/hmi.patch src/native/locator src/native/link src/wcpui ;;
-    multi) echo src/wcp-multi src/hmiprep/hmiprep.c src/hmiprep/sha256.h src/rtk-btfw src/wcp-eject src/wcp-racecalm ;;
+    multi) echo src/wcp-multi src/hmiprep/hmiprep.c src/hmiprep/sha256.h src/rtk-btfw src/wcp-eject src/wcp-racecalm src/wcp-btloop ;;
     esac
 }
 comp_out() {
@@ -166,7 +185,22 @@ srcfiles() { # the program's source files, sorted (no target/, no test/ of the p
     { find $(comp_src "$1") -type f ! -path '*/target/*' ! -path 'src/plugin/test/*' ! -name '*.md' ! -name '.DS_Store' \
         ! -path '*/__pycache__/*' 2>/dev/null || true; } | { if [ -n "$excl" ]; then grep -v "^$excl/" || true; else cat; fi; } | LC_ALL=C sort
 }
-srchash() { srcfiles "$1" | while IFS= read -r f; do printf '%s  %s\n' "$(sha256sum < "$f" | cut -c1-64)" "$f"; done | sha256sum | cut -c1-64; }
+# the update's files a program reads at build time count as its sources (outputs for one update are never reused for
+# another): hmiprep and multi bake opt/hmi's size and SHA-256, racecalm race_daemon's words, plugin and vmf link the libraries
+fwmembers() {
+    case "$1" in
+    hmiprep) echo opt/hmi ;; multi) echo opt/hmi opt/bt usr/bin/race_daemon ;; racecalm) echo usr/bin/race_daemon ;;
+    plugin) echo "lib/*.so* usr/lib/*.so* opt/lib/*.so* opt/connect_mgr" ;; vmf) echo "lib/*.so* opt/lib/libvmf_client.so" ;;
+    esac
+}
+FWIDS=" "
+for c in hmiprep multi racecalm plugin vmf; do   # (once per run: read in the subshells below)
+    FWIDS="$FWIDS$c=$(set -f; { tar -xOf "$FW" --wildcards $(fwmembers $c) 2>/dev/null || true; } | sha256sum | cut -c1-64) "
+done
+fwid() { # "fw <sha256 of the members' contents>" for a program that reads the update
+    case "$FWIDS" in *" $1="*) local v=${FWIDS#*" $1="}; echo "fw ${v%% *}" ;; esac
+}
+srchash() { { srcfiles "$1" | while IFS= read -r f; do printf '%s  %s\n' "$(sha256sum < "$f" | cut -c1-64)" "$f"; done; fwid "$1"; } | sha256sum | cut -c1-64; }
 # hmiprep's hmi.patch is optional (no patch = a build with VW's own screen): its absence is part of the hash
 optout() { [ "$1" = hmiprep ] && [ "$2" = build/hmiprep/hmi.patch ]; }
 outhash() { local f h=; for f in $(comp_out "$1"); do [ -f "$f" ] || optout "$1" "$f" || { echo missing; return; }; done
@@ -214,7 +248,7 @@ for c in $COMPS; do
 done
 [ -z "$STATUS" ] || exit 0
 [ -z "$REFUSE" ] || { echo "quick-build: REFUSED: these need a full stage first (expensive, not done here):$REFUSE" >&2
-                      echo "  run it in the container (FW=/fw/<5614 update>.tar scripts/build-all.sh <stage>), then --adopt <name>" >&2; exit 1; }
+                      echo "  run it in the container (FW=/fw/<5624 update>.tar scripts/build-all.sh <stage>), then --adopt <name>" >&2; exit 1; }
 for r in $REBUILD; do
     stage=${r%%:*}
     say "rebuilding: build-all.sh $stage ($(el))"
@@ -258,7 +292,7 @@ if grep -q "^WARNING: the payload differs" "$STG/build_full.out"; then GATE=bump
 elif grep -qF "version $BN: payload " "$STG/build_full.out"; then GATE=new
 elif grep -qF "version $BN (same payload as first built)" "$STG/build_full.out"; then GATE=same
 else GATE=unknown; fi
-say "WCPFULL $SHA  version $BN (System information: 5614; Software update page $BN); payload vs config/version: $(case $GATE in bump) echo "DIFFERS from the one first built as $BN: run scripts/bump-build.sh before this goes to the car" ;; new) echo "new number, payload recorded" ;; same) echo "the same payload as first built as $BN" ;; *) echo "not understood" ;; esac) ($(el))"
+say "WCPFULL $SHA  version $BN (System information: $V; Software update page $BN); payload vs config/version: $(case $GATE in bump) echo "DIFFERS from the one first built as $BN: run scripts/bump-build.sh before this goes to the car" ;; new) echo "new number, payload recorded" ;; same) echo "the same payload as first built as $BN" ;; *) echo "not understood" ;; esac) ($(el))"
 
 # ---- the version gate for out/, before the rehearsal (a forgotten bump should not cost a rehearsal)
 F=out/$NAME; FSHA=; FBN=
@@ -277,61 +311,113 @@ if [ -n "$FLASH" ]; then
 fi
 
 # ---- rehearsal (tests/rehearse.sh, on the staging folder's packages)
+# conditional parts (see the top): a hash of their code, compared with the last passing run that ran them
+RSTAMPS=build/rehearse-stamps.txt
+# net and early: the whole start scripts (their helpers are shared); flash: hmiprep, multi, the built after-script
+# (full_after.sh with what package_full.py puts in, build numbers and hashes left out) and the shipped hmi.patch
+AFTERVAR='^(BUILD|PAYLOAD_KB|UI_OLD_KB|UI_NEW_RAW_B|BB_SHA|P_MAN_SHA|P_MAN_LINES|MAN_SHA)='
+parthash() { # none = its code was not found (run it)
+    local t= a
+    case "$1" in
+    net|early) [ -f src/boot/run.sh ] && [ -f src/boot/boot.sh ] && t=$(cat src/boot/run.sh src/boot/boot.sh | sha256sum) ;;
+    flash) if a=$(tar -xOf "$STG/$NAME" script/after_app_update.sh 2>/dev/null) && [ -n "$a" ]; then
+               t="$(srchash hmiprep) $(srchash multi) $(printf '%s\n' "$a" | sed -E "s/$AFTERVAR.*/\\1=-/" | sha256sum)
+$( { tar -xOf "$STG/$NAME" wcp/ui/hmi.patch 2>/dev/null || true; } | sha256sum)"
+           fi ;;
+    esac
+    if [ -n "$t" ]; then { printf '%s\n' "$t"; cat tests/rehearse.sh; } | sha256sum | cut -c1-64; else echo none; fi
+}
+partstamp() { [ -f $RSTAMPS ] && awk -v n="$1" '$1==n {print $2}' $RSTAMPS || true; }
+partrec() { touch $RSTAMPS; awk -v n="$1" '$1!=n' $RSTAMPS > $RSTAMPS.new; echo "$1 $2 $(date -u +%Y-%m-%dT%H:%MZ)" >> $RSTAMPS.new; mv $RSTAMPS.new $RSTAMPS; }
 RH=none
 if [ -n "$FULL$CHECK" ]; then
-    # In parallel (one after the other takes ~21 min, mostly real-time waits): groups of sections, each its
-    # own rehearse.sh run (its own temp folder), plus the run.sh sections again under BusyBox 1.20.2, the radio's
-    # shell (RSHELL). Every section of rehearse.sh's SECTIONS is covered (a new section not listed below runs alone).
-    # RSERIAL=1: one single run (no RSHELL).
-    say "rehearsal: ${CHECK:+sections $CHECK}${FULL:+full}, $( [ -n "${RSERIAL:-}" ] && echo "one run" || echo "groups in parallel") ($(el))"
+    # Groups in parallel, each its own rehearse.sh run. The start-path sections under the radio's BusyBox (RSHELL) only.
+    # Every section of rehearse.sh's SECTIONS is covered (a new one runs alone, under RSHELL) but a skipped early.
+    # RSERIAL=1: one single run (no RSHELL, every part).
     R0=$(date +%s)
     ALLSEC=$(sed -n 's/^SECTIONS="\(.*\)"$/\1/p' tests/rehearse.sh)
     RSH=build/bb120/src/busybox-1.20.2/busybox
-    RSHSEC=" boot watch diag archive limits normal verify safestart early wphones install lines full report "   # the run.sh/boot.sh sections, the install and Phones sections, archive, limits, report
+    PLAINSEC=" realbin package space "   # the only sections under the plain shell
+    # the sections this run covers (groups expanded as rehearse.sh does)
+    SEL=
+    for x in $( [ -n "$FULL" ] && echo "$ALLSEC" || echo "${CHECK//,/ }"); do
+        case "$x" in run) SEL="$SEL watch archive diag realbin normal verify safestart early" ;; wcpfull) SEL="$SEL install full space report" ;;
+        all) SEL="$SEL $ALLSEC" ;; *) SEL="$SEL $x" ;; esac
+    done
+    insel() { case " $SEL " in *" $1 "*) return 0 ;; esac; return 1; }
+    PWHY=; ON_net=0; ON_flash=0; ON_early=0
+    for p in net flash early; do
+        h=$(parthash $p); eval "PH_$p=\$h"
+        case $p in net) f=${RNET:-} ;; flash) f=${RFLASH:-} ;; *) f=${REARLY:-} ;; esac
+        if [ "$RALL" = 1 ]; then on=1; why="--all"
+        elif [ -n "${RSERIAL:-}" ]; then on=1; why="RSERIAL"
+        elif [ -n "$CHECK" ]; then on=1; why="--check: whole sections"
+        elif [ "$f" = 1 ]; then on=1; why="forced"
+        elif [ "$h" = none ]; then on=1; why="code not found"
+        elif [ -z "$(partstamp $p)" ]; then on=1; why="no stamp"
+        elif [ "$h" != "$(partstamp $p)" ]; then on=1; why="changed"
+        else on=0; why="unchanged"; fi
+        eval "ON_$p=$on"; PWHY="$PWHY $p=$( [ $on = 1 ] && echo on || echo off) ($why)"
+    done
+    [ -n "$CHECK" ] || [ "$ON_early" = 1 ] || SEL=$(echo " $SEL " | sed 's/ early / /g')
+    say "rehearsal: ${CHECK:+sections $CHECK}${FULL:+full}, $( [ -n "${RSERIAL:-}" ] && echo "one run" || echo "groups in parallel"); parts:$PWHY ($(el))"
     GN=(); GS=(); GR=(); RSHMISS=
     addg() { GN+=("$1"); GS+=("$2"); GR+=("$3"); }
     if [ -n "${RSERIAL:-}" ]; then
         addg all "${CHECK//,/ }" ""
-    elif [ -n "$FULL" ]; then
-        # (boot safety only) the longest group first; normal is split in three (normal, verify, safestart)
-        for g in "safestart" "normal verify" "early" "install lines boot watch archive diag realbin" "limits package full space report" \
-                 "wphones"; do addg "${g%% *}" "$g" ""; done
-        listed=" ${GS[*]} "
-        for x in $ALLSEC; do case "$listed" in *" $x "*) ;; *) addg "$x" "$x" "" ;; esac; done
-        if [ -x "$RSH" ]; then
-            # also under 1.20.2: archive, limits and report (the after-script's time-limit kills are shell job
-            # control, and the radio's 1.20.2 shell runs that script inside the updater)
-            for g in "safestart" "normal verify" "early" "boot diag watch archive limits" "wphones install lines full report"; do addg "rshell-${g%% *}" "$g" 1; done
-        else say "rehearsal: no $RSH: no BusyBox 1.20.2 runs (build it: scripts/build-all.sh bb120)"; RSHMISS=1; fi
     else
-        for x in ${CHECK//,/ }; do addg "$x" "$x" ""; done
-        for x in ${CHECK//,/ }; do case "$RSHSEC" in *" $x "*) if [ -x "$RSH" ]; then addg "rshell-$x" "$x" 1; else RSHMISS=1; fi ;; esac; done
+        if [ -x "$RSH" ]; then RS=1; else RS=; fi
+        addr() { addg "${RS:+rshell-}${2%% *}" "$2" "$RS"; [ -n "$RS" ] || RSHMISS=1; }   # a start-path group (no RSHELL: plain, and fails)
+        if [ -n "$FULL" ]; then
+            # the longest first
+            RG=("safestart" "normal" "wphones" "verify" "install lines boot" "watch archive diag limits" "full report")
+            [ "$ON_early" != 1 ] || RG+=("early")
+            listed=" ${RG[*]} $PLAINSEC early "
+            for x in $ALLSEC; do case "$listed" in *" $x "*) ;; *) RG+=("$x") ;; esac; done
+            for g in "${RG[@]}"; do addr - "$g"; done
+            addg realbin "realbin package space" ""
+        else
+            done_=" "
+            for x in $SEL; do   # (groups expanded: each section once)
+                case "$done_" in *" $x "*) continue ;; esac; done_="$done_$x "
+                case "$PLAINSEC" in *" $x "*) addg "$x" "$x" "" ;; *) addr - "$x" ;; esac
+            done
+        fi
     fi
     set +e
     rm -f "$STG"/rehearse.*.log "$STG"/rehearse.*.rc
     for i in "${!GN[@]}"; do
         ( if [ -n "${GR[$i]}" ]; then export RSHELL=$RSH; fi
+          export RNET=$ON_net RFLASH=$ON_flash
           if [ -n "${RSERIAL:-}" ] && [ -n "$FULL" ]; then unset RONLY; PKG="$STG" sh tests/rehearse.sh
           else PKG="$STG" RONLY="${GS[$i]}" sh tests/rehearse.sh; fi > "$STG/rehearse.${GN[$i]}.log" 2>&1
           echo $? > "$STG/rehearse.${GN[$i]}.rc" ) &
     done
     wait
     set -e
-    : > "$STG/rehearse.log"; RH=pass; slow=
+    : > "$STG/rehearse.log"; RH=pass; times=
     for i in "${!GN[@]}"; do
         n=${GN[$i]}; rc=$(cat "$STG/rehearse.$n.rc" 2>/dev/null || echo none)
         { echo "######## group $n: sections ${GS[$i]}${GR[$i]:+ (BusyBox 1.20.2)}, exit $rc"; cat "$STG/rehearse.$n.log"; } >> "$STG/rehearse.log"
         [ "$rc" = 0 ] || RH=fail
         grep -q '^PARTIAL REHEARSAL\|^ALL REHEARSAL CHECKS PASSED$' "$STG/rehearse.$n.log" || RH=fail   # it ran to the end
-        slow="$slow $n=$(sed -n 's/^section times://p' "$STG/rehearse.$n.log" | tr -d '\n')"
+        times="$times  section times $n:$(sed -n 's/^section times://p' "$STG/rehearse.$n.log" | tr -d '\n')
+"
     done
     nf=$(grep -c '^FAIL' "$STG/rehearse.log" || true); np=$(grep -c '^PASS' "$STG/rehearse.log" || true)
     [ "$nf" = 0 ] || RH=fail
     # the start path must also pass under the radio's own shell: no BusyBox 1.20.2 = not passed
     if [ -n "$RSHMISS" ]; then RH=fail; say "rehearsal: no $RSH (BusyBox 1.20.2, the radio's shell; scripts/build-all.sh bb120 builds it): the RSHELL runs are missing, so not passed"; fi
     { grep '^FAIL\|^######## group' "$STG/rehearse.log" | grep -v ', exit 0$' || true; } | sed 's/^/  /'
-    echo "  section times:$slow" | cut -c1-400
+    printf '%s' "$times"
     if [ -n "$FULL" ] && [ "$RH" = pass ]; then { sha256sum "$STG"/*.tar; echo "ALL REHEARSAL CHECKS PASSED"; } >> "$STG/rehearse.log"; fi
+    # stamps only for parts that passed under RSHELL (the flash job only with a native screen in the package)
+    if [ "$RH" = pass ] && [ -z "${RSERIAL:-}" ]; then
+        [ "$ON_net" != 1 ] || [ "$PH_net" = none ] || ! insel safestart || partrec net "$PH_net"
+        [ "$ON_early" != 1 ] || [ "$PH_early" = none ] || ! insel early || partrec early "$PH_early"
+        if [ "$ON_flash" = 1 ] && [ "$PH_flash" != none ] && insel wphones && tar -tf "$STG/$NAME" > "$STG/members.txt" 2>/dev/null \
+           && grep -qx wcp/ui/hmi.patch "$STG/members.txt"; then partrec flash "$PH_flash"; fi
+    fi
     say "rehearsal: $RH ($np PASS, $nf FAIL, ${#GN[@]} runs, $(( $(date +%s) - R0 )) s; log $STG/rehearse.log)"
 fi
 

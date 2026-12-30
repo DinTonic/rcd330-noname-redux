@@ -36,7 +36,7 @@
 # On flash (/opt/wcp) are only this script, boot.sh, busybox, the plug-in, fast/ with the start-up programs
 # uncompressed (checked and linked into our own RAM disk, /tmp/wcp/bin, at the start) and
 # wifi.tar.gz with the Wi-Fi driver, unpacked into the same folder in the background. The eject, the Bluetooth
-# firmware loader and wcp-racecalm are names of ui/hmiprep, one program for the four small tools (src/wcp-multi),
+# firmware loader, wcp-racecalm and wcp-btloop are names of ui/hmiprep, one program for the small tools (src/wcp-multi),
 # linked into RAM under their own names. Logs, flags and sockets are in the same RAM disk.
 M=${R}/opt/wcp
 B=$M/busybox
@@ -67,6 +67,7 @@ NMOPTS="$NMOPTS wcp-carname-off wcp-namelive-off"   # (kept switches read from $
 # the words that make a card a settings card: the settings files and the switches still acted on
 NMOWN="$NMOPTS wcp-off wcp-rescue wcp-nativeui-off wcp-stockhmi wcp-resetsettings wcp-settingspage wcp-settingspage-off"
 NMOWN="$NMOWN wcp-pagehook wcp-pagehook-off wcp-vwkbd wcp-vwkbd-off wcp-carname.txt wcp-oldname wcp-oldname-off wcp-noracecalm"
+NMOWN="$NMOWN wcp-btloopfix wcp-btloopfix-off wcp-nobtloop"
 NMGONE="wcp-normal wcp-test wcp-test.armed wcp-minutes.txt wcp-once wcp-listen wcp-nokey wcp-airplay.txt wcp-faststart"
 NMGONE="$NMGONE wcp-nativeui wcp-nativehmi wcp-ssh-key.pub wcp-nofeed wcp-hostapd-debug wcp-noboost wcp-nokeep wcp-bench"
 NMGONE="$NMGONE wcp-noearly wcp-nologpage wcp-btdrop wcp-nobtdrop wcp-noscreenfps wcp-noskipenc wcp-nobtnice wcp-noquickack"
@@ -120,17 +121,11 @@ plog() {
 # 63 s) had no GPU line and the display at 2. So: the GPU line with a count, or the display at 20 or more (backup), or
 # /tmp/wcp-hmi-up (the emulator's test kit: no GPU there).
 # /pss2/wcp/hmi = "<state> <boot> up=<s> <how>": start (the watcher's start), up (graphics seen), stuck (none by HMIT s;
-# taken back to up as soon as they come, however late), stuck2 (the same in the start right after a "stuck" one),
-# safe-start / safe-up / safe-stuck (in a safe start).
-# Safe start (only after two "stuck" starts in a row, record "stuck2"; each went off while hmi still showed
-# nothing, e.g. switched off after ~20 s of splash) -> this start runs stock: no bind (plug-in, connect_mgr
-# filter, CarPlay start in order), no race poller, no wireless. A safe start never makes the next one safe. A start cut
-# before HMIT s ("start") and a drive ("up") never trigger it, so a normal switch-off changes nothing. Cost: two starts
-# in a row woken with the screen off that go off again without the screen coming on (after HMIT s) make the next start
-# stock once.
+# taken back to up as soon as they come, however late). Logged only: nothing follows from a stuck start (a radio woken
+# with the screen off shows nothing either); the way back from a screen that stays dark is the card wcp-rescue.
 HMIF=$P2/hmi
 HMIT=${WHMIT:-18}
-HMID=; HMIST=; SAFE=; HMIWHY=; HMIPREV=
+HMID=; HMIST=; HMIWHY=
 hmigfx() {
     [ -f ${R}/tmp/wcp-hmi-up ] && { HMIWHY="/tmp/wcp-hmi-up"; return 0; }
     _hg=; _hd=
@@ -142,7 +137,40 @@ hmigfx() {
     return 1
 }
 # (no sync call: /pss2 is mounted "sync" on the radio, so the record is on flash when mv returns)
-hmiset() { mkdir -p $P2 2>/dev/null; echo "${SAFE:+safe-}$1 $ID8 up=$(upt) $2" > $HMIF.new 2>/dev/null && mv $HMIF.new $HMIF 2>/dev/null; }
+hmiset() { mkdir -p $P2 2>/dev/null; echo "$1 $ID8 up=$(upt) $2" > $HMIF.new 2>/dev/null && mv $HMIF.new $HMIF 2>/dev/null; }
+# (read only) a slow start: what every program is doing, into $NML/hmi-slow.txt (log page: radio/hmi-slow.txt; the
+# newest ~16 KiB kept). The core's split (idle and iowait apart), then per process: pid name state CPU-ticks wait
+# point; hmi's threads one by one.
+HMISN=0
+hmisnap() {
+    mkdir -p $NML 2>/dev/null || return 0
+    HMISN=$((HMISN + 1))
+    {
+        _cl=; { read -r _cl < ${R}/proc/stat; } 2>/dev/null; _la=; { read -r _la < ${R}/proc/loadavg; } 2>/dev/null
+        echo "== $ID8 up=$(upt) slow start, look $HMISN: $_cl | load $_la"
+        _hp=
+        for _d in ${R}/proc/[0-9]*; do
+            _s=; { read -r _s < $_d/stat; } 2>/dev/null; [ -n "$_s" ] || continue
+            set -- $_s; [ $# -ge 15 ] || continue
+            _w=; { read -r _w < $_d/wchan || :; } 2>/dev/null
+            [ "$2" = "(hmi)" ] && _hp=$_d
+            echo "$1 $2 $3 $((${14} + ${15})) ${_w:--}"
+        done
+        if [ -n "$_hp" ]; then
+            echo "-- hmi's threads: tid state CPU-ticks wait point"
+            for _d in $_hp/task/[0-9]*; do
+                _s=; { read -r _s < $_d/stat; } 2>/dev/null; set -- $_s; [ $# -ge 15 ] || continue
+                _w=; { read -r _w < $_d/wchan || :; } 2>/dev/null
+                echo "$1 $3 $((${14} + ${15})) ${_w:--}"
+            done
+        fi
+    } >> $NML/hmi-slow.txt 2>/dev/null
+    set -- $($B ls -ln $NML/hmi-slow.txt 2>/dev/null)
+    case "$5" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$5" -gt 24576 ] || return 0
+    $B tail -c 16384 $NML/hmi-slow.txt 2>/dev/null | $B tail -n +2 > $NML/hmi-slow.new 2>/dev/null && [ -s $NML/hmi-slow.new ] && mv $NML/hmi-slow.new $NML/hmi-slow.txt
+    rm -f $NML/hmi-slow.new
+}
 # one look (the watcher's background loop: every second until HMIT s, then every 3 s until they are seen, however late)
 hmiw() {
     [ -z "$HMID" ] || return 0
@@ -150,11 +178,15 @@ hmiw() {
     case "$_hu" in ''|*[!0-9]*) return 0 ;; esac
     if hmigfx; then
         HMID=up; hmiset up "$HMIWHY"
+        [ -z "$HMIST" ] || hmisnap
         cpusnap
         plog "hmi's graphics started (seen at up=$(upt): $HMIWHY)$([ -n "$HMIST" ] && echo "; after the stuck mark: a slow start, taken back"); the core idle since the watcher's start: $([ $((CPT - CPT0)) -gt 0 ] 2>/dev/null && echo "$(( (CPI - CPI0) * 100 / (CPT - CPT0) )) %" || echo "?")"
+    elif [ -n "$HMIST" ] && [ $HMISN = 1 ] && [ "$_hu" -ge $((HMIT + 15)) ]; then
+        hmisnap   # (a second look while it still waits)
     elif [ -z "$HMIST" ] && [ "$_hu" -ge $HMIT ]; then
-        HMIST=1; hmiset stuck${HMIPREV:+2} "no GPU line, display interrupts under 20"
-        plog "no sign of hmi's graphics by $HMIT s (no GPU line, display interrupts under 20): marked stuck$(if [ -n "$SAFE" ]; then echo " (in a safe start: the next start is normal all the same)"; elif [ -n "$HMIPREV" ]; then echo "; the second stuck start in a row (stuck2): the next start runs stock (safe start) unless they still come in this start (with the screen off, only once it is switched on)"; else echo "; one stuck start alone changes nothing: only a second one in a row makes the start after it stock (safe start)"; fi)"
+        HMIST=1; hmiset stuck "no GPU line, display interrupts under 20"
+        hmisnap
+        plog "no sign of hmi's graphics by $HMIT s (no GPU line, display interrupts under 20): marked stuck (logged only; the screen may be off)"
     fi
 }
 # the core's time since boot from /proc/stat's cpu line (built-ins): CPT all of it, CPI idle + iowait, in ticks;
@@ -345,7 +377,7 @@ hmicardfiles() {
 # first). Also turns the native screen off (/pss2/wcpui/nativeui removed) and leaves /pss2/wcpui/rescued
 # ("patch=<SHA-256 of the installed hmi.patch> ..."): an install of the same build keeps VW's hmi; a WCPFULL with
 # another hmi.patch clears it. Never restarts the radio, writes nothing else.
-RESCUE_PACK=std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
+RESCUE_PACK=std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar
 rescuecardfiles() {
     _rcd=${R}$1
     [ -f "$_rcd/wcp-rescue" ] || return 1
@@ -414,6 +446,43 @@ namecardfiles() {
     hist "$_nm"
     nmstat "$_ncd" "$ID8 up=$(upt): $_nm"
     return 0
+}
+# ---- the radio's own Bluetooth re-init loop: wcp-btloop (src/wcp-btloop, a name of ui/hmiprep) watches /opt/bt in
+# every normal-mode start and, after a failed chip set-up, changes one instruction in RAM so bt stops retrying.
+# BTLDEF: the default when /pss2/wcp/btloopfix says neither on nor off. Card wcp-btloopfix-off stores off,
+# wcp-btloopfix removes it (renamed .done; off wins); wcp-nobtloop: the tool stays off while that card is in.
+BTLDEF=on
+BTLF=$P2/btloopfix
+btlstate() { _bv=; { read -r _bv _r < $BTLF; } 2>/dev/null; case "$_bv" in on|off) echo "$_bv (stored)" ;; *) echo "$BTLDEF (default)" ;; esac; }
+btlcardfiles() {
+    _bcd=${R}$1
+    [ -f "$_bcd/wcp-btloopfix" ] || [ -f "$_bcd/wcp-btloopfix-off" ] || return 1
+    case ",$2," in *,rw,*) ;; *) mount -o remount,rw "$1" 2>/dev/null ;; esac
+    _bm=
+    if [ -f "$_bcd/wcp-btloopfix-off" ]; then
+        [ -f "$_bcd/wcp-btloopfix" ] && mv "$_bcd/wcp-btloopfix" "$_bcd/wcp-btloopfix.done" 2>/dev/null
+        if mv "$_bcd/wcp-btloopfix-off" "$_bcd/wcp-btloopfix-off.done" 2>/dev/null && [ ! -e "$_bcd/wcp-btloopfix-off" ]; then
+            mkdir -p $P2 2>/dev/null
+            echo "off by the card (wcp-btloopfix-off, boot $ID8 up=$(upt))" > $BTLF 2>/dev/null; sync
+            _bv=; { read -r _bv _r < $BTLF; } 2>/dev/null
+            if [ "$_bv" = off ]; then _bm="Bluetooth loop fix OFF (wcp-btloopfix-off, now .done): watch only, the radio's Bluetooth program stays as VW made it (a word changed in this start goes back within seconds). A card with wcp-btloopfix turns it on again"
+            else _bm="Bluetooth loop fix: /pss2/wcp/btloopfix could NOT be written"; fi
+        else _bm="wcp-btloopfix-off could not be renamed (card read-only or write-locked?): nothing changed"; fi
+    elif mv "$_bcd/wcp-btloopfix" "$_bcd/wcp-btloopfix.done" 2>/dev/null && [ ! -e "$_bcd/wcp-btloopfix" ]; then
+        rm -f $BTLF 2>/dev/null; sync
+        if [ ! -e $BTLF ]; then _bm="Bluetooth loop fix: the default again, $BTLDEF (wcp-btloopfix, now .done)"
+        else _bm="Bluetooth loop fix: /pss2/wcp/btloopfix could NOT be removed"; fi
+    else _bm="wcp-btloopfix could not be renamed (card read-only or write-locked?): nothing changed"; fi
+    hist "$_bm"
+    nmstat "$_bcd" "$ID8 up=$(upt): $_bm"
+    return 0
+}
+# the start's Bluetooth loop line in wcp-status.txt, once per start and card folder: when the fix is off, or when this
+# start had more than the "bt found" event (a failed round, a write, a verdict)
+btlstat() {
+    _bl=; [ -f $P2/btloop-history ] && _bl=$($B grep "^$ID8 " $P2/btloop-history 2>/dev/null | $B tail -n 2 | tr '\n' '|')
+    case "$(btlstate)" in off*) ;; *) [ "$($B grep -c "^$ID8 " $P2/btloop-history 2>/dev/null)" -gt 1 ] 2>/dev/null || return 0 ;; esac
+    nmstat "$1" "$ID8 up=$(upt): Bluetooth loop fix: $(btlstate)${_bl:+ | $_bl}"
 }
 # the native screen's page hook and VW's keyboard for the car name, each ON by default and not yet proven on
 # the car: the off file /pss2/wcpui/<file> is written by the card wcp-<name>-off and removed by wcp-<name> (act once
@@ -678,7 +747,7 @@ hmistat() {
     nmstat "$1" "$ID8 up=$(upt): $(hmistate)${_hl:+ | $_hl}"
     # VW's hmi could not be rebuilt in this start: said plainly, with the way out
     _hri=$($B grep "^$ID8 .*restore impossible" $UI/hmi-history 2>/dev/null | $B tail -n 1)
-    [ -z "$_hri" ] || nmstat "$1" "!! NATIVE SCREEN: RESTORE IMPOSSIBLE in this start: the changed hmi runs; VW's own hmi could not be rebuilt (${_hri#*start: restore impossible: }). Tried again at every start. Way out: flash VW's 5614 update or the WCPFULL stick (Setup held 5-6 s > Update software; if the screen stays black: a card with an empty file wcp-rescue, then the two knobs)"
+    [ -z "$_hri" ] || nmstat "$1" "!! NATIVE SCREEN: RESTORE IMPOSSIBLE in this start: the changed hmi runs; VW's own hmi could not be rebuilt (${_hri#*start: restore impossible: }). Tried again at every start. Way out: flash VW's 5624 update or the WCPFULL stick (Setup held 5-6 s > Update software; if the screen stays black: a card with an empty file wcp-rescue, then the two knobs)"
 }
 ID=$(cat ${R}/proc/sys/kernel/random/boot_id 2>/dev/null)
 # a boot id as the logs show it: its first 8 characters, or what else the text is
@@ -686,14 +755,14 @@ bid() { case "$1" in '') echo "empty" ;; *[!0-9a-f-]*) echo "not-an-id(${#1}b)" 
 mk() { if [ "$1" = - ]; then echo none; else bid "$1"; fi; }
 ID8=$(bid "$ID")
 upt() { _u=; read _u _r < ${R}/proc/uptime; echo "${_u:-?}"; }
-# ---- per-radio names: Bluetooth/iAP2/AirPlay "RCD 330 Air XXXX", Wi-Fi "RCD330-Air-XXXX".
+# ---- per-radio names: Bluetooth/iAP2/AirPlay and Wi-Fi "RCD 330 Air XXXX" (Wi-Fi: ssidset).
 # XXXX = the first 4 hex characters (upper case) of SHA-256("rcd330-air " + the CPU's Serial line of /proc/cpuinfo),
 # stored once in /pss2/wcp/car-code (later starts only read that file); no usable serial (none, all zeros): 4 random hex
 # characters (the kernel's random uuid), stored the same way. The serial itself is never logged. /pss2/wcp/oldname
 # (card wcp-oldname, once from any card; wcp-oldname-off removes it; a flash keeps it): the earlier fixed names (RCD330 AIR,
 # RCD330-TEST).
 CARF=$P2/car-code
-CARCODE=; CARSRC=; CARNAME=; SSID=; OLDNAME=
+CARCODE=; CARSRC=; CARNAME=; CARNAMESRC=; SSID=; SSIDSRC=; SSIDLOG=; OLDNAME=
 carcode() {
     _cc=; _cs=; { read -r _cc _cs < $CARF; } 2>/dev/null
     case "$_cs" in serial|random) _cs="$_cs, stored" ;; *) _cs=stored ;; esac
@@ -712,30 +781,59 @@ carcode() {
     return 0
 }
 OLDF=$P2/oldname
-carnames() {
+carnames() { # CARNAMESRC: where these default names come from
     OLDNAME=; [ -f $OLDF ] && OLDNAME=1
     if [ -n "$OLDNAME" ] || [ -z "$CARCODE" ]; then CARNAME="RCD330 AIR"; SSID=RCD330-TEST
-    else CARNAME="RCD 330 Air $CARCODE"; SSID="RCD330-Air-$CARCODE"; fi
+        CARNAMESRC="old names: $([ -n "$OLDNAME" ] && echo wcp-oldname || echo 'no car code')"
+    else CARNAME="RCD 330 Air $CARCODE"; SSID=$CARNAME; CARNAMESRC="car code $CARCODE: $CARSRC"; fi
+    SSIDSRC=$CARNAMESRC
 }
 carcode; carnames
 # ---- the car's own name for Bluetooth + CarPlay, set in our Settings page and kept in
 # $P2/carname (UTF-8; separate from the radio's own Bluetooth name, which is never read). wcpd reads it (carname.rs):
 # the dongle's Bluetooth name follows it live, the CarPlay name at the next connection; missing, empty or not UTF-8 =
-# the names above. The Wi-Fi name (SSID) never changes. wcp-oldname or card wcp-carname-off: not used; card
-# wcp-namelive-off: a Bluetooth rename waits until no iPhone is connected. carname_env: its ap.env lines (in wenv).
+# the names above. The Wi-Fi name (SSID) follows it at the next start of the dongle's programs (ssidset).
+# wcp-oldname or card wcp-carname-off: not used; card wcp-namelive-off: a Bluetooth rename waits until no iPhone is
+# connected. carname_env: its ap.env lines (in wenv).
 # carnow: CARNOW = the stored name (the screen shows a new name at once, also while wcpd does not run), else the
-# name wcpd uses now (its /tmp/run/wcp/carname), else CARNAME (wcpd not started since the start).
+# name wcpd uses now (its /tmp/run/wcp/carname), else CARNAME (wcpd not started since the start); CARNOWSRC says which.
 carname_env() {
     [ -n "$OLDNAME" ] || [ -f "$C/wcp-carname-off" ] || echo "WCP_NAME_FILE=$P2/carname"
     [ -f "$C/wcp-namelive-off" ] && echo WCP_NAME_LIVE=0
     return 0
 }
-CARNOW=
+CARNOW=; CARNOWSRC=
 carnow() {
-    CARNOW=
+    CARNOW=; CARNOWSRC="stored car name"
     [ -n "$OLDNAME" ] || [ -f "$C/wcp-carname-off" ] || { read -r CARNOW < $P2/carname; } 2>/dev/null
-    [ -n "$CARNOW" ] || { read -r CARNOW < ${R}/tmp/run/wcp/carname; } 2>/dev/null
-    [ -n "$CARNOW" ] || CARNOW=$CARNAME
+    [ -n "$CARNOW" ] || { CARNOWSRC="wcpd's name now"; read -r CARNOW < ${R}/tmp/run/wcp/carname; } 2>/dev/null
+    [ -n "$CARNOW" ] || { CARNOW=$CARNAME; CARNOWSRC="default ($CARNAMESRC)"; }
+}
+# the car name as a Wi-Fi name: A-Z a-z 0-9, space and - kept, every other character dropped, spaces joined, none at
+# the ends, at most 32 bytes; nothing left = $2
+ssidof() {
+    _si=$1; _so=; _sp=; _tb=$(printf '\t')
+    while [ -n "$_si" ]; do
+        _sr=${_si#?}; [ "$_sr" != "$_si" ] || break; _sc=${_si%"$_sr"}; _si=$_sr
+        case "$_sc" in
+            [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-])
+                _sn="$_so${_sp:+ }$_sc"; [ ${#_sn} -le 32 ] || break; _so=$_sn; _sp= ;;
+            ' '|"$_tb") [ -z "$_so" ] || _sp=1 ;;
+        esac
+    done
+    echo "${_so:-$2}"
+}
+# SSID from the stored car name (same gate as carname_env; longer than 255 bytes = the default). Called only where hostapd and wcpd both start next (the
+# start, dongle_up), so both get the same name and no running session is touched. $1 = log: say a change.
+ssidset() {
+    [ -z "$OLDNAME" ] || return 0
+    _ssx=$SSID; _ssw=; _ssd=$CARNAME; [ -n "$CARCODE" ] || _ssd=RCD330-TEST
+    [ -f "$C/wcp-carname-off" ] || { IFS= read -r _ssw < $P2/carname; } 2>/dev/null
+    [ ${#_ssw} -le 255 ] || _ssw=
+    SSID=$(ssidof "$_ssw" "$_ssd")
+    SSIDSRC="stored car name"; [ "$SSID" != "$_ssd" ] || SSIDSRC="default ($CARNAMESRC)"
+    [ "${1:-}" != log ] || [ "$SSID" = "$_ssx" ] || say "  Wi-Fi name now $SSID (from the car name)"
+    return 0
 }
 # Free RAM: MemFree + Cached from /proc/meminfo, in KiB (this kernel has no MemAvailable). Unreadable counts as 0.
 memfree() {
@@ -809,7 +907,7 @@ hist() {
 # The two lines after_install.sh adds to launch.sh, exactly (counted in the logs):
 L1='[ -f /pss2/wcp/bind-next-boot ] && [ -f /opt/wcp/boot.sh ] && /bin/sh /opt/wcp/boot.sh </dev/null >/dev/null 2>&1 &'
 L2='[ -f /opt/wcp/run.sh ] && /bin/sh /opt/wcp/run.sh </dev/null >/dev/null 2>&1 &'
-# the version mark System information shows (CUSTM_PQ of /pss1/stdplus.ini, e.g. 5614-Wnnn: WCPFULL's build number)
+# the version mark System information shows (CUSTM_PQ of /pss1/stdplus.ini, e.g. 5624; older builds wrote <software>-Wnnn)
 # /pss2/wcp (pairing keys, SSH keys; it has been seen deleted on a radio): present or not, files up to 2 levels, top names
 pss2w() {
     [ -d ${R}/pss2/wcp ] || { echo "missing"; return; }
@@ -1394,7 +1492,7 @@ h0s() { _hu=; read _hu _hx < ${R}/proc/uptime; say "== H0 ${_hu:-?} $*"; }
 h0cpu() { cpusnap; H0C="$H0C $1=$CPT/$CPI"; [ -z "$H0CT" ] || H0C="$H0C (busy $(( (CPT - H0CT - CPI + H0CI) * 100 / (CPT - H0CT + (CPT == H0CT)) ))% since the last)"; H0CT=$CPT; H0CI=$CPI; }   # (cpusnap: all ticks/idle+iowait)
 H0C=; H0CT=; H0CI=
 # ---- the early dongle start: "run.sh early", started by the watcher in the
-# background right after its root write window, in normal mode with the dongle on USB (not in a safe start, not with
+# background right after its root write window, in normal mode with the dongle on USB (not with
 # wcp-earlydongle-off stored). It loads the drivers, brings wlan0 up and loads the Bluetooth
 # firmware while the handler sets itself up; the handler then finds them ready. Every file is checked exactly as the
 # handler checks it (fcheck, arch_bg above: the same functions, in its own folder /tmp/wcp/early, so nothing of the
@@ -1485,10 +1583,10 @@ emain() {
     eend ok
 }
 # the watcher, right after its root write window: the early dongle start in the background, only in normal mode with the
-# dongle on USB now (none = nothing: a later dongle takes the handler's path), not in a safe start, not with
+# dongle on USB now (none = nothing: a later dongle takes the handler's path), not with
 # wcp-earlydongle-off stored (the way back: the handler alone starts the dongle)
 estart() {
-    [ -n "$NM" ] && [ -z "$SAFE" ] || return 0
+    [ -n "$NM" ] || return 0
     [ -f $NMO/wcp-earlydongle-off ] && { ESTW="off (wcp-earlydongle-off)"; return 0; }
     nmon && nmdongle || return 0
     _m=; while read _d _mp _t _r; do [ "$_mp" = "$T" ] && [ "$_t" = tmpfs ] && _m=1; done < ${R}/proc/mounts
@@ -1518,29 +1616,17 @@ if [ "$1" != normal ]; then
     # This boot's start: the plug-in bound first (boot.sh, before the radio starts carplayd, about 5 s later), then one
     # write window on the root file system: the history lines, last-boot, the end of the window.
     BIND=; MSG=; U0=$(upt); R0=$(rootopt)
-    # the previous start's hmi record (/pss2/wcp/hmi, see hmiw): "stuck2" -> this start is a safe start (stock);
-    # a single "stuck" only makes a second one in this start "stuck2"
+    # the previous start's hmi record (/pss2/wcp/hmi, see hmiw): logged only
     _hp=; _hi=; _hr=; { read -r _hp _hi _hr < $HMIF; } 2>/dev/null
-    # ("stuck" is written at HMIT s without a sign of hmi's graphics and taken back as soon as they come, so only a start
-    #  that went off while hmi still showed nothing leaves it (e.g. switched off after ~20 s of splash). A start cut
-    #  before HMIT s leaves "start" and changes nothing; a drive leaves "up", so a normal switch-off never triggers it.)
     # (only where /pss2/wcp is in use, as on every radio with WCPFULL installed: the test kit's plain starts keep none)
     if [ ! -d $P2 ]; then HMID=off
-    elif [ "$_hi" = "$ID8" ]; then
-        case "$_hp" in safe-*) SAFE=1 ;; esac; HMID=seen
-    else
-        # a safe start only after 2 "stuck" starts in a row ("stuck2"): one start woken with
-        # the screen off that goes off dark after HMIT s does not cost the next drive its wireless. After a single
-        # real hang the next start is a normal one again.
-        case "$_hp" in stuck2) SAFE=1 ;; stuck) HMIPREV=1 ;; esac
-        hmiset start "watcher pid $$"; HMILOG=1   # (its log lines after the bind: the bind comes first)
+    elif [ "$_hi" = "$ID8" ]; then HMID=seen
+    else hmiset start "watcher pid $$"; HMILOG=1   # (its log lines after the bind: the bind comes first)
     fi
     # normal mode: the bind, every start (no fail-safe counter; normal mode never turns itself off; on unless
     # /pss2/wcp/mode says off)
     NM=; NMOFF=; NMRAN=
-    if [ -n "$SAFE" ]; then
-        MSG="safe start (hmi showed no graphics in the previous start, $_hi): nothing bound, no wireless in this start; normal again from the next start"
-    elif nmon; then
+    if nmon; then
         NM=1; BIND=1
         sh $M/boot.sh bind < /dev/null > /dev/null 2>&1
         _t0b=$(upt)
@@ -1554,7 +1640,6 @@ if [ "$1" != normal ]; then
     rm -f $P2/normal-starts 2>/dev/null   # (an older build's fail-safe counter)
     if [ -n "${HMILOG:-}" ]; then
         plog "radio's paired-device list: $(btplist); previous start's hmi: ${_hp:-no record}${_hi:+ ($_hi $_hr)}"
-        [ -z "$SAFE" ] || plog "SAFE START: hmi showed no graphics in the previous start ($_hp $_hi $_hr): this start runs stock (no plug-in, no connect_mgr filter, no CarPlay start in order, no wireless); the next start is normal again"
     fi
     HUP=$U0; hline "start: $(mark); watcher pid $$; launch.sh $(lines); free RAM $(memfree) KiB; root $R0; /pss2/wcp $(pss2w)"; HUP=
     if wopen; then
@@ -1579,7 +1664,7 @@ if [ "$1" != normal ]; then
     # (off the radio, R set: only with WRACE=1, the rehearsal's own checks)
     # hmi's graphics watched once a second in the background (the handler runs inside this loop for the whole drive)
     { [ -z "$R" ] || [ "${WHMIW:-}" = 1 ]; } && ( while [ -z "$HMID" ]; do hmiw; [ -n "$HMID" ] && break; if [ -z "$HMIST" ]; then sleep 1; else sleep 3; fi; done ) < /dev/null > /dev/null 2>&1 &
-    rup; [ -z "$SAFE" ] && [ $RU -lt 9000 ] && [ ! -f $RACEF ] && { [ -z "$R" ] || [ "${WRACE:-}" = 1 ]; } && { racew < /dev/null > /dev/null 2>&1 & }
+    rup; [ $RU -lt 9000 ] && [ ! -f $RACEF ] && { [ -z "$R" ] || [ "${WRACE:-}" = 1 ]; } && { racew < /dev/null > /dev/null 2>&1 & }
     # the SD card's watcher (the radio's race_daemon, ~5 % CPU while a card is in) polls once a second instead of
     # ten times: wcp-racecalm (src/wcp-racecalm) changes its running copies only, after checking every word around the
     # change; normal mode, once per start, in the background (wcp-racecalm itself still honours a card file
@@ -1587,7 +1672,12 @@ if [ "$1" != normal ]; then
     # wcp-racecalm is a name of ui/hmiprep (wcp-multi, src/wcp-multi): run through a link of that name in RAM
     # (our RAM disk, or the radio's /tmp without one)
     _rcl=$T/wcp-racecalm; [ -d $T ] || _rcl=${R}/tmp/wcp-racecalm
-    [ -n "$NM" ] && [ -z "$SAFE" ] && [ -z "$R" ] && [ -x $M/ui/hmiprep ] && ln -sf $M/ui/hmiprep $_rcl 2>/dev/null && { _rc=$($_rcl --wait 30 --state $T/racecalm.done 2>&1); plog "race_daemon: $(echo $_rc)"; } < /dev/null > /dev/null 2>&1 &
+    [ -n "$NM" ] && [ -z "$R" ] && [ -x $M/ui/hmiprep ] && ln -sf $M/ui/hmiprep $_rcl 2>/dev/null && { _rc=$($_rcl --wait 30 --state $T/racecalm.done 2>&1); plog "race_daemon: $(echo $_rc)"; } < /dev/null > /dev/null 2>&1 &
+    # the radio's own Bluetooth re-init loop (see btlcardfiles): wcp-btloop, a name of ui/hmiprep linked in RAM like
+    # wcp-racecalm; normal mode, once per start (its lock), in the background (nice 10; looks for bt up to 600 s of
+    # uptime, then watches it until it ends).
+    _bll=$T/wcp-btloop; _blg=$T/btloop.log; [ -d $T ] || { _bll=${R}/tmp/wcp-btloop; _blg=${R}/tmp/wcp-btloop.log; }
+    [ -n "$NM" ] && [ -z "$R" ] && [ -x $M/ui/hmiprep ] && ln -sf $M/ui/hmiprep $_bll 2>/dev/null && ( exec $_bll --default $BTLDEF --switch $BTLF --log $_blg --summary $NML/summary.txt --hist $P2/btloop-history --state $P2/btloop-state --lock ${R}/tmp/wcp-btloop.lock ) < /dev/null > /dev/null 2>&1 &
     # no power-mode logger (a VMF group-12 listener from ~7 s was a suspect of the splash hang)
     # The cards (cable CarPlay audio cuts every ~10 s with a card in were seen and are under investigation): a
     # card's files are looked at only at the watcher's start, when the SD card lines of /proc/mounts change (device,
@@ -1684,6 +1774,7 @@ pending=restart"
                 rescuecardfiles "$mp" "$opts" && O="$O(rescue: see wcp-rescue.txt)"   # VW's updater at the next start
                 hmicardfiles "$mp" "$opts" && O="$O(native screen: $(hmion && echo on || echo off))"   # (VW's hmi changed on flash)
                 namecardfiles "$mp" "$opts" && O="$O(names: $([ -f $OLDF ] && echo old || echo own))"
+                btlcardfiles "$mp" "$opts" && O="$O(Bluetooth loop fix: $(btlstate))"   # wcp-btloopfix / -off
                 linkcardfiles "$mp" "$opts" && O="$O(link switches: $(cd $UI 2>/dev/null && ls pagehookoff vwkbdoff 2>/dev/null | tr '\n' ' '))"
                 spcardfiles "$mp" "$opts" && O="$O(settings page: $([ -e $UI/settingspage-off ] && echo off || echo on))"
                 cncardfile "$mp" "$opts" && O="$O(car name card)"   # wcp-carname.txt
@@ -1906,6 +1997,7 @@ CPLIST="result:result boot:boot bind:wcpbind plugin:devplugin pairing:wcpd trans
 # the CPU monitor of wireless sessions (smon). The copied sizes are kept per RAM log name (CPSZ_<name>)
 CPLIST="$CPLIST cpu:cpu"
 CPLIST="$CPLIST native:native"   # the native screen's start line and the link's stats
+CPLIST="$CPLIST btloop:btloop"   # wcp-btloop's log (the radio's own Bluetooth: the watch, any change, the verdict)
 # a file's inode number (busybox ls -i pads it with leading blanks: "   5711 name", so ${x%% *} would be empty)
 inode() { set -- $($B ls -i "$1" 2>/dev/null); echo "$1"; }
 # carplayd (the radio's own CarPlay program: it decodes our screen frames) at nice -5, all its threads, while a
@@ -2259,7 +2351,7 @@ nativeline() {
     _nl=$($B grep "^$ID8 .*start: " $UI/hmi-history 2>/dev/null | $B tail -n 1)
     case "$_nl" in
         '') return 0 ;;
-        *"restore impossible"*) NATIVE=link; _nw="changed hmi: RESTORE IMPOSSIBLE (VW's bytes cannot be rebuilt: flash VW's 5614 update; card wcp-rescue if the screen stays black)"
+        *"restore impossible"*) NATIVE=link; _nw="changed hmi: RESTORE IMPOSSIBLE (VW's bytes cannot be rebuilt: flash VW's 5624 update; card wcp-rescue if the screen stays black)"
             say "!! native screen: restore impossible: ${_nl#*start: }" ;;
         *"(patched) from flash although"*) NATIVE=link; _nw="changed hmi (VW's wanted, its RAM copy was late; the next start tries again)" ;;
         *"(patched)"*) NATIVE=link; _nw="changed hmi from flash (link$($B grep -q 'var=left-out' ${R}/opt/wcpui/hmi.rec 2>/dev/null && echo '; Phones list off: wcp-list-off'))" ;;
@@ -2301,7 +2393,7 @@ linkring() {
     case "$_rh" in ''|*[!0-9]*) return 0 ;; esac   # only a number reaches the arithmetic below
     if [ -z "$LRP" ]; then
         LRP=1; LRH=0
-        echo "link events legend: 1 state (16*state + why; running: 16*3 + 2*texts ok + list on), 2 screen (1 App-Connect, 2 with a phone), 3 view (1 list, 2 Add phone, 3 Forget?, 4 Wireless, 5 Add phone not possible now), 4 view shown as text (refused pop-up; same numbers), 5 hmi pop-up shown (kind + 1), 6 kinds given up (bits), 7 heartbeat add=, 8 cable phone (1 iPhone, 2 Android), 9 wcpd answers, 10 list state, 11 own pop-up item (link.h pn_item; 0 none), 12 action (0 select 1 forget 2 pair 3 pair-cancel 4 connect 5 wireless-on 6 -off 7 -restart 8 -pause), 13 bar button released (1 Phones, 2 Wireless), 14 frame request: its value stopped following (failures so far; 0 = following again), 15 page change seen by the draw hook (16*screen + its writes), 16 a bar label was not white before our write (1 A-Wireless/P-Phones, 2 P-Wireless), 17 that colour's bytes A R G B (four events after 16)" >> $T/native.log 2>/dev/null
+        echo "link events legend: 1 state (16*state + why; running: 16*3 + 2*texts ok + list on), 2 screen (1 App-Connect, 2 with a phone), 3 view (1 list, 2 Add phone, 3 Forget?, 4 Wireless, 5 Add phone not possible now), 4 view shown as text (refused pop-up; same numbers), 5 hmi pop-up shown (kind + 1), 6 kinds given up (bits), 7 heartbeat add=, 8 cable phone (1 iPhone, 2 Android), 9 wcpd answers, 10 list state, 11 own pop-up item (link.h pn_item; 0 none), 12 action (0 select 1 forget 2 pair 3 pair-cancel 4 connect 5 wireless-on 6 -off 7 -restart 8 -pause), 13 bar button released (1 Phones, 2 Wireless), 14 frame request: its value stopped following (failures so far; 0 = following again), 15 page change seen by the draw hook (16*screen + its writes), 16 a bar label was not white before our write (1 A-Wireless/P-Phones, 2 P-Wireless), 17 that colour's bytes A R G B (four events after 16), 18 car name keyboard (16*counter + its count; counter 4 our name filled in, 5 VW's own text)" >> $T/native.log 2>/dev/null
     fi
     [ "$_rh" -ge "$LRH" ] 2>/dev/null || LRH=0
     [ $((_rh - LRH)) -le 30 ] || { echo "up=$(upt) link events: $((_rh - LRH - 30)) lost (more than 30 in a round)" >> $T/native.log 2>/dev/null; LRH=$((_rh - 30)); }
@@ -2310,9 +2402,22 @@ linkring() {
         eval "_rw=\${$((LRH % 30 + 1))}"
         case "$_rw" in ''|*[!0-9]*) _rw=0 ;; esac
         _rl="$_rl +$((_rw >> 16))s:$((_rw >> 8 & 255)).$((_rw & 255))"
+        [ $((_rw >> 8 & 255)) != 18 ] || kbdfill $((_rw >> 4 & 15))
         LRH=$((LRH + 1))
     done
     [ -z "$_rl" ] || echo "up=$(upt) link events:$_rl" >> $T/native.log 2>/dev/null
+}
+# the car name keyboard's start text (link kbd.c: counter 4 = ours, from carname= in the status file, its first 20
+# characters; 5 = VW's own text), into native.log once per change of text or source
+KBDLOG=
+kbdfill() {
+    case "$1" in
+        4) carnow; _kf="our car name '$CARNOW' ($CARNOWSRC; at most its first 20 characters)" ;;
+        5) _kf="VW's own text (VW opened its keyboard: stock)" ;;
+        *) return 0 ;;
+    esac
+    [ "$KBDLOG" != "$_kf" ] || return 0
+    KBDLOG=$_kf; echo "up=$(upt) name out: keyboard prefill: $_kf" >> $T/native.log 2>/dev/null
 }
 # the link inert or hung in a start hmiprep judged good = our buttons drawn but
 # dead, our text slots empty, and nothing noticed it. Judged from the stats words linkstats reads anyway (nothing runs
@@ -2517,6 +2622,7 @@ nmcard() {
         rescuecardfiles "$NCARD" "$NCARDOPTS"  # wcp-rescue: VW's updater at the next start
         hmicardfiles "$NCARD" "$NCARDOPTS"     # wcp-nativeui-off / wcp-stockhmi (VW's hmi back from the next start)
         namecardfiles "$NCARD" "$NCARDOPTS"    # wcp-oldname / wcp-oldname-off
+        btlcardfiles "$NCARD" "$NCARDOPTS"     # wcp-btloopfix / wcp-btloopfix-off
         linkcardfiles "$NCARD" "$NCARDOPTS"    # wcp-pagehook / wcp-vwkbd (+ -off)
         spcardfiles "$NCARD" "$NCARDOPTS"      # wcp-settingspage / -off, wcp-resetsettings
         cncardfile "$NCARD" "$NCARDOPTS"       # wcp-carname.txt
@@ -2524,6 +2630,7 @@ nmcard() {
         # (one-shot words already renamed .done above do not make the card a settings card on one path only)
         nmcardfiles "$_cd" "$_co"
         hmistat "${R}$NCARD"
+        btlstat "${R}$NCARD"
     fi
     [ -n "$CL" ] || return 1
     # the cap, every 20th copy (about 10 minutes)
@@ -2913,6 +3020,7 @@ btw_start
 h0s "btw started"
 # a bt priority an earlier handler of this start left lowered (killed): back first
 _bf=$(btfix) && say "== $(upt) the radio's Bluetooth was still lowered by an earlier run of this script: $_bf"
+ssidset
 if [ -n "$PASS" ]; then
     say "Wi-Fi $SSID password: $PASS ($PASSFROM)"
 else
@@ -3097,13 +3205,19 @@ esac
 # access point is always the fastest one (beacon 25 TU, DTIM 1, U-APSD), with its fallbacks (a refused hostapd tries
 # once more without them, an iPhone that never joins drops them), the driver's receive batching (driver patch 13) and
 # wlan0 up early, apart from the Bluetooth firmware load.
-APSEC=wpa2; APNARROW=; RXAGG=; APUAPSD=1; APBEACON=25; APDTIM=1; CH5=44
-# (OFF by default) "keepawake" = in a wireless session wcpd sends the iPhone one
+# The first try is the CarPlay profile (APCP, as the commercial dongles: 20 MHz, no U-APSD, Apple's element with the
+# name, maker and model, Interworking in the association answer); "wide" = 80 MHz first instead. An iPhone that never
+# joins it turns it off until the next WCPFULL flash ($P2/ap-nocp).
+APSEC=wpa2; APNARROW=; RXAGG=; APUAPSD=1; APBEACON=25; APDTIM=1; CH5=44; APCP=1
+# (ON by default) keep-awake: in a wireless session wcpd sends the iPhone one
 # small IPv6 packet (ICMPv6 echo) every 20 ms while its screen is quiet (none while video flows, none after 60 s of
-# quiet), to test whether the late first frame after a quiet spell is its Wi-Fi power save; "keepawake<ms>" (5-1000)
+# quiet), against a late first frame after a quiet spell; "nokeepawake" = off; "keepawake<ms>" (5-1000)
 # another interval; "keepawakesilent" packets it does not answer (IPv6 next header 59); "keepawakevo" in the voice
 # queue instead of the video one. Three values, so the word order does not matter; WCP_KEEPAWAKE in ap.env for wcpd.
-KAMS=; KASIL=; KAVO=
+KAMS=20; KASIL=; KAVO=; KAOFF=
+# (ON by default) the WMM rules the iPhone follows for normal data, where its video goes: shorter backoff (CWmin 7,
+# CWmax 63) and a 3 ms send window, so a frame goes out in one turn on the air; "nowmmvideo" = hostapd's defaults.
+APWMM=1
 APEARLY=1; APPAR=
 if [ -f "$C/wcp-ap.txt" ]; then
     while IFS= read -r _a || [ -n "$_a" ]; do
@@ -3112,6 +3226,9 @@ if [ -f "$C/wcp-ap.txt" ]; then
             '') ;;   # (the settings page appends its word after a newline)
             open) APSEC=open; say "== access point OPEN, no password (wcp-ap.txt): a diagnostic, Wi-Fi details for CarPlay will not match" ;;
             narrow) APNARROW="wcp-ap.txt"; say "== access point: no 80 MHz try (wcp-ap.txt narrow): 20 MHz only" ;;
+            wide) APCP=; say "== access point: 80 MHz first, no CarPlay profile (wcp-ap.txt wide)" ;;
+            nokeepawake) KAOFF=1; say "== keep-awake off (wcp-ap.txt nokeepawake)" ;;
+            nowmmvideo) APWMM=; say "== access point: the standard WMM rules for normal data (wcp-ap.txt nowmmvideo)" ;;
             nobatch|uapsd|beacon50|fastwake|nodongle|nouapsd|beacon100|nofastwake|dtim1|dongle|noearlyup|apparallel) say "== wcp-ap.txt: \"$_a\" is no longer used: ignored" ;;
             ch44) CH5=44; say "== access point: 5 GHz channel 44 (wcp-ap.txt ch44: the default, nothing changed)" ;;
             ch36) CH5=36; say "== access point: 5 GHz channel 36 instead of 44, the same 80 MHz block (wcp-ap.txt ch36)" ;;
@@ -3126,10 +3243,14 @@ if [ -f "$C/wcp-ap.txt" ]; then
                        else say "== wcp-ap.txt: \"$_a\": keep-awake takes 5 to 1000 ms: ignored"; fi ;;
                 esac ;;
             '') ;;
-            *) say "== wcp-ap.txt: \"$_a\" is not known (only \"open\", \"narrow\", \"ch36\", \"ch40\", \"ch44\", \"ch48\", \"keepawake\", \"keepawake<ms>\", \"keepawakesilent\" or \"keepawakevo\"): ignored" ;;
+            *) say "== wcp-ap.txt: \"$_a\" is not known (only \"open\", \"narrow\", \"wide\", \"ch36\", \"ch40\", \"ch44\", \"ch48\", \"keepawake\", \"keepawake<ms>\", \"keepawakesilent\", \"keepawakevo\", \"nokeepawake\" or \"nowmmvideo\"): ignored" ;;
         esac
     done < "$C/wcp-ap.txt"
 fi
+[ -z "$KAOFF" ] || KAMS=
+[ -z "$KAMS" ] || say "== keep-awake on: every $KAMS ms while the iPhone's screen is quiet (wcp-ap.txt nokeepawake turns it off)"
+[ -z "$APWMM" ] || say "== access point: WMM for normal data: backoff 7-63 slots, 3 ms send window (wcp-ap.txt nowmmvideo turns it off)"
+[ -z "$APCP" ] || [ ! -f $P2/ap-nocp ] || { APCP=; say "== access point: no CarPlay profile (an earlier start: the iPhone did not join it; a WCPFULL flash tries it again)"; }
 # (wcp-noboost, wcp-nodeeplog, wcp-nobtnice, wcp-noquickack, wcp-nohitchlog, wcp-nobtspy, wcp-nonetwatch and
 # wcp-noneigh are not read: carplayd's boost, the per-second CPU monitor, bt at nice 19, TCP quick ACK, the per-hitch log, the bt
 # spy, the safety net and the neighbour entries always on, as they run on the car)
@@ -3310,8 +3431,8 @@ wtick() { # $1 = seconds since the last call; built-ins only, except when someth
 }
 # ---- dongle replug (without it, after a replug nothing comes back: hostapd flaps on the new wlan0 and the new
 # hci0 has no firmware). The dongle pulled out during the test stops what runs on it: wcpd (a wireless session ends
-# cleanly, as at the test's end), hostapd and udhcpd. Once it is back (wlan0 and hci0 both there for 2 s;
-# only one of them: after 12 s) the same start as at the test's start runs again (dongle_up): Bluetooth
+# cleanly, as at the test's end), hostapd and udhcpd. Once it is back (wlan0 and hci0 both there and the same 1 s
+# later; only one of them: after 12 s) the same start as at the test's start runs again (dongle_up): Bluetooth
 # firmware, access point, address server, wcpd (which reads its pairing from /pss2/wcp and calls the known phone
 # itself). A dongle plugged in only during the test (none at its start) is started the same way. The drivers stay
 # loaded (never rmmod); the driver CD (cdscan) and connect_mgr's view of the dongle (wcpcm, by its ID) need nothing
@@ -3345,10 +3466,9 @@ replug() { # $1 = seconds since the last call
         return 0
     fi
     if [ "$DNOW" != "$RLAST" ]; then
-        # one interface there, now both (the driver finished its second one): one 1 s
-        # re-check here instead of a tick plus the 2 s window; nn -> yy in one step keeps the full window
+        # both there now: one 1 s re-check here instead of further ticks
         case "${RLAST%%:*}:${DNOW%%:*}" in
-            yn:yy|ny:yy) _dn=$DNOW; sleep 1; dnow; RLAST=$DNOW; RSEEN=0; [ "$DNOW" = "$_dn" ] || return 0; RSEEN=2 ;;
+            yn:yy|ny:yy|nn:yy) _dn=$DNOW; sleep 1; dnow; RLAST=$DNOW; RSEEN=0; [ "$DNOW" = "$_dn" ] || return 0; RSEEN=2 ;;
             *) RLAST=$DNOW; RSEEN=0; return 0 ;;
         esac
     fi
@@ -3371,13 +3491,15 @@ replug() { # $1 = seconds since the last call
     fi
     RN=$((RN + 1)); DGONE=; DUP=1; DHAVE=$DNOW
     dongle_up "dongle there (wlan0 $_da, hci0 $_db): start $RN of $RMAX in this test"
-    status "$ID8 up=$(upt): dongle back (start $RN of $RMAX): Wi-Fi access point $([ -n "$DHCP" ] && echo "up (channel ${CHANNEL:-?})" || echo "NOT up"), Bluetooth $([ -n "$BT" ] && echo "starting ($CARNAME; a next line says when it is visible)" || echo "NOT on")$([ "$BTFW" = 0 ] || echo ", but its firmware FAILED (exit $BTFW)")"
+    carnow
+    status "$ID8 up=$(upt): dongle back (start $RN of $RMAX): Wi-Fi access point $([ -n "$DHCP" ] && echo "up (channel ${CHANNEL:-?})" || echo "NOT up"), Bluetooth $([ -n "$BT" ] && echo "starting ($CARNOW; a next line says when it is visible)" || echo "NOT on")$([ "$BTFW" = 0 ] || echo ", but its firmware FAILED (exit $BTFW)")"
 }
 
 CR=$(printf '\r')
 # ---- the log page on the car's Wi-Fi (docs/carplay.md "Logs over Wi-Fi"): wcpd --logserve
 # (src/wcpd/src/logserve.rs), its own process at nice 10, on 192.168.43.1:80 only, read-only, fixed files (this start's
-# logs in RAM, /pss2/wcp/log, the history, the SD card's newest wcp-logs folders), one line per download in this log.
+# logs in RAM, /pss2/wcp/log, the history, the native screen's records in /pss2/wcpui, the SD card's newest wcp-logs
+# folders), one line per download in this log.
 # Started with the access point, stopped with it; wcp-nologpage on the card keeps it off.
 LS=
 LSOFF=
@@ -3385,7 +3507,7 @@ ls_start() {
     [ -z "$LS" ] && [ -n "$DHCP" ] || return 0
     if [ -f "$C/wcp-nologpage" ]; then [ -n "$LSOFF" ] || say "log page: off (wcp-nologpage on the card)"; LSOFF=1; return 0; fi
     [ -x $X/wcpd ] || { say "log page: no wcpd, not started"; return 0; }
-    $X/wcpd --logserve "$(mark)" "run=$T" "radio=$NML" "status=$C/wcp-status.txt" "history=$H" "cards=${R}/proc/mounts" "cardroot=${R}" "old=$T/old" "prev=$P2/lastdrive" >> "$L" 2>&1 &
+    $X/wcpd --logserve "$(mark)" "run=$T" "radio=$NML" "status=$C/wcp-status.txt" "history=$H" "native=$UI" "cards=${R}/proc/mounts" "cardroot=${R}" "old=$T/old" "prev=$P2/lastdrive" >> "$L" 2>&1 &
     LS=$!
     say "log page: http://192.168.43.1/ or http://car.local/ (pid $LS)"
 }
@@ -3406,8 +3528,17 @@ APEXT=
 # hostapd waits up to 5 s for the radio's regulatory answer to the country (there is none: no CRDA), then goes on.
 # $3 = wide: ext plus 802.11ac 80 MHz on 5 GHz only (channels 36-48, centre 42; [HT40+]; hostapd may scan its neighbours first: the "seen up" stamp shows how long; our hostapd has no noscan); tried
 # first unless wcp-ap.txt says narrow; ap_tick falls back to ext when the iPhone got the details but never joins.
-start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
-    _x=$3; [ "$_x" = wide ] && _x=ext
+# $3 = cp: ext at 20 MHz, the CarPlay profile (APCP): no U-APSD; Apple's element also carries TLVs 1-3 (name, maker,
+# model); the association answer also carries Extended Capabilities with Interworking (bit 31), as Apple asks.
+apie_tlv() { # $1 = type, $2 = ASCII text (the SSID keeps only A-Z a-z 0-9 space -): the TLV in hex
+    _ts=$2; _th=; _tn=0
+    while [ -n "$_ts" ] && [ $_tn -lt 32 ]; do _tc=${_ts%"${_ts#?}"}; _ts=${_ts#?}; _th=$_th$(printf %02x "'$_tc"); _tn=$((_tn + 1)); done
+    printf '%02x%02x%s' $1 $_tn $_th
+}
+start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, cp, ext or plain
+    _x=$3; case "$_x" in wide|cp) _x=ext ;; esac
+    # the Wi-Fi name sent out, once per change (every try and replug writes it)
+    [ "$SSIDLOG" = "$SSID" ] || { SSIDLOG=$SSID; say "== $(upt) name out: Wi-Fi SSID '$SSID' to hostapd ($SSIDSRC)"; }
     {
         echo interface=wlan0
         echo driver=nl80211
@@ -3431,7 +3562,8 @@ start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
             echo vht_oper_centr_freq_seg0_idx=42
         fi
         echo wmm_enabled=1
-        [ -n "$APUAPSD" ] && echo uapsd_advertisement_enabled=1
+        [ -z "$APWMM" ] || printf 'wmm_ac_be_cwmin=3\nwmm_ac_be_cwmax=6\nwmm_ac_be_txop_limit=94\n'
+        [ -n "$APUAPSD" ] && [ "$3" != cp ] && echo uapsd_advertisement_enabled=1
         [ -n "$APBEACON" ] && echo beacon_int=$APBEACON
         [ -n "$APDTIM" ] && echo dtim_period=$APDTIM
         if [ $APSEC = wpa2 ]; then
@@ -3441,9 +3573,14 @@ start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
             echo "wpa_passphrase=$PASS"
         fi
         if [ "$_x" = ext ]; then
-            case $1 in a) _ie=dd0800a0400000020021 ;; *) _ie=dd0800a0400000020022 ;; esac
+            case $1 in a) _ie=0000020021 ;; *) _ie=0000020022 ;; esac
+            _ea=
+            if [ "$3" = cp ]; then
+                _ie=$_ie$(apie_tlv 1 "$SSID")$(apie_tlv 2 rcd330-wireless-carplay)$(apie_tlv 3 RCD330); _ea=7f0400000080
+            fi
+            _ie=dd$(printf %02x $((${#_ie} / 2 + 3)))00a040$_ie
             echo vendor_elements=$_ie
-            echo assocresp_elements=$_ie
+            echo assocresp_elements=$_ie$_ea
         fi
     } > $T/hostapd.conf
     _ap0=$(upt); _apc=$(date +%s 2>/dev/null)
@@ -3453,7 +3590,7 @@ start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
     WCP_COUNTRY_WAIT_MS=$CWAIT $X/hostapd $HAPD $T/hostapd.conf >> $T/hostapd.log 2>&1 &
     AP=$!
     n=0
-    _what="mode $1 channel $2, $([ "$_x" = ext ] && echo "country $CC + Apple element" || echo "the first settings: no country, no Apple element")$([ "$3" = wide ] && echo ", 80 MHz (802.11ac)")$([ $APSEC = open ] && echo ", OPEN (no password)")$([ -n "$APUAPSD" ] && echo ", WMM power save delivery")$([ -n "$APBEACON" ] && echo ", beacon $APBEACON TU")$([ -n "$APDTIM" ] && echo ", DTIM $APDTIM")"
+    _what="mode $1 channel $2, $([ "$_x" = ext ] && echo "country $CC + Apple element" || echo "the first settings: no country, no Apple element")$([ "$3" = wide ] && echo ", 80 MHz (802.11ac)")$([ "$3" = cp ] && echo ", CarPlay profile (20 MHz, full Apple element, Interworking)")$([ $APSEC = open ] && echo ", OPEN (no password)")$([ -n "$APUAPSD" ] && [ "$3" != cp ] && echo ", WMM power save delivery")$([ -n "$APBEACON" ] && echo ", beacon $APBEACON TU")$([ -n "$APDTIM" ] && echo ", DTIM $APDTIM")"
     # looked at every 0.2 s (1 s would lose up to 1 s of the start), at most 15 s
     while [ $n -lt 75 ] && kill -0 $AP 2>/dev/null; do
         case "$($B tail -c +$((_hs + 1)) $T/hostapd.log)" in
@@ -3474,6 +3611,8 @@ start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, ext or plain
     # the power save settings: hostapd ended by itself (e.g. refused its settings) = the same try once
     # more without them (later tries go without them too); a hung hostapd is not tried twice
     # (also without dtim1/dongle's DTIM line)
+    # (the CarPlay profile refused: the tries after it, unchanged)
+    if [ "$3" = cp ]; then APCP=; return 1; fi
     if [ -n "$_died" ] && [ -n "$APUAPSD$APBEACON$APDTIM" ]; then
         _dl=; [ -n "$APDTIM" ] && _dl=" and the DTIM line"
         APUAPSD=; APBEACON=; APDTIM=; say "  trying the same again without WMM power save delivery and the short beacon$_dl"
@@ -3514,11 +3653,11 @@ ap_addr() { # the access point's address and the phone's address server
     echo "${CHANNEL:-$CH5}" > $T/ap-ready
     say "  $(upt) access point ready for wcpd (channel ${CHANNEL:-$CH5})"
 }
-# the tries in order (80 MHz first unless narrow; then the four 20 MHz tries). Channel 44 (the default):
+# the tries in order (the CarPlay profile, then 80 MHz unless narrow; then the four 20 MHz tries). Channel 44 (the default):
 # 80 MHz and 20 MHz on 44 first, each followed by the same on 36 (a hostapd that ended by itself has also dropped the
 # fastwake lines, so a refused 44 ends on 36 without them); wcp-ap.txt ch36 = 36 first.
 ap_tries() {
-    { [ -z "$APNARROW" ] && start_ap a $CH5 wide; } || { [ -z "$APNARROW" ] && [ $CH5 != 36 ] && start_ap a 36 wide; } ||
+    { [ -n "$APCP" ] && start_ap a $CH5 cp; } || { [ -z "$APNARROW" ] && start_ap a $CH5 wide; } || { [ -z "$APNARROW" ] && [ $CH5 != 36 ] && start_ap a 36 wide; } ||
         start_ap a $CH5 ext || { [ $CH5 != 36 ] && start_ap a 36 ext; } || start_ap g 6 ext || start_ap a 36 plain || start_ap g 6 plain
 }
 # every tick while an access point runs: once a phone joins, the link as the driver sees it (channel, width) goes
@@ -3543,7 +3682,7 @@ ap_tick() { # $1 = seconds since the last call
             say "== $(upt) a phone joined the access point ($APEXT): $($B timeout -s KILL 3 cat $_pd/ap_info 2>/dev/null | $B grep -E "cur_channel=|bwmode=" | $B tr '\n' ';')"
             return 0 ;;
     esac
-    [ "$APEXT" = wide ] || return 0
+    case "$APEXT" in wide|cp) ;; *) return 0 ;; esac
     if [ -z "$APDT" ]; then
         lchg $T/wcpd.log $T/.apdlook || return 0
         _n=$($B grep -c "tx 0x5703" $T/wcpd.log 2>/dev/null); [ "${_n:-0}" -gt "${APD0:-0}" ] && APDT=0
@@ -3551,6 +3690,14 @@ ap_tick() { # $1 = seconds since the last call
     fi
     APDT=$((APDT + ${1:-1}))
     [ $APDT -ge ${WAPWIDE:-45} ] || return 0
+    if [ "$APEXT" = cp ]; then
+        say "== $(upt) Wi-Fi: the iPhone got the Wi-Fi details about $APDT s ago but never joined the CarPlay profile: back to the earlier access point (until the next WCPFULL flash)"
+        plog "Wi-Fi CarPlay profile: the iPhone did not join; back to the earlier access point"
+        APCP=; { echo "$(upt)" > $P2/ap-nocp 2>/dev/null; sync; }
+        ap_down; APMODE=
+        ap_up
+        return 0
+    fi
     say "== $(upt) Wi-Fi: the iPhone got the Wi-Fi details about $APDT s ago but never joined the 80 MHz access point: back to 20 MHz"
     plog "Wi-Fi 80 MHz: the iPhone did not join; back to 20 MHz"
     APNARROW="the iPhone did not join"; { echo "$(upt)" > $P2/ap-narrow 2>/dev/null; sync; }
@@ -3650,10 +3797,10 @@ btvis() {
     [ -n "$BT" ] && [ -z "$BTVIS" ] && [ -z "$BTGONE" ] || return 0
     _n=$($B grep -c "discoverable as" $T/wcpd.log 2>/dev/null); _n=${_n:-0}
     [ "$_n" -gt "${BTD0:-0}" ] || return 0
-    BTVIS=1
-    say "== $(upt) Bluetooth on: $CARNAME visible (wcpd's log)"
+    BTVIS=1; carnow
+    say "== $(upt) Bluetooth on: $CARNOW visible (wcpd's log)"
     plog "visible (Bluetooth on)"
-    status "$ID8 up=$(upt): Bluetooth on: $CARNAME is visible. Pair from the iPhone: Settings > General > CarPlay > Available Cars"
+    status "$ID8 up=$(upt): Bluetooth on: $CARNOW is visible. Pair from the iPhone: Settings > General > CarPlay > Available Cars"
 }
 # (log only) wcpd or hostapd ending by itself during the test: one line each, the log onto the card. Nothing is
 # restarted (only a replug of the dongle starts them again). (kill -0: the shell reaps its finished children while it runs the round's sleeps)
@@ -3663,8 +3810,8 @@ gone() {
         # its session is over: the flag goes and the priorities come back
         rm -f ${R}/tmp/wcp/wireless-session; sessoff "wcpd ended by itself"
         say "== $(cat ${R}/proc/uptime) wcpd ended by itself (exit status $BTGONE): Bluetooth pairing and the translator are off for the rest of the test; its last lines are in wcp-pairing.txt"
-        _last=$($B tail -n 1 $T/wcpd.log 2>/dev/null | $B cut -c1-160)
-        status "$ID8 up=$(upt): Bluetooth OFF: our program wcpd stopped (exit status $BTGONE), $CARNAME is not visible; its last line: ${_last:-none}; more in wcp-pairing.txt"
+        _last=$($B tail -n 1 $T/wcpd.log 2>/dev/null | $B cut -c1-160); carnow
+        status "$ID8 up=$(upt): Bluetooth OFF: our program wcpd stopped (exit status $BTGONE), $CARNOW is not visible; its last line: ${_last:-none}; more in wcp-pairing.txt"
         copylogs
         nmrestart "wcpd ended by itself (exit status $BTGONE)"
     fi
@@ -3786,7 +3933,8 @@ CONNWAIT=0   # page 115's Connect not waited for
 NAME42=1     # (stock routes) the phone's name through the radio's own message (42:2)
 BTQUIET=1    # the dongle's Bluetooth not scanning during a wireless session
 VSTEP=100    # the radio side's CarPlay start messages 100 ms apart (wcpd's own default 300 ms)
-say "== names: Bluetooth '$CARNAME', Wi-Fi $SSID (car code ${CARCODE:-none}: ${CARSRC:-?})$([ -n "$OLDNAME" ] && echo '; wcp-oldname: the old names (wcp-oldname-off ends it)')"
+carnow
+say "== names: Bluetooth '$CARNOW', Wi-Fi $SSID (car code ${CARCODE:-none}: ${CARSRC:-?})$([ -n "$OLDNAME" ] && echo '; wcp-oldname: the old names (wcp-oldname-off ends it)'); Bluetooth name: $CARNOWSRC, default '$CARNAME'"
 nativeline
 say "== native screen: Disconnect in a wireless session pauses wireless, phone mark and page 113 skip: on (used only with the changed hmi, link)"
 wenv() {
@@ -4052,6 +4200,7 @@ pw_start() {
 # firmware loader 30 s, each access point try 15 s; never twice at once (DUP, set by the callers).
 dongle_up() { # $1 = why
     setapply   # a stored channel / Keep connected change (nothing unless one is pending)
+    ssidset log   # a new car name's Wi-Fi name (nothing runs now)
     RPEND=
     # any start but the safety net's own restart is a new attempt for it (wenv: WCP_NET_RENEWED)
     [ -n "$NRKEEP" ] || NRDONE=; NRKEEP=
@@ -4229,9 +4378,9 @@ uitick() {
 }
 DONGLE=; [ -n "$BT$DHCP" ] && DONGLE=1
 if [ -n "$DONGLE" ]; then
-    pw_start
-    say "pair your iPhone with $CARNAME now (normal mode: no end)"
-    status "$ID8 up=$(upt): dongle: Wi-Fi access point $([ -n "$DHCP" ] && echo "up (channel ${CHANNEL:-?})" || echo "NOT up"), Bluetooth $([ -n "$BT" ] && echo "starting ($CARNAME; a next line says when it is visible)" || echo "NOT on"); normal mode (no end)"
+    pw_start; carnow
+    say "pair your iPhone with $CARNOW now (normal mode: no end)"
+    status "$ID8 up=$(upt): dongle: Wi-Fi access point $([ -n "$DHCP" ] && echo "up (channel ${CHANNEL:-?})" || echo "NOT up"), Bluetooth $([ -n "$BT" ] && echo "starting ($CARNOW; a next line says when it is visible)" || echo "NOT on"); normal mode (no end)"
     TICK=${TICK:-2}
 else
     status "$ID8 up=$(upt): no dongle seen (no wlan0, no hci0): nothing to pair; normal mode runs on (a dongle plugged in now is started by itself)"
@@ -4279,17 +4428,19 @@ while [ $n -lt ${ROUNDS:-100000} ]; do
     tk=$TICK; [ $tk -le $st ] || tk=$st
     s=0
     while [ $s -lt $st ]; do
-        if [ -n "$UIH" ]; then rsleep $tk uitick; else fsleep $tk; fi; s=$((s+tk))
+        # the dongle out after the replug check's stop: a look every second for a minute, so it starts soon when back
+        RPTK=$tk; if [ -n "$RPEND" ]; then upti; [ $((UPI - RPEND)) -ge 60 ] || RPTK=1; fi
+        if [ -n "$UIH" ]; then rsleep $RPTK uitick; else fsleep $RPTK; fi; s=$((s+RPTK))
 
-        sesstick $tk
-        power_tick $tk
-        pmtick $tk
-        wake_tick $tk
-        wtick $tk
-        gone; btvis; ap_tick $tk
+        sesstick $RPTK
+        power_tick $RPTK
+        pmtick $RPTK
+        wake_tick $RPTK
+        wtick $RPTK
+        gone; btvis; ap_tick $RPTK
         nmsess
         sesstick 0
-        latetick $tk
+        latetick $RPTK
         nwtick
         # the last drive's logs at standby, once the session is over
         [ "$PSTATE" = standby ] && [ -z "$LDDONE" ] && [ ! -e $T/wireless-session ] && lastdrive

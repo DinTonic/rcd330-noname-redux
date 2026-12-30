@@ -9,7 +9,8 @@
 # dependency such as the firmware tar or tools/*.sh is newer than rootfs.cpio.gz).
 # Works with macOS's bash 3.2.
 
-NATIVE_ID=std_plus_pss-6.5inch_5614_VW_PQ_ROW
+# the update the emulator runs (its cache folder and states)
+NATIVE_ID=std_plus_pss-6.5inch_5624_VW_PQ_ROW
 NATIVE_DIR=${RCD330_NATIVE_DIR:-$HOME/rcd330-native-emu}
 NATIVE_HOST_CACHE=$NATIVE_DIR/src/rcd330-fw/build/cache/$NATIVE_ID
 # The build volume and image the layer is built in (the ones quick-build.sh uses): RCD330_LAYER_VOL / RCD330_LAYER_IMG.
@@ -40,16 +41,18 @@ native_none() {
 native_in_docker() {
     native_check_free
     command -v docker >/dev/null || { echo "docker not found (the layer is built in the build image)" >&2; exit 1; }
-    # build/ is the Docker volume in the container, so the Mac's gitignored build/re/<topic> folders (5614-only
-    # numbers kept out of the repository) are passed in read-only at /re-<topic> when they exist: phones (Phones
+    # build/ is the Docker volume in the container, so the Mac's gitignored build/re/<topic> folders (numbers
+    # kept out of the repository) are passed in read-only at /re-<topic> when they exist: phones (Phones
     # button tests), update-test (patch_sysupdate_for_emulator.py).
     # (One variable each: the repository path may contain spaces.)
     re_ph=; [ ! -d "$ROOT/build/re/phones" ] || re_ph="$ROOT/build/re/phones"
     re_ut=; [ ! -d "$ROOT/build/re/update-test" ] || re_ut="$ROOT/build/re/update-test"
+    # per-instance work folder in the volume: two instances never share build/update-test
+    ut_work=/work/build/update-test; [ "${RCD330_EMU_INSTANCE:-1}" = 1 ] || ut_work=$ut_work-i$RCD330_EMU_INSTANCE
     docker run --rm -v "$ROOT":/work -v "$NATIVE_LVOL":/work/build -v "$NATIVE_HOST_CACHE":/native-cache \
         -v "$NATIVE_HOST_CACHE":/work/build/emulator/rcd330-fw/build/cache/$NATIVE_ID:ro -w /work \
         ${re_ph:+-v "$re_ph":/re-phones:ro} ${re_ut:+-v "$re_ut":/re-update-test:ro} \
-        -e NATIVE_CACHE=/native-cache -e P3_PASSES -e P3_DEVPLUG -e WCPUI_VARIANT -e WCPUI_SEED -e WCPUI_NOSOCK -e WCPUI_PHONES -e WCPUI_P3 -e WCPUI_BADICON -e WCPUI_NORMAL -e WCPUI_BUILDINFO -e WCPUI_TMPWCP -e WCPUI_WCPD -e UT_WCPUI -e UT_WCPUI_STANDIN -e UT_RAMDISK -e UT_CARDTEST -e UT_STANDBY -e UT_OPTFS -e UT_CARDDIR -e UT_CARDKB -e UT_CARDMOUNT -e UT_CARDEMPTY -e UT_HISTORY -e UT_STATE "$NATIVE_LIMG" "$@"
+        -e NATIVE_CACHE=/native-cache -e UT_WORK="$ut_work" -e P3_PASSES -e P3_DEVPLUG -e WCPUI_VARIANT -e WCPUI_SEED -e WCPUI_NOSOCK -e WCPUI_PHONES -e WCPUI_P3 -e WCPUI_BADICON -e WCPUI_NORMAL -e WCPUI_BUILDINFO -e WCPUI_TMPWCP -e WCPUI_WCPD -e UT_WCPUI -e UT_WCPUI_STANDIN -e UT_RAMDISK -e UT_CARDTEST -e UT_STANDBY -e UT_OPTFS -e UT_CARDDIR -e UT_CARDKB -e UT_CARDMOUNT -e UT_CARDEMPTY -e UT_HISTORY -e UT_STATE "$NATIVE_LIMG" "$@"
     touch "$NATIVE_HOST_CACHE/rootfs.cpio.gz"   # newer than every staging dependency, seen from the Mac
     ls -l "$NATIVE_HOST_CACHE/rootfs.base.cpio.gz" "$NATIVE_HOST_CACHE/rootfs.cpio.gz"
 }

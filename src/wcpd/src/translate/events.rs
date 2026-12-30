@@ -52,7 +52,9 @@ impl Out {
         while let Some(it) = g.next(Instant::now()) {
             let wire = self.chan.lock().unwrap().encrypt(&it.plain);
             if it.hid {
-                self.stats.timing.last_touch_ns.store(super::media::ns(self.stats.start.elapsed()) + 1, Ordering::Relaxed);
+                let t = super::media::ns(self.stats.start.elapsed()) + 1;
+                self.stats.timing.last_touch_ns.store(t, Ordering::Relaxed);
+                let _ = self.stats.timing.first_touch_ns.compare_exchange(0, t, Ordering::Relaxed, Ordering::Relaxed);
             }
             if self.phone_w.lock().unwrap().write_all(&wire).is_err() {
                 return false;

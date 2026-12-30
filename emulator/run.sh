@@ -24,6 +24,7 @@
 # or "quit" on the monitor socket.
 set -euo pipefail
 . "$(dirname "$0")/instance.sh"
+bash "$(dirname "$0")/check-upstream.sh" --warn >&2 || :   # a newer emulator upstream: a warning, never a stop
 if [ "$RCD330_INST" = 1 ]; then
 W=${RCD330_NATIVE_DIR:-$HOME/rcd330-native-emu}
 R=$W/src/rcd330-fw
@@ -48,7 +49,9 @@ inst_sock() {
         echo "instance $RCD330_INST: socket $1 must be named /tmp/rcd330-i$RCD330_INST-..." >&2; exit 1 ;; esac
 }
 inst_sock "$MON"; inst_sock "$QMP"; inst_sock "$VIPMON"
-FW=$R/original-fw/std_plus_pss-6.5inch_5614_VW_PQ_ROW.tar
+# the update to run: VW's 5624 (its cache folder, emulator/build.sh)
+FW=$R/original-fw/std_plus_pss-6.5inch_5624_VW_PQ_ROW.tar
+[ -e "$FW" ] || { echo "no $FW (emulator/build.sh)" >&2; exit 1; }
 [ -x "$R/qemu/build/qemu-system-arm" ] || { echo "run emulator/build.sh first" >&2; exit 1; }
 
 EXTRA=""
@@ -114,7 +117,7 @@ if [ "$DRY" = 0 ]; then
 fi
 # Start from the clean VIP data flash (saved settings) unless --keep-vip-state: a QEMU killed mid-write can
 # leave changed settings behind (seen: menus came up in Chinese after an aborted boot).
-C=$R/build/cache/std_plus_pss-6.5inch_5614_VW_PQ_ROW
+C=$R/build/cache/std_plus_pss-6.5inch_5624_VW_PQ_ROW
 if [ "$DRY" = 0 ] && [ "$KEEPVIP" = 0 ] && [ -f "$C/vip_dflash.bin.orig" ]; then
     cp "$C/vip_dflash.bin.orig" "$C/vip_dflash.bin"
 fi

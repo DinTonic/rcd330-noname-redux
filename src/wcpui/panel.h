@@ -780,7 +780,7 @@ static void pn_block_texts(int ab, const struct pn *p, const struct pn_sys *s, c
         break;
     case AB_NEXTSTART:
         *line = "Wireless CarPlay starts at the next start";
-        *title = "Wireless CarPlay starts at the next start";
+        *title = "Wireless CarPlay starts next time";
         *body = "Adding a phone works once it runs.";
         break;
     }

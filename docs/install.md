@@ -1,17 +1,19 @@
 # Installing
 
-The install package is the **complete VW 5614 update** with this project's files added. Flashing it is a full
+The install package is the **complete VW 5624 update** with this project's files added. Flashing it is a full
 reinstall of the radio's software. Read this page to the end first.
 
 ## Before you flash
 
 1. **Check the radio.** Settings > System information (or hold **Setup** for 5-6 seconds): part number
    `6RD035187B`, a **Noname** radio (the Desay version has the same part number but uses `.bin` updates; it is not
-   for this project), software **5614**. That is the only case that has run on a real radio.
-   - **Older software:** the package should update the radio to 5614 like VW's own 5614 update would, including the
+   for this project), software **5614** or **5624**. A radio on 5614 installs the package directly: it is VW's whole
+   5624 update, so the radio ends up on 5624. Earlier builds of this project (built on 5614) ran in a car; the 5624
+   package is tested in the emulator.
+   - **Older software:** the package should update the radio to 5624 like VW's own 5624 update would, including the
      chip parts (car-interface chip, bootloader, kernel, Bluetooth). Not tried.
    - **Newer software:** the radio's updater has no downgrade protection, so the package would take the radio back
-     to 5614, chip parts included. Not tried.
+     to 5624, chip parts included. Not tried.
 2. **Check the dongle** on a computer ([dongles.md](dongles.md)).
 3. **Build** the package ([building.md](building.md)). The build refuses any update file other than the one pinned in
    `config/pins.env`.
@@ -23,8 +25,8 @@ reinstall of the radio's software. Read this page to the end first.
 
 | Stick or card | Contents |
 |---|---|
-| Update stick (FAT32) | Only `std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar` from `out/`, nothing else ending in `.tar`. Check it: `shasum -a 256 /Volumes/<stick>/*.tar` must match `out/SHA256SUMS` |
-| Recovery stick (FAT32) | Your plain VW 5614 update, alone. The updater only looks for files named `std_plus_pss-6.5inch*.tar` (with a dot in `6.5inch`): rename your copy if it is named differently |
+| Update stick (FAT32) | Only `std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar` from `out/`, nothing else ending in `.tar`. Check it: `shasum -a 256 /Volumes/<stick>/*.tar` must match `out/SHA256SUMS` |
+| Recovery stick (FAT32) | Your plain VW 5624 update, alone. The updater only looks for files named `std_plus_pss-6.5inch*.tar` (with a dot in `6.5inch`): rename your copy if it is named differently |
 | SD card (optional, FAT32, unlocked) | Nothing needed. Any card left in the radio receives the logs |
 
 The radio's updater takes any file named `std_plus_pss-6.5inch*.tar` on the stick, so put **exactly one** on it.
@@ -37,11 +39,15 @@ The radio's updater takes any file named `std_plus_pss-6.5inch*.tar` on the stic
 4. Stick out.
 
 What the install does: every one of VW's files goes on first, byte for byte, with VW's own scripts. Only if they
-succeed does this project's step run: it checks that the radio has room for our files plus 24 MiB to spare, copies
+succeed does this project's step run: it checks that the radio has room for our files plus 20 MiB to spare, copies
 them to `/opt/wcp` and checks each against its checksum, adds two background lines to the radio's start script, and,
 in a build with the native screen, changes the radio's screen program (the original is kept twice, and put back by
 itself after a bad start). If anything is missing, damaged or short of room, our part is not installed and the radio is a plain
-5614. The stick receives `wcp-install.txt`: what the install found and did. It names your radio: keep it private.
+5624. The stick receives `wcp-install.txt`: what the install found and did. It names your radio: keep it private.
+
+Coming from an older VW version: if the radio ran another boot loader or kernel, the first flash writes them, and the
+updater keeps their copies (about 3 MiB) on flash until the next flash. If that leaves too little room,
+`wcp-install.txt` says so: flash the same package again, and that second flash installs our part.
 
 The version number in the package is one step different from VW's, because the radio refuses an update with the same
 version as the installed one. After the install the radio has yet another version, so both this package (again) and
@@ -49,8 +55,8 @@ your plain VW update are accepted later.
 
 ## After the flash
 
-1. System information shows software **5614** and, under it, a build row (for example `1.0.0`) with its date. A radio
-   without our part also shows plain 5614 but no build row: then bring `wcp-install.txt` from the stick.
+1. System information shows software **5624** and, under it, a build row (for example `1.0.0`) with its date. A radio
+   without our part also shows plain 5624 but no build row: then bring `wcp-install.txt` from the stick.
 2. **Without the dongle**, check the radio, its own Bluetooth and cable CarPlay.
 3. **Plug in the dongle**, then pair the iPhone ([carplay.md](carplay.md)). Wireless CarPlay is on from the first start;
    no card or restart is needed.
@@ -78,14 +84,14 @@ long ago; a card with `wcp-off` turns it off again.
 
 ## Going back to stock
 
-Flash your plain VW 5614 update from the recovery stick, the same way. VW's own start script and screen program come
+Flash your plain VW 5624 update from the recovery stick, the same way. VW's own start script and screen program come
 back. `/opt/wcp`, `/opt/wcpui` and `/pss2/wcp` stay on the radio, unused: nothing starts them. This has been done in
 the emulator, not yet on a real radio.
 
 ## If the radio does not reach its screen
 
-The updater needs the radio's menu. If the screen stays black or frozen after a flash, **wait 90 seconds** first:
-the radio judges the native screen at 60 seconds and turns it off by itself. Then follow
+The updater needs the radio's menu. If the screen stays black or frozen after a flash, restart with the two knobs twice:
+after two starts in which the native screen never appeared, the next one shows the radio's own screen. See
 [recovery.md](recovery.md#the-screen-stays-black-after-the-flash) (two knob restarts, or the dongle out and a card
 with `wcp-nativeui-off` or `wcp-rescue`). Beyond that, only the serial console inside the radio is left, and it has
 not been tried on this radio. The kernel, bootloader, car-interface chip and Bluetooth firmware are not changed by

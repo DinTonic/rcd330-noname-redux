@@ -10,14 +10,14 @@ by hand; they are not in the per-build gate.
 ## Use (inside the build container)
 
     # once
-    docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v ~/rcd330:/fw:ro rcd330-build-native \
+    docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v "$PWD/firmware":/fw:ro rcd330-build-native \
         tests/emulator/update-test/emu.sh prepare
-    # layer + boot (the layer's patched sysupdate needs the gitignored build/re/update-test/sysupdate-5614-patch.txt,
+    # layer + boot (the layer's patched sysupdate needs the gitignored build/re/update-test/sysupdate-<firmware>-patch.txt,
     # mounted at /re-update-test because build/ is the Docker volume in the container; --native does this itself)
-    docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v ~/rcd330:/fw:ro \
+    docker run --rm -v "$PWD":/work -v rcd330-native-build:/work/build -v "$PWD/firmware":/fw:ro \
         -v "$PWD/build/re/update-test":/re-update-test:ro rcd330-build-native \
-        tests/emulator/update-test/emu.sh layer flash /work/build/packages/std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar
-    docker run -d -t --name rcd330-flash -v "$PWD":/work -v rcd330-native-build:/work/build -v ~/rcd330:/fw:ro rcd330-build-native \
+        tests/emulator/update-test/emu.sh layer flash /work/build/packages/std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar
+    docker run -d -t --name rcd330-flash -v "$PWD":/work -v rcd330-native-build:/work/build -v "$PWD/firmware":/fw:ro rcd330-build-native \
         tests/emulator/update-test/emu.sh run
     docker logs rcd330-flash 2>&1 | tr -d '\r' | grep -a '^TEST'          # progress
     docker exec rcd330-flash python3 -I /work/emulator/tools/screenshot.py /tmp/s.png /tmp/mon.sock
@@ -50,9 +50,9 @@ Same kit, with `--native` (see `docs/testing.md`). The layers go into the native
 (`~/rcd330-native-emu`), the stick is a FAT32 image attached as a real USB stick (`--usb`), not a loop file.
 
     E=tests/emulator/update-test/emu.sh
-    $E layer flash std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar --native    # update mode, stick image built
+    $E layer flash std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar --native    # update mode, stick image built
     $E run --stick --native        # report ends with TEST END (~2 min); stop: printf 'quit\n' | nc -U /tmp/mon.sock
-    $E state std_plus_pss-6.5inch_5614_VW_PQ_ROW_WCPFULL.tar --native           # console.log -> update-state.tar
+    $E state std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar --native           # console.log -> update-state.tar
     $E layer installed --native; $E run --native                                 # normal boot of the result
     $E layer flash <second pkg> --state --native; $E run --stick --native   # e.g. the plain VW update on top
     $E layer probe <pkg> --native  # normal boot + stick + /sysupdate watcher (menu path: hold Setup 6 s)
@@ -95,4 +95,4 @@ under a name the updater finds: `std_plus_pss-6.5inch_…` (some downloads say `
   software → release → "Are you sure" → Continue → Next: `IsPackageValid() ret=1 error_result=0`, `flag.ini` =
   `FLAG_UPDATE_HOST`. A state whose AP_VER equals the update's (the plain seed) gives `ret=0 error_result=6`, "Error:
   Variant conflict". Tap points: list rows (400, 100), Continue (210, 438), Next (590, 438).
-- `layer flash <plain update> --state` (update mode): `launch.sh` back to the stock file, CUSTM 5614; `/opt/wcp` stays.
+- `layer flash <plain update> --state` (update mode): `launch.sh` back to the stock file, CUSTM 5624; `/opt/wcp` stays.

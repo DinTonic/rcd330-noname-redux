@@ -380,7 +380,7 @@ pub fn apply_info(v: &mut Value, c: &AudioConfig) {
             // share one base codec (Opus), 102 = AAC-LC media; PCM only under `compatibility` (not read by iOS)
             let or = |x: i64, fallback: i64| if x != 0 { x } else { fallback };
             // Opus 24 kHz for voice where the radio takes 24 kHz mono PCM both ways (out and microphone in), and
-            // AAC-LC 44.1 kHz for media where it takes 44.1 kHz stereo PCM out (the 5614 radio takes both)
+            // AAC-LC 44.1 kHz for media where it takes 44.1 kHz stereo PCM out (the radio takes both)
             let v24 = if in100 & PCM_24K_MONO != 0 && out100 & PCM_24K_MONO != 0 { OPUS_24K_MONO } else { 0 };
             let m44 = if out100 & PCM_44K_STEREO != 0 { AAC_LC_44K_STEREO } else { 0 };
             let voice = OPUS_16K_MONO | v24;

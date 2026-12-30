@@ -5,7 +5,7 @@ Most problems are solved without opening the radio. In order:
 1. **Unplug the dongle.** The radio then behaves as stock (cable CarPlay included).
 2. **Wireless off:** Wireless > Turn off, or a card with `wcp-off` ([switches-and-logs.md](switches-and-logs.md)).
 3. **The radio's own screen:** a card with `wcp-nativeui-off`, then restart with the two knobs.
-4. **Back to stock:** flash your plain VW 5614 update ([install.md](install.md#going-back-to-stock)).
+4. **Back to stock:** flash your plain VW 5624 update ([install.md](install.md#going-back-to-stock)).
 
 Restart the radio only with the two knobs (or by switching it fully off and on). A software restart bypasses the chip
 that runs the amplifier and leaves the radio's sound broken until a proper restart; this project never restarts the
@@ -20,24 +20,20 @@ radio, and every start with the native screen is judged:
   its first 60 seconds, its buttons stop working after a good start, or the changed file on flash is not the one that
   was written. The native screen is turned off at once; the next start runs the radio's own screen program, rebuilt
   in memory, and writes the radio's own file back onto the flash.
-- **Starts that end early** (you restart with the knobs before the 60-second verdict) count **only if the native
-  screen never appeared** in them. **Two such starts in a row** bring the radio's own screen back, the same way. A
-  knob restart after the screen came up never counts.
+- **Starts that end early** (before the 60-second verdict) change nothing, whether the screen appeared or not: the
+  radio also wakes with its screen off (when the car is unlocked, for example), and such starts look the same. A
+  screen that stays black is handled with a card (below).
 - Flashing the same build again keeps it off; a build with a different native screen tries again.
   `wcp-install.txt` says which.
 - A plain VW flash rewrites the file anyway.
 
-This has run in the emulator (crash, restore, two starts that never drew, damaged undo copy, interrupted flash), not
-in the car.
+This has run in the emulator (crash, restore, damaged undo copy, interrupted flash), not in the car.
 
 ## The screen stays black after the flash
 
-1. **Wait 90 seconds** before anything else. The radio judges the native screen at 60 seconds and turns it off by
-   itself.
-2. **Still black:** restart with the two knobs, and let that start run until the screen should be up (a minute or
-   so). Do it **twice**: after two starts in which the native screen never appeared, the radio's own screen comes
-   back.
-3. **Or, with a card:** pull the **dongle out** (with the dongle in, the radio looks at the card only every 20-30
+1. **Wait a minute.** A crash or a stopped screen program turns the native screen off by itself within about a
+   minute; the next start (restart with the two knobs) runs the radio's own screen.
+2. **Still black: use a card.** Pull the **dongle out** (with the dongle in, the radio looks at the card only every 20-30
    seconds, later in the start). Put in an SD card with an empty file **`wcp-nativeui-off`**, restart with the knobs,
    wait a minute, restart with the knobs again.
 
@@ -45,7 +41,7 @@ in the car.
 
 If the radio still shows no screen, the updater (which needs the screen program) cannot be reached the usual way.
 
-1. Put the update you want (this project's package, or your plain VW 5614 update) alone on a FAT32 USB stick, in the
+1. Put the update you want (this project's package, or your plain VW 5624 update) alone on a FAT32 USB stick, in the
    radio, **with its file name unchanged**.
 2. Dongle out. Put an SD card with an empty file `wcp-rescue` in the radio.
 3. Restart with the two knobs and wait a minute: this project's start script arms the updater while the screen is
@@ -67,4 +63,8 @@ fixable even that way, which is why the flash must have stable power.
 <!-- TODO(publish): add a Noname UART pinout and boot procedure only once it has been tried on this radio. -->
 
 This project changes none of the radio's kernel, bootloader, car-interface chip or Bluetooth firmware: on a radio that
-is already on 5614 the updater skips those parts.
+is already on 5624 the updater skips those parts.
+
+The Bluetooth loop fix (`wcp-btloop`) changes one instruction of the radio's own Bluetooth program in memory only,
+never on flash: every start begins with VW's original. If the radio's own Bluetooth seems wrong, a card with
+`wcp-btloopfix-off` (watch only) or `wcp-nobtloop` (not run) and a knob restart give the stock behaviour back.
