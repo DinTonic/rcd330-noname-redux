@@ -9,8 +9,8 @@ Conventions, the package safety rules, and where things live. How to build: [bui
   its `stdplus.ini`, fonts, pictures of its files, emulator work folders. Every user builds from their own update.
 - **No reverse-engineering detail in the repository**: no code addresses, offsets into the radio's programs,
   instruction words or tables of positions. Tracked files describe behaviour (what a message means, what happens).
-  Anything that needs a position finds it at build time in the user's own update file (as `src/wcp-racecalm` and the
-  native screen's locator do), and refuses anything it cannot match exactly.
+  Anything that needs a position finds it at build time in the user's own update file (as `src/wcp-racecalm`,
+  `src/wcp-btloop` and the native screen's locator do), and refuses anything it cannot match exactly.
 - **Never claim something works that has not run on the real radio.** Mark findings as seen in the car, seen in the
   emulator, read in the code, or inferred.
 - **Cable CarPlay stays stock.** Wireless runs only with no cable iPhone; it yields to a cable at once; pulling the
@@ -74,7 +74,7 @@ Read from the updater and seen in the emulator:
 | `src/hmiprep` | The native screen's apply, verdict and undo on the radio |
 | `src/wcpui` | Shared screen headers |
 | `src/native/locator`, `src/native/link` | The native screen: build-time locator and the screen code |
-| `src/rtk-btfw`, `src/wcp-eject`, `src/wcp-racecalm`, `src/wcp-multi` | The small radio tools, shipped as one program |
+| `src/rtk-btfw`, `src/wcp-eject`, `src/wcp-racecalm`, `src/wcp-btloop`, `src/wcp-multi` | The small radio tools, shipped as one program |
 | `src/boot` | `boot.sh`, `run.sh`, `after_install.sh`, `full_after.sh` |
 | `kernel/` | Kernel and driver patches and configuration (GPL-2.0) |
 | `config/` | `pins.env` (firmware and source pins), version, build configurations |

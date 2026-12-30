@@ -37,8 +37,8 @@
 #   (no screen add-on: wcpui/ holds only the headers the native link shares)
 #   hmiprep   src/hmiprep/ (native screen 0a) + src/native/locator, /hmi-link (the link's sources), src/wcpui/ (or a ready-made
 #             /re-native/hmi.patch) -> build/hmiprep/hmiprep + hmi.patch                 rebuilt (build-all.sh hmiprep)
-#   multi     src/wcp-multi, hmiprep/, src/rtk-btfw, src/wcp-eject, src/wcp-racecalm -> wcp-multi (the four tools in one
-#             program, shipped as ui/hmiprep)                                     rebuilt (build-all.sh multi; after hmiprep)
+#   multi     src/wcp-multi, hmiprep/, src/rtk-btfw, src/wcp-eject, src/wcp-racecalm, src/wcp-btloop -> wcp-multi (the tools in
+#             one program, shipped as ui/hmiprep)                                     rebuilt (build-all.sh multi; after hmiprep)
 # The state is kept in build/quick-stamps.txt: per program a hash of its sources and of its outputs. A program without
 # a line there counts as up to date only if no source file is newer than its outputs (then its line is written).
 # Markdown files are not counted as sources.
@@ -154,7 +154,7 @@ comp_src() {
     kernel) echo kernel/config-modules kernel/patches tools/symvers kernel/linux-commit.txt kernel/rtl8821cu-commit.txt ;;
     racecalm) echo src/wcp-racecalm ;;
     hmiprep) echo src/hmiprep /re-native/hmi.patch src/native/locator src/native/link src/wcpui ;;
-    multi) echo src/wcp-multi src/hmiprep/hmiprep.c src/hmiprep/sha256.h src/rtk-btfw src/wcp-eject src/wcp-racecalm ;;
+    multi) echo src/wcp-multi src/hmiprep/hmiprep.c src/hmiprep/sha256.h src/rtk-btfw src/wcp-eject src/wcp-racecalm src/wcp-btloop ;;
     esac
 }
 comp_out() {
@@ -189,7 +189,7 @@ srcfiles() { # the program's source files, sorted (no target/, no test/ of the p
 # another): hmiprep and multi bake opt/hmi's size and SHA-256, racecalm race_daemon's words, plugin and vmf link the libraries
 fwmembers() {
     case "$1" in
-    hmiprep) echo opt/hmi ;; multi) echo opt/hmi usr/bin/race_daemon ;; racecalm) echo usr/bin/race_daemon ;;
+    hmiprep) echo opt/hmi ;; multi) echo opt/hmi opt/bt usr/bin/race_daemon ;; racecalm) echo usr/bin/race_daemon ;;
     plugin) echo "lib/*.so* usr/lib/*.so* opt/lib/*.so* opt/connect_mgr" ;; vmf) echo "lib/*.so* opt/lib/libvmf_client.so" ;;
     esac
 }

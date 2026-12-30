@@ -2,6 +2,7 @@
 //! encrypted). Every thread stops when the session's `alive` flag drops (checked at least every 500 ms).
 use super::keys::{open_audio, seal_audio, PhoneScreen, RadioScreen};
 use super::log;
+use super::plist::Value;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -146,8 +147,25 @@ pub struct VideoBufs {
     /// the hitch diagnostics (hitchlog.rs: TCP_INFO per hitch, the screen connection's packet capture, audio
     /// lateness lines); off with WCP_HITCHLOG=0 (card wcp-nohitchlog) or `hitchlog=off` in wcp-video.txt
     pub hitchlog: bool,
+    /// `latencyMs` the radio gets in the screen stream SETUP; 0 = the iPhone's own (75 on Wi-Fi; a cable's lead
+    /// is about 29 ms). `latency=N` in wcp-video.txt.
+    pub latency_ms: u32,
 }
-pub const VIDEO_BUFS_DEFAULT: VideoBufs = VideoBufs { phone_kb: 128, radio_kb: 64, rt: true, quickack: QuickAck::On, hitchlog: true };
+pub const VIDEO_BUFS_DEFAULT: VideoBufs = VideoBufs { phone_kb: 128, radio_kb: 64, rt: true, quickack: QuickAck::On, hitchlog: true, latency_ms: 30 };
+
+/// The screen stream (type 110) as the radio gets it: `latencyMs` set to `video_bufs().latency_ms` unless that is 0.
+pub fn screen_stream_to_radio(st: &Value, id: impl std::fmt::Display) -> Value {
+    let want = video_bufs().latency_ms;
+    let mut r = st.clone();
+    let had = st.get("latencyMs").and_then(Value::int);
+    if want > 0 {
+        r.set("latencyMs", Value::Int(want as i64));
+    }
+    log(&format!("[{id}] screen latency: the iPhone asks {} ms, the radio gets {} ms{}",
+        had.map_or("none".into(), |v| v.to_string()), if want > 0 { want as i64 } else { had.unwrap_or(0) },
+        if want > 0 { "" } else { " (latency=0: the iPhone's own)" }));
+    r
+}
 
 /// Our receipt (ACK) to the iPhone right after every read on its screen connection. Seen on a real radio: 483 of 502
 /// frames "held up before us" were 50-59 ms late, nearly all small (0-4 KB): the fingerprint of the iPhone's Nagle
@@ -255,7 +273,8 @@ pub fn set_video_bufs(v: VideoBufs) { *VIDEO_BUFS.lock().unwrap() = v; }
 pub fn video_bufs() -> VideoBufs { *VIDEO_BUFS.lock().unwrap() }
 
 /// `wcp-video.txt` on the card (or the text of WCP_VIDEO): `off` (the kernel's own), `phone_kb=N`,
-/// `radio_kb=N` (N = 0 for the kernel's own, else 16..=2048), `rt=off`, `quickack=off`. Unknown or bad lines
+/// `radio_kb=N` (N = 0 for the kernel's own, else 16..=2048), `rt=off`, `quickack=off`, `latency=N` (ms; 0 = the
+/// iPhone's own). Unknown or bad lines
 /// are noted and ignored.
 pub fn parse_video_bufs(text: &str, notes: &mut Vec<String>) -> VideoBufs {
     let mut v = VIDEO_BUFS_DEFAULT;
@@ -268,6 +287,10 @@ pub fn parse_video_bufs(text: &str, notes: &mut Vec<String>) -> VideoBufs {
         }
         if k.trim() == "hitchlog" {
             match val.trim() { "off" => v.hitchlog = false, "on" => v.hitchlog = true, _ => notes.push(format!("ignored (hitchlog=on or hitchlog=off): {l:?}")) }
+            continue;
+        }
+        if k.trim() == "latency" {
+            match val.trim().parse::<u32>() { Ok(n) if n == 0 || (10..=500).contains(&n) => v.latency_ms = n, _ => notes.push(format!("ignored (latency=0 or 10..500): {l:?}")) }
             continue;
         }
         if k.trim() == "quickack" {

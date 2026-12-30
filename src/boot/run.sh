@@ -36,7 +36,7 @@
 # On flash (/opt/wcp) are only this script, boot.sh, busybox, the plug-in, fast/ with the start-up programs
 # uncompressed (checked and linked into our own RAM disk, /tmp/wcp/bin, at the start) and
 # wifi.tar.gz with the Wi-Fi driver, unpacked into the same folder in the background. The eject, the Bluetooth
-# firmware loader and wcp-racecalm are names of ui/hmiprep, one program for the four small tools (src/wcp-multi),
+# firmware loader, wcp-racecalm and wcp-btloop are names of ui/hmiprep, one program for the small tools (src/wcp-multi),
 # linked into RAM under their own names. Logs, flags and sockets are in the same RAM disk.
 M=${R}/opt/wcp
 B=$M/busybox
@@ -67,6 +67,7 @@ NMOPTS="$NMOPTS wcp-carname-off wcp-namelive-off"   # (kept switches read from $
 # the words that make a card a settings card: the settings files and the switches still acted on
 NMOWN="$NMOPTS wcp-off wcp-rescue wcp-nativeui-off wcp-stockhmi wcp-resetsettings wcp-settingspage wcp-settingspage-off"
 NMOWN="$NMOWN wcp-pagehook wcp-pagehook-off wcp-vwkbd wcp-vwkbd-off wcp-carname.txt wcp-oldname wcp-oldname-off wcp-noracecalm"
+NMOWN="$NMOWN wcp-btloopfix wcp-btloopfix-off wcp-nobtloop"
 NMGONE="wcp-normal wcp-test wcp-test.armed wcp-minutes.txt wcp-once wcp-listen wcp-nokey wcp-airplay.txt wcp-faststart"
 NMGONE="$NMGONE wcp-nativeui wcp-nativehmi wcp-ssh-key.pub wcp-nofeed wcp-hostapd-debug wcp-noboost wcp-nokeep wcp-bench"
 NMGONE="$NMGONE wcp-noearly wcp-nologpage wcp-btdrop wcp-nobtdrop wcp-noscreenfps wcp-noskipenc wcp-nobtnice wcp-noquickack"
@@ -445,6 +446,43 @@ namecardfiles() {
     hist "$_nm"
     nmstat "$_ncd" "$ID8 up=$(upt): $_nm"
     return 0
+}
+# ---- the radio's own Bluetooth re-init loop: wcp-btloop (src/wcp-btloop, a name of ui/hmiprep) watches /opt/bt in
+# every normal-mode start and, after a failed chip set-up, changes one instruction in RAM so bt stops retrying.
+# BTLDEF: the default when /pss2/wcp/btloopfix says neither on nor off. Card wcp-btloopfix-off stores off,
+# wcp-btloopfix removes it (renamed .done; off wins); wcp-nobtloop: the tool stays off while that card is in.
+BTLDEF=on
+BTLF=$P2/btloopfix
+btlstate() { _bv=; { read -r _bv _r < $BTLF; } 2>/dev/null; case "$_bv" in on|off) echo "$_bv (stored)" ;; *) echo "$BTLDEF (default)" ;; esac; }
+btlcardfiles() {
+    _bcd=${R}$1
+    [ -f "$_bcd/wcp-btloopfix" ] || [ -f "$_bcd/wcp-btloopfix-off" ] || return 1
+    case ",$2," in *,rw,*) ;; *) mount -o remount,rw "$1" 2>/dev/null ;; esac
+    _bm=
+    if [ -f "$_bcd/wcp-btloopfix-off" ]; then
+        [ -f "$_bcd/wcp-btloopfix" ] && mv "$_bcd/wcp-btloopfix" "$_bcd/wcp-btloopfix.done" 2>/dev/null
+        if mv "$_bcd/wcp-btloopfix-off" "$_bcd/wcp-btloopfix-off.done" 2>/dev/null && [ ! -e "$_bcd/wcp-btloopfix-off" ]; then
+            mkdir -p $P2 2>/dev/null
+            echo "off by the card (wcp-btloopfix-off, boot $ID8 up=$(upt))" > $BTLF 2>/dev/null; sync
+            _bv=; { read -r _bv _r < $BTLF; } 2>/dev/null
+            if [ "$_bv" = off ]; then _bm="Bluetooth loop fix OFF (wcp-btloopfix-off, now .done): watch only, the radio's Bluetooth program stays as VW made it (a word changed in this start goes back within seconds). A card with wcp-btloopfix turns it on again"
+            else _bm="Bluetooth loop fix: /pss2/wcp/btloopfix could NOT be written"; fi
+        else _bm="wcp-btloopfix-off could not be renamed (card read-only or write-locked?): nothing changed"; fi
+    elif mv "$_bcd/wcp-btloopfix" "$_bcd/wcp-btloopfix.done" 2>/dev/null && [ ! -e "$_bcd/wcp-btloopfix" ]; then
+        rm -f $BTLF 2>/dev/null; sync
+        if [ ! -e $BTLF ]; then _bm="Bluetooth loop fix: the default again, $BTLDEF (wcp-btloopfix, now .done)"
+        else _bm="Bluetooth loop fix: /pss2/wcp/btloopfix could NOT be removed"; fi
+    else _bm="wcp-btloopfix could not be renamed (card read-only or write-locked?): nothing changed"; fi
+    hist "$_bm"
+    nmstat "$_bcd" "$ID8 up=$(upt): $_bm"
+    return 0
+}
+# the start's Bluetooth loop line in wcp-status.txt, once per start and card folder: when the fix is off, or when this
+# start had more than the "bt found" event (a failed round, a write, a verdict)
+btlstat() {
+    _bl=; [ -f $P2/btloop-history ] && _bl=$($B grep "^$ID8 " $P2/btloop-history 2>/dev/null | $B tail -n 2 | tr '\n' '|')
+    case "$(btlstate)" in off*) ;; *) [ "$($B grep -c "^$ID8 " $P2/btloop-history 2>/dev/null)" -gt 1 ] 2>/dev/null || return 0 ;; esac
+    nmstat "$1" "$ID8 up=$(upt): Bluetooth loop fix: $(btlstate)${_bl:+ | $_bl}"
 }
 # the native screen's page hook and VW's keyboard for the car name, each ON by default and not yet proven on
 # the car: the off file /pss2/wcpui/<file> is written by the card wcp-<name>-off and removed by wcp-<name> (act once
@@ -1635,6 +1673,11 @@ if [ "$1" != normal ]; then
     # (our RAM disk, or the radio's /tmp without one)
     _rcl=$T/wcp-racecalm; [ -d $T ] || _rcl=${R}/tmp/wcp-racecalm
     [ -n "$NM" ] && [ -z "$R" ] && [ -x $M/ui/hmiprep ] && ln -sf $M/ui/hmiprep $_rcl 2>/dev/null && { _rc=$($_rcl --wait 30 --state $T/racecalm.done 2>&1); plog "race_daemon: $(echo $_rc)"; } < /dev/null > /dev/null 2>&1 &
+    # the radio's own Bluetooth re-init loop (see btlcardfiles): wcp-btloop, a name of ui/hmiprep linked in RAM like
+    # wcp-racecalm; normal mode, once per start (its lock), in the background (nice 10; looks for bt up to 600 s of
+    # uptime, then watches it until it ends).
+    _bll=$T/wcp-btloop; _blg=$T/btloop.log; [ -d $T ] || { _bll=${R}/tmp/wcp-btloop; _blg=${R}/tmp/wcp-btloop.log; }
+    [ -n "$NM" ] && [ -z "$R" ] && [ -x $M/ui/hmiprep ] && ln -sf $M/ui/hmiprep $_bll 2>/dev/null && ( exec $_bll --default $BTLDEF --switch $BTLF --log $_blg --summary $NML/summary.txt --hist $P2/btloop-history --state $P2/btloop-state --lock ${R}/tmp/wcp-btloop.lock ) < /dev/null > /dev/null 2>&1 &
     # no power-mode logger (a VMF group-12 listener from ~7 s was a suspect of the splash hang)
     # The cards (cable CarPlay audio cuts every ~10 s with a card in were seen and are under investigation): a
     # card's files are looked at only at the watcher's start, when the SD card lines of /proc/mounts change (device,
@@ -1731,6 +1774,7 @@ pending=restart"
                 rescuecardfiles "$mp" "$opts" && O="$O(rescue: see wcp-rescue.txt)"   # VW's updater at the next start
                 hmicardfiles "$mp" "$opts" && O="$O(native screen: $(hmion && echo on || echo off))"   # (VW's hmi changed on flash)
                 namecardfiles "$mp" "$opts" && O="$O(names: $([ -f $OLDF ] && echo old || echo own))"
+                btlcardfiles "$mp" "$opts" && O="$O(Bluetooth loop fix: $(btlstate))"   # wcp-btloopfix / -off
                 linkcardfiles "$mp" "$opts" && O="$O(link switches: $(cd $UI 2>/dev/null && ls pagehookoff vwkbdoff 2>/dev/null | tr '\n' ' '))"
                 spcardfiles "$mp" "$opts" && O="$O(settings page: $([ -e $UI/settingspage-off ] && echo off || echo on))"
                 cncardfile "$mp" "$opts" && O="$O(car name card)"   # wcp-carname.txt
@@ -1953,6 +1997,7 @@ CPLIST="result:result boot:boot bind:wcpbind plugin:devplugin pairing:wcpd trans
 # the CPU monitor of wireless sessions (smon). The copied sizes are kept per RAM log name (CPSZ_<name>)
 CPLIST="$CPLIST cpu:cpu"
 CPLIST="$CPLIST native:native"   # the native screen's start line and the link's stats
+CPLIST="$CPLIST btloop:btloop"   # wcp-btloop's log (the radio's own Bluetooth: the watch, any change, the verdict)
 # a file's inode number (busybox ls -i pads it with leading blanks: "   5711 name", so ${x%% *} would be empty)
 inode() { set -- $($B ls -i "$1" 2>/dev/null); echo "$1"; }
 # carplayd (the radio's own CarPlay program: it decodes our screen frames) at nice -5, all its threads, while a
@@ -2577,6 +2622,7 @@ nmcard() {
         rescuecardfiles "$NCARD" "$NCARDOPTS"  # wcp-rescue: VW's updater at the next start
         hmicardfiles "$NCARD" "$NCARDOPTS"     # wcp-nativeui-off / wcp-stockhmi (VW's hmi back from the next start)
         namecardfiles "$NCARD" "$NCARDOPTS"    # wcp-oldname / wcp-oldname-off
+        btlcardfiles "$NCARD" "$NCARDOPTS"     # wcp-btloopfix / wcp-btloopfix-off
         linkcardfiles "$NCARD" "$NCARDOPTS"    # wcp-pagehook / wcp-vwkbd (+ -off)
         spcardfiles "$NCARD" "$NCARDOPTS"      # wcp-settingspage / -off, wcp-resetsettings
         cncardfile "$NCARD" "$NCARDOPTS"       # wcp-carname.txt
@@ -2584,6 +2630,7 @@ nmcard() {
         # (one-shot words already renamed .done above do not make the card a settings card on one path only)
         nmcardfiles "$_cd" "$_co"
         hmistat "${R}$NCARD"
+        btlstat "${R}$NCARD"
     fi
     [ -n "$CL" ] || return 1
     # the cap, every 20th copy (about 10 minutes)
