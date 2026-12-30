@@ -40,7 +40,7 @@ script and, for the native screen, a reversible change to the radio's screen pro
 | `wcpcm.so` (`src/plugin`) | Hides the dongle from the radio's phone manager, which would take it for an Android phone |
 | `wcp-vmf` (`src/wcp-vmf`) | `wcpd`'s line on the radio's internal message bus (a small helper linked against the radio's own client library on the radio, at run time) |
 | `hmiprep` (`src/hmiprep`) and the native screen | Applies the native screen change to the radio's screen program at the flash, checks it at every start, undoes it |
-| `rtk-btfw`, `wcp-eject`, `wcp-racecalm` (one program, `wcp-multi`) | The dongle's Bluetooth firmware; ejecting a driver-CD dongle; making the radio's SD-card watcher poll once a second instead of ten times (about 5 % of the CPU) |
+| `rtk-btfw`, `wcp-eject`, `wcp-racecalm`, `wcp-btloop` (one program, `wcp-multi`) | The dongle's Bluetooth firmware; ejecting a driver-CD dongle; making the radio's SD-card watcher poll once a second instead of ten times (about 5 % of the CPU); ending the radio's own Bluetooth re-init loop (below) |
 | `boot.sh`, `run.sh` (`src/boot`) | Start-up: check every file, bind the plug-in before `carplayd` starts, start the dongle side, watch cards, the dongle and standby, copy logs |
 | `after_install.sh`, `full_after.sh` (`src/boot`) | The install step that runs after VW's own install has succeeded |
 
@@ -61,6 +61,25 @@ program**, with its own buttons, fonts and frames. That needs small changes to t
   its screen off, e.g. when the car is unlocked); a screen that stays black is handled with a card
   ([recovery.md](recovery.md#the-native-screen-goes-wrong)). With it off, wireless CarPlay still works on the radio's
   own App-Connect.
+
+## The radio's own Bluetooth loop
+
+After some starts (seen after the car was off for a while), the radio's own Bluetooth program cannot finish setting up
+its Bluetooth chip. It then resets the chip and starts again every ~15 seconds for the whole drive: CPU bursts, and
+the radio's own Bluetooth does not work on that drive. Wireless CarPlay uses the dongle, not that chip.
+
+`wcp-btloop` (`src/wcp-btloop`) watches that program's state at every start, read only. Only when it has seen a set-up
+fail in this start and none succeed, it changes **one instruction of the running program in memory** (never the file
+on flash): a failed set-up then asks for one more try with the value the program itself uses for "set up once"; if
+that fails too, the program takes its own "Bluetooth not wanted" branch and stays quiet with the chip held in reset. The
+original instruction goes back as soon as a set-up works, when the fix is switched off, or at an update start; a new
+start always begins with the original program. Healthy starts are never changed.
+
+As with the native screen, the place is found at build time in the Bluetooth program of your own update file by its
+shape (`src/wcp-btloop/spec.py`); the program's SHA-256 and what was found must match `src/wcp-btloop/bt.pin`, or the
+tool is built without it and only says so. On the radio it checks the program file, its memory and the changed
+instruction again before and after every write. On by default; `wcp-btloopfix-off` makes it watch only, `wcp-nobtloop`
+stops it ([switches-and-logs.md](switches-and-logs.md)). Not yet run on the real radio.
 
 ## Start-up and safety
 

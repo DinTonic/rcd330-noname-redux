@@ -42,7 +42,7 @@ never straight to the iPhone.
 | Timing | The radio's NTP requests go to the iPhone's timing port; the replies come back | The radio syncs to the iPhone's clock as with a cable |
 | Events | The iPhone connects to our event port; frames sealed with the `Events-*` keys | Relayed to and from the radio's plain event connection (`changeModes`, `requestUI`, touch reports, night mode, Siri) |
 | `RECORD`, `/command`, `/feedback`, `GET/SET_PARAMETER` | Opened | Forwarded with our own CSeq; the radio's status and body go back under the iPhone's |
-| `SETUP` (streams) | Our ports in the reply | Forwarded with our radio-side ports |
+| `SETUP` (streams) | Our ports in the reply | Forwarded with our radio-side ports; the screen's `latencyMs` set to 30 (the iPhone asks 75 on Wi-Fi; a cable's lead is about 29 ms). `latency=N` in `wcp-video.txt`, `latency=0` keeps the iPhone's |
 | `TEARDOWN` | Opened | Forwarded; if the iPhone just disappears, the translator sends it |
 | `POST /fp-setup` | 404, logged loudly (only an Apple TV profile asks for it) | — |
 
@@ -213,6 +213,10 @@ Size classes by the frame's bytes: `_s` under 10 KB, `_m` 10-30 KB, `_b` 30 KB o
 - `dstep`: the step of the display time it implies (hand-over time + lead) between two frames that both had one.
   `dback`: steps that went backwards. Even `arr_*` with uneven `dstep` would mean judder from the time stamps, not
   from late frames.
+- `smotion <src> so-far windows=... fps median ... lowest ... lower quarter ...; under 50 fps N (P%)`: only the 2-s
+  windows in motion (300 kB/s or more, wcpd's motion test by bytes), cable and wireless alike. Every 10 s when new
+  motion windows came, at each pause, and as `total session` at the session's end. Use this, not the run averages
+  (a still wireless screen still sends about 20 fps), to compare cable and wireless.
 
 ## Code layout (`src/wcpd/src/translate/`)
 

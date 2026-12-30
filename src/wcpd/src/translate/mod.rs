@@ -347,6 +347,7 @@ pub fn start(cfg: Config, profile: Profile, profile_from: &str, notes: &[String]
     {
         let (v, from, notes) = &cfg.video;
         log(&format!("translator: screen buffers iPhone side {} KiB, radio side {} KiB (0 = the kernel's own; from {from}); screen, touch and audio threads {}", v.phone_kb, v.radio_kb, if v.rt { "real-time when the kernel limits it (rt=off: nice values)" } else { "at nice values (rt=off)" }));
+        log(&format!("translator: screen latency to the radio {}", if v.latency_ms > 0 { format!("{} ms (latency=0: the iPhone's own)", v.latency_ms) } else { "the iPhone's own (latency=0)".into() }));
         for n in notes { log(&format!("translator: wcp-video.txt: {n}")); }
         media::set_video_bufs(*v);
     }
@@ -1208,7 +1209,7 @@ impl Conn {
                 110 => {
                     media::screen_restart("screen stream SETUP (type 110)");
                     plans.push((ty, Plan::Screen(media::tcp_phone_screen().map_err(e)?, scid, skipenc::publish(scid))));
-                    to_radio.push(st.clone());
+                    to_radio.push(media::screen_stream_to_radio(&st, id));
                 }
                 100 | 101 => {
                     let relay = AudioRelay::new(radio_ip, ty).map_err(e)?;

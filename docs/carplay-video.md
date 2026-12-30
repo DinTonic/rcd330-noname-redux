@@ -42,6 +42,7 @@ the translator and `carplayd` waited for the CPU. Every video byte passes the do
 | Keep-awake: a small packet to the iPhone every 20 ms while its screen is still | `translate/keepawake.rs` | Against a late first frame after a still spell (its power save) |
 | WMM for normal data: backoff 7-63 slots, 3 ms send window | `src/boot/run.sh` (hostapd) | The iPhone's video frame out in one turn on the air |
 | Dongle power saving and USB autosuspend off | `src/boot/run.sh` | No wake-up latency |
+| Screen `latencyMs` 30 to the radio (the iPhone asks 75 on Wi-Fi) | `translate/media.rs` | Frames due about 45 ms sooner, as on a cable; `latency=0` in `wcp-video.txt` keeps the iPhone's |
 
 The settings page's Wi-Fi channel and the `wcp-video.txt` / `wcp-ap.txt` card files (see
 [switches-and-logs.md](switches-and-logs.md)) change some of these for tests.

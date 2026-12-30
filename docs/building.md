@@ -143,7 +143,8 @@ it by itself, and refuses to put a package with new contents under an old versio
 6. **Radio parts**: the plug-in, `wcp-vmf`, `hmiprep`, `wcp-racecalm` (its host tests run first), `wcp-multi` (with
    `hmiprep`'s host tests, run on the program that ships), and the native screen (its hook sites located in your
    update file's screen program by `src/native/locator`, which then checks that no located value is in any file of the
-   repository: `lint: … 0 hits`).
+   repository: `lint: … 0 hits`). `wcp-multi` also takes `wcp-btloop`, whose patch site `src/wcp-btloop/spec.py` finds in
+   your update's `/opt/bt` and checks against `bt.pin` (another `bt`: a WARNING, and the tool then does nothing).
 7. **Package** (`scripts/package.py`, `scripts/package_full.py`): your whole update, every original file byte for byte
    and in order, with this project's files as a separate folder and the after-install wrapper. It refuses anything but
    a whole 5624 6.5" VW PQ update and checks that this project's part on flash stays at or under 8 MiB. The start
