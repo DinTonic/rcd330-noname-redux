@@ -171,6 +171,16 @@ pub fn spawn(listener: TcpListener, radio: TcpStream, ikm: Vec<u8>, connected: A
                             if how.fetch_add(1, Ordering::Relaxed) == 0 {
                                 log(&format!("events: answers matched by order (request CSeq none, answer CSeq {}); first round trip {} ms", m.cseq().unwrap_or("none"), ns / 1_000_000));
                             }
+                            if owner == Owner::Video {
+                                // the answer to a message of video/mod.rs: nobody waits for it
+                                if m.status() != 200 {
+                                    log(&format!("events: the iPhone answered a video message with {}", m.start));
+                                }
+                                if !out.pump() {
+                                    log("events: cannot write to the iPhone");
+                                }
+                                continue;
+                            }
                             if owner == Owner::Ours {
                                 // the answer to a touch request wcpd sent itself: it stays here
                                 ours_answered += 1;
@@ -397,6 +407,9 @@ fn radio_to_phone(mut radio_r: TcpStream, out: &Out, alive: &AtomicBool, quiet: 
                 s.apply(a, out);
                 out.gate.lock().unwrap().on = false;
             }
+        }
+        for plain in super::video::outgoing() {
+            out.gate.lock().unwrap().push(Item { plain, owner: Owner::Video, hid: false });
         }
         if !out.pump() {
             log("events: cannot write to the iPhone");

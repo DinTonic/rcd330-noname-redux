@@ -596,6 +596,33 @@ cncardfile() { # wcp-carname.txt on a card (any mode): its first line = the car 
     hist "$_cnm"; nmstat "$_cnd" "$ID8 up=$(upt): $_cnm"
     return 0
 }
+# wcp-videoclips on a card: the picture test, PARKED CAR ONLY (docs/carplay-video.md). Act once (.done). Only a request in
+# RAM for the translator (videotest.rs), good for 1 minute; none on flash, so no later start can find it.
+CLF=${R}/tmp/wcp-videoclips
+clipcardfile() {
+    _cld=${R}$1
+    [ -f "$_cld/wcp-videoclips" ] || return 1
+    case ",$2," in *,rw,*) ;; *) mount -o remount,rw "$1" 2>/dev/null ;; esac
+    if mv "$_cld/wcp-videoclips" "$_cld/wcp-videoclips.done" 2>/dev/null && [ ! -e "$_cld/wcp-videoclips" ]; then
+        if { echo "up=$(upt)"; echo "dir=$_cld"; } > $CLF.new 2>/dev/null && mv -f $CLF.new $CLF 2>/dev/null; then
+            _clm="video test: asked for by the card (wcp-videoclips, now .done). PARKED CAR ONLY: it does not know the speed"
+        else rm -f $CLF.new 2>/dev/null; _clm="video test: the request could NOT be written"; fi
+    else _clm="wcp-videoclips could not be renamed (card read-only or write-locked?): no video test"; fi
+    hist "$_clm"; nmstat "$_cld" "$ID8 up=$(upt): $_clm"
+    return 0
+}
+CL0= CLTRY=
+clipcheck() { # each round of the main loop: only a card put in by hand while a wireless session runs counts: no card seen for
+    # 30 s or more of it, and not within 2 minutes of power-on, standby or waking (the radio mounts a card late then)
+    upti
+    if [ ! -e $T/wireless-session ] || [ "$PSTATE" = standby ] || [ $((UPI - ${PWAKEU:-0})) -lt 120 ]; then CL0=; CLTRY=; return 0; fi
+    _vc=; while read -r _dv _mp _t _o _r; do case "$_dv" in /dev/mmcblk*) [ -n "$_vc" ] || { _vc=$_mp; _vo=$_o; } ;; esac; done < ${R}/proc/mounts
+    if [ -z "$_vc" ]; then CLTRY=; [ -n "$CL0" ] || CL0=$UPI; return 0; fi
+    [ -z "$CL0" ] || { [ $((UPI - CL0)) -lt 30 ] || CLTRY=xx; CL0=; }
+    [ -n "$CLTRY" ] || return 0
+    # (two looks: the radio may mount a card before its files can be read)
+    if clipcardfile "$_vc" "$_vo"; then CLTRY=; else CLTRY=${CLTRY#x}; fi
+}
 setread() { # the page's request; 1 = none there
     [ -n "$SGST" ] || setstate
     [ -f $RQS ] || return 1
@@ -3742,6 +3769,7 @@ wenv() {
             echo WCP_STANDBY_KEEP=$KEEP
             echo WCP_EARLY_SECS=$EARLY
             echo WCP_SKIPENC=$SKIPENC
+            echo WCP_VIDEOCLIPS=$CLF
             echo WCP_BJLOCAL=$BJLOCAL
             echo WCP_VMF_STEP_MS=$VSTEP
             # Bluetooth dropped after disableBluetooth
@@ -4216,6 +4244,7 @@ while [ $n -lt ${ROUNDS:-100000} ]; do
     [ -n "$LS" ] && [ -f "$C/wcp-nologpage" ] && { ls_stop "the log page off (settings page)"; LSOFF=1; }
     # wcp-off on the card being written (a card put in later: nmcard looks at its switches at once)
     [ -n "$NCARD" ] && [ -f "${R}$NCARD/wcp-off" ] && nmcardfiles "$NCARD" "$NCARDOPTS"
+    clipcheck
     if [ -n "$NMOFF" ]; then say "== $(upt) wcp-off: normal mode ends"; status "$ID8 up=$(upt): normal mode OFF (wcp-off): stopping"; break; fi
     # the logs onto the card about 30 s in, then every 60 s (the end copies them again)
     if [ -z "$ROUNDS" ]; then

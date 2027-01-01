@@ -14,6 +14,15 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 - The native screen no longer reads the whole screen program (10 MB) again at every start to compare its SHA-256: the
   quick check before it starts (size, time, inode against the install's record) stays.
 
+### Video while parked (in development)
+
+- The car is offered to the iPhone as an AirPlay target for videos inside CarPlay. The iPhone's side only: a plain
+  `http` MP4 is fetched through the iPhone and its frames are counted. Nothing is shown or heard yet, `https`, HLS and
+  protected video are refused, and no picture is let through until the software knows the car's speed. See
+  `docs/parked-video.md`.
+- A one-time picture test from the SD card for a parked car (`wcp-videoclips`): three test clips on the CarPlay
+  screen, to learn what the radio's own screen path can show. See `docs/carplay-video.md`.
+
 ### Settings page
 
 - A new car name now also asks "Restart now" or "Later" on Back: the Wi-Fi name only changes when wireless restarts,

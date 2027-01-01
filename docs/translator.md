@@ -206,9 +206,11 @@ Size classes by the frame's bytes: `_s` under 10 KB, `_m` 10-30 KB, `_b` 30 KB o
 | `keys.rs` | Every derivation and cipher above, with the known-answer tests |
 | `media.rs` | Timing relay, screen re-wrap, audio relay and microphone uplink |
 | `skipenc.rs` | The key handshake for handing the screen over unencrypted |
+| `videotest.rs` | The parked-only picture test: local clips on the radio's screen stream ([carplay-video.md](carplay-video.md#picture-test-parked-car-only)) |
 | `events.rs` | The event-channel bridge |
 | `info.rs` | The iPhone's `/info` |
 | `radio.rs` | The plain RTSP client to port 5000, and the cable/dongle guard |
+| `video/` | CarPlay video while parked: the iPhone's side ([parked-video.md](parked-video.md)) |
 | `rtsp.rs`, `plist.rs` | Message and binary-plist codecs |
 | `vmf.rs` | The radio side over VMF, the flag file |
 | `stats.rs` | The timing and frame-rate lines |

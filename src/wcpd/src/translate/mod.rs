@@ -31,6 +31,8 @@ pub mod skipenc;
 pub mod stats;
 pub mod touchfast;
 pub mod transcode;
+pub mod video;
+pub mod videotest;
 pub mod vmf;
 
 use crate::airplay::Profile;
@@ -599,6 +601,9 @@ struct Session {
     torn_down: bool,
     /// The `opus` preset's audio streams (audio_session.rs); unused otherwise.
     audio: audio_session::AudioSess,
+    /// The running screen stream, and the picture test on it (videotest.rs).
+    screen: Option<videotest::ScreenRun>,
+    test: Option<videotest::Run>,
 }
 
 struct Conn {
@@ -620,6 +625,8 @@ struct Conn {
     feed_paused: bool,
     /// When this connection came (a 129:15 from before it belongs to an earlier session).
     since: Instant,
+    /// Video while parked (video/mod.rs); None: not offered on this connection.
+    video: Option<Arc<video::Rx>>,
 }
 
 enum After {
@@ -653,7 +660,8 @@ impl Conn {
         let peer = s.peer_addr().unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
         let peer = SocketAddr::new(plain_ip(peer.ip()), peer.port());
         let id = sh.next.fetch_add(1, Ordering::Relaxed);
-        Conn { id, sh, s, peer, chan: None, ikm: None, sess: None, blocked: Arc::new(Mutex::new(None)), feedback: 0, quiet: false, last_rx: Instant::now(), feed_paused: false, since: Instant::now() }
+        let video = video::Rx::new(id);
+        Conn { id, sh, s, peer, chan: None, ikm: None, sess: None, blocked: Arc::new(Mutex::new(None)), feedback: 0, quiet: false, last_rx: Instant::now(), feed_paused: false, since: Instant::now(), video }
     }
 
     fn run(mut self) {
@@ -677,7 +685,7 @@ impl Conn {
                 }
                 // the read timeout (TICK); a TCP keep-alive failure is TimedOut and ends the connection below
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    if let Some(why) = self.tick() {
+                    if let Some(why) = self.tick().or_else(|| self.videotest_step()) {
                         log(&format!("[{}] {why}; ending the wireless session", self.id));
                         let _ = self.s.shutdown(std::net::Shutdown::Both);
                         ended = Some(why);
@@ -735,6 +743,12 @@ impl Conn {
                     }
                     After::EndSession => self.end_session("TEARDOWN from the iPhone"),
                 }
+            }
+            if let Some(why) = self.videotest_step() {
+                log(&format!("[{}] {why}; ending the wireless session", self.id));
+                let _ = self.s.shutdown(std::net::Shutdown::Both);
+                ended = Some(why);
+                break;
             }
         }
         let block = self.blocked.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -805,7 +819,28 @@ impl Conn {
         }
     }
 
+    /// With video on, a paired iPhone's requests go past video/mod.rs first (its `/info` before pairing too).
     fn handle(&mut self, m: &Msg, pairing: Option<&mut crate::hap::Pairing>) -> (Msg, After) {
+        let Some(v) = &self.video else { return self.handle_radio(m, pairing) };
+        let ikm = match (&self.ikm, self.chan.is_some()) {
+            (Some(k), true) => &k[..],
+            _ if m.path() == "/info" => &[],
+            _ => return self.handle_radio(m, pairing),
+        };
+        let scope = match self.s.peer_addr() { Ok(SocketAddr::V6(a)) => a.scope_id(), _ => 0 };
+        let v = v.clone();
+        match v.before(m, &video::Phone { ip: self.peer.ip(), scope, ikm }) {
+            video::Before::Pass => self.handle_radio(m, pairing),
+            video::Before::Answer(rep) => (rep, After::Nothing),
+            video::Before::Then(other, extra) => {
+                let (mut rep, after) = self.handle_radio(other.as_ref().unwrap_or(m), pairing);
+                v.after(extra, &mut rep);
+                (rep, after)
+            }
+        }
+    }
+
+    fn handle_radio(&mut self, m: &Msg, pairing: Option<&mut crate::hap::Pairing>) -> (Msg, After) {
         let enc = self.chan.is_some();
         let path = m.path().to_string();
         let method = m.method().to_string();
@@ -906,6 +941,10 @@ impl Conn {
                 if !full && self.sh.cfg.audio.transcodes() && self.sess.is_some() {
                     let types = plist::decode(&m.body).and_then(|v| v.get("streams").and_then(Value::array).map(|l| l.iter().filter_map(|e| e.get("type").and_then(Value::int)).collect())).unwrap_or_default();
                     return (self.teardown_streams_opus(m, types), After::Nothing);
+                }
+                let of = |v: Value| v.get("streams").and_then(Value::array).is_some_and(|l| l.iter().any(|e| e.get("type").and_then(Value::int) == Some(110)));
+                if full || plist::decode(&m.body).is_some_and(of) {
+                    self.videotest_abort("TEARDOWN from the iPhone");
                 }
                 let (rep, _) = self.relay(m, m.body.clone());
                 if full {
@@ -1019,7 +1058,7 @@ impl Conn {
             let st = Arc::new(Stats::default());
             let cfg = &self.sh.cfg;
             stats::spawn(self.id, cfg.stat_root.clone(), cfg.stat_every, st.clone(), alive.clone());
-            self.sess = Some(Session { link, alive, stats: st, events_connected: Arc::new(AtomicBool::new(false)), uri: String::new(), torn_down: false, audio: Default::default() });
+            self.sess = Some(Session { link, alive, stats: st, events_connected: Arc::new(AtomicBool::new(false)), uri: String::new(), torn_down: false, audio: Default::default(), screen: None, test: None });
             let _ = ENDING.compare_exchange(self.id, 0, Ordering::Relaxed, Ordering::Relaxed); // a new SETUP after a TEARDOWN on this connection counts as running again
             if self.sh.cfg.audio.from != "default" {
                 log(&format!("[{}] audio preset: {}", self.id, self.sh.cfg.audio.describe()));
@@ -1054,6 +1093,9 @@ impl Conn {
     }
 
     fn end_session(&mut self, why: &str) {
+        if let Some(v) = &self.video {
+            v.close();
+        }
         let Some(mut s) = self.sess.take() else { return };
         ENDING.store(self.id, Ordering::Relaxed); // the Phones state shows the end at once (ENDING)
         s.alive.store(false, Ordering::Relaxed);
@@ -1201,6 +1243,7 @@ impl Conn {
         }
         let e = |x: std::io::Error| x.to_string();
         let mut to_radio = Vec::new();
+        let mut screen_entry = None;
         let mut plans: Vec<(i64, Plan)> = Vec::new();
         for st in req.get("streams").and_then(Value::array).cloned().unwrap_or_default() {
             let ty = st.get("type").and_then(Value::int).unwrap_or(-1);
@@ -1208,8 +1251,11 @@ impl Conn {
             match ty {
                 110 => {
                     media::screen_restart("screen stream SETUP (type 110)");
+                    self.videotest_abort("a new screen stream from the iPhone");
                     plans.push((ty, Plan::Screen(media::tcp_phone_screen().map_err(e)?, scid, skipenc::publish(scid))));
-                    to_radio.push(media::screen_stream_to_radio(&st, id));
+                    let r = media::screen_stream_to_radio(&st, id);
+                    screen_entry = Some(r.clone());
+                    to_radio.push(r);
                 }
                 100 | 101 => {
                     let relay = AudioRelay::new(radio_ip, ty).map_err(e)?;
@@ -1258,7 +1304,9 @@ impl Conn {
                 Plan::Screen(l, scid, se) => {
                     let (output, _) = keys::stream_keys(&ikm, scid);
                     b.set("dataPort", Value::Int(l.local_addr().map_err(e)?.port() as i64));
-                    media::spawn_screen(l, radio_data, scid, output, se, s.stats.clone(), s.alive.clone());
+                    let run = videotest::ScreenRun::new(screen_entry.take().unwrap_or(Value::Bool(false)));
+                    media::spawn_screen(l, radio_data, scid, output, se, s.stats.clone(), s.alive.clone(), run.tap.clone());
+                    s.screen = Some(run);
                 }
                 Plan::Audio(relay, up, scid) => {
                     b.set("dataPort", Value::Int(relay.phone_port() as i64));

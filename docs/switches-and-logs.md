@@ -26,6 +26,7 @@ kept on the radio, so the card can come out).
 | `wcp-noracecalm` | The calming of the radio's SD-card watcher is not done while a card with this file is in | While the card is in |
 | `wcp-btloopfix-off` / `wcp-btloopfix` | The fix for the radio's own Bluetooth re-init loop off (watch only) / on again (the default). Acts within about 2 seconds; a word already changed goes back. A flash keeps the choice | Once |
 | `wcp-nobtloop` | The Bluetooth loop watch does not run at all (or ends, the stock word back) while a card with this file is in | While the card is in |
+| `wcp-videoclips` | **Parked car only.** Plays up to three test clips from the card on the CarPlay screen for about 40 seconds, then the iPhone's picture comes back. It does not know the car's speed and has no speed lock. Acts only when the card goes in while wireless CarPlay runs; see [carplay-video.md](carplay-video.md#picture-test-parked-car-only) | Once |
 | `wcp-rescue` | The next start (two knobs) runs the radio's updater from the USB stick without the screen program; see [recovery.md](recovery.md). Renamed to `wcp-rescue.used`; `wcp-rescue.txt` says what happened | Once |
 
 Files of test builds before 1.0.0 (for example `wcp-normal`, `wcp-test`, `wcp-nativeui`, `wcp-faststart`) are

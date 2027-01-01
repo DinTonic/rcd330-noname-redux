@@ -47,6 +47,35 @@ the translator and `carplayd` waited for the CPU. Every video byte passes the do
 The settings page's Wi-Fi channel and the `wcp-video.txt` / `wcp-ap.txt` card files (see
 [switches-and-logs.md](switches-and-logs.md)) change some of these for tests.
 
+## Picture test (parked car only)
+
+A one-time test that answers two questions about the radio's own screen path: does it show video that is not the
+800×480 CarPlay picture, and does it put B-frames in the right order. It is a measurement, not a video player.
+
+**Only in a parked car.** The test does not know the car's speed and has no speed lock. A real feature would need a
+verified lock that refuses video whenever the speed is unknown.
+
+1. On a Mac: `swift scripts/make-video-test-clips.swift ~/wcp-clips` makes three 10-second test patterns with
+   the Mac's own encoder (nothing to install). They stay out of git and out of the packages.
+2. Copy `wcp-clip1.h264`, `wcp-clip2.h264` and `wcp-clip3.h264` to the root of an SD card and add an empty file named
+   `wcp-videoclips`. The card must be unlocked.
+3. Park. With **no card in the radio**, start wireless CarPlay and leave its picture on for at least three minutes.
+   Then put the card in. The test starts within about a minute. A card that was already in does nothing: take it out,
+   wait two minutes, put it back. If nothing starts, rename `wcp-videoclips.done` back to `wcp-videoclips` for another
+   try.
+4. Film the screen. The clips are 800×480 without B-frames, 1280×720 without, and 1280×720 with. Look for the
+   white border on all four edges, a round circle, and a frame number and yellow block that only move forwards.
+5. The iPhone's picture comes back by itself, or the session ends and the iPhone reconnects. If neither happens, press
+   RADIO and then APP.
+
+How it works (`translate/videotest.rs`): when a card goes in during a session, `run.sh` renames its file to `.done`
+and leaves a request in RAM that is good for one minute. All clips are read and checked first (H.264 Annex B, at most
+1280×720, 6 MiB and 450 pictures each); a bad one is left out, and with none left the screen is not touched. Each clip
+gets its own screen stream on the radio side, because the decoder takes the picture size only when it starts.
+Meanwhile the iPhone's frames are read and dropped. Afterwards the iPhone's saved configuration goes into a new
+stream, and `carplayd` asks for a keyframe. If none comes within 12 seconds the session ends. `translate.log` gets a
+line at the start and the end of each clip, and one when the iPhone's picture is back.
+
 ## Measuring
 
 - One summary per session in `translate.log` (card `wcp-translate.txt`), written at the session's end so nothing is

@@ -97,7 +97,7 @@ fn read_env(path: &str) -> HashMap<String, String> {
 /// environment wins). Every key such a part reads must be listed here, or e.g.
 /// the card switch wcp-btvisible (WCP_BTQUIET=0) would never reach ui.rs. The source scan in the tests keeps this list
 /// complete.
-const ENV_FROM_FILE: [&str; 7] = ["WCP_ADDONLY", "WCP_MDNS_JOIN", "WCP_BTQUIET", "WCP_HITCHLOG", "WCP_PIN", "WCP_CRYPTO", "WCP_NAME_LIVE"];
+const ENV_FROM_FILE: [&str; 8] = ["WCP_ADDONLY", "WCP_MDNS_JOIN", "WCP_BTQUIET", "WCP_HITCHLOG", "WCP_PIN", "WCP_CRYPTO", "WCP_NAME_LIVE", "WCP_VIDEOCLIPS"];
 /// Read from the process environment only, on purpose: never in ap.env (other modes, tests, or set on run.sh's
 /// command line: WCP_BENCH).
 #[cfg(test)]

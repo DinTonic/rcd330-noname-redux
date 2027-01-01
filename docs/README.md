@@ -26,6 +26,7 @@ Guides for wireless CarPlay on the Volkswagen RCD 330 "Noname" (`6RD035187B`, so
 | [airplay-server.md](airplay-server.md), [device-plugin.md](device-plugin.md) | Background on the radio's AirPlay server and device plug-in |
 | [clean-restart.md](clean-restart.md) | Why the radio is restarted with the two knobs |
 | [carplay-video.md](carplay-video.md) | Frame rate and smoothness: measurements and what limits them |
+| [parked-video.md](parked-video.md) | CarPlay video while parked: the iPhone's side, in development (nothing is shown yet) |
 
 Also: [../CHANGELOG.md](../CHANGELOG.md) (what each release contains), [../CONTRIBUTING.md](../CONTRIBUTING.md)
 (branches, pull requests, test reports in Discussions).
