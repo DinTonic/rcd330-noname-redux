@@ -32,15 +32,12 @@ static PIN: Mutex<String> = Mutex::new(String::new());
 static INFO: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 static SERVER: Mutex<String> = Mutex::new(String::new());
 static LOG: Mutex<Option<File>> = Mutex::new(None);
-/// Bytes written to the log file (translate/stats.rs: log bytes per second in the stat line)
-pub static LOG_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn log(m: &str) {
     let up = fs::read_to_string("/proc/uptime").unwrap_or_default();
     let up = up.split_whitespace().next().unwrap_or("?").to_string();
     if let Ok(mut g) = LOG.lock() {
         if let Some(f) = g.as_mut() {
-            LOG_BYTES.fetch_add((up.len() + m.len() + 4) as u64, std::sync::atomic::Ordering::Relaxed);
             let _ = writeln!(f, "[{up}] {m}");
         }
     }
@@ -156,7 +153,7 @@ pub struct Advert {
 }
 
 /// Everything `start` does except serving port 7000: the log, the car key, the identity, `/info`, mDNS
-/// and the packet log. The translator (src/translate) uses it with its own port-7000 server.
+/// and the IPv4 mDNS watch. The translator (src/translate) uses it with its own port-7000 server.
 #[allow(clippy::too_many_arguments)]
 pub fn advertise(iface: &str, name: &str, ipv4: &str, profile: &Profile, profile_from: &str, notes: &[String], with_key: bool, log_path: &str) -> (Probe, Advert) {
     if let Ok(f) = OpenOptions::new().create(true).append(true).open(log_path) {
@@ -191,7 +188,7 @@ pub fn advertise(iface: &str, name: &str, ipv4: &str, profile: &Profile, profile
     let p = Probe { info, iface: iface.into(), name: name.into(), ipv4: ipv4.into() };
     {
         let (iface, name, ipv4, txt) = (p.iface.clone(), p.name.clone(), p.ipv4.clone(), txt.clone());
-        crate::thr::spawn("sniff", move || retry_until_up("packet log", || sniff(&iface, &name, &ipv4, &txt)));
+        crate::thr::spawn("sniff", move || retry_until_up("IPv4 mDNS watch", || sniff(&iface, &name, &ipv4, &txt)));
     }
     {
         let (iface, name, ipv4) = (p.iface.clone(), p.name.clone(), p.ipv4.clone());
@@ -632,7 +629,7 @@ fn mdns(iface: &str, name: &str, ipv4: &str, txt: &[String]) -> io::Result<()> {
                 if let Some(f) = HOST_HOOK.get() { f(h); }
             }
         }
-        if logged < 300 && (mdns_ours(&q, &ans) || mdns_full_lines()) {
+        if logged < 300 && mdns_ours(&q, &ans) {
             logged += 1;
             log(&format!("mDNS from {from}: asks {q:?} tells {ans:?}"));
         } else {
@@ -727,19 +724,10 @@ impl MdnsSummary {
     }
 }
 
-/// Before this start's first CarPlay session (pairing, the first connection): full lines. After it: summaries.
-fn mdns_full_lines() -> bool {
-    static HAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    use std::sync::atomic::Ordering::Relaxed;
-    if HAD.load(Relaxed) { return false; }
-    if crate::translate::active_session().is_some() { HAD.store(true, Relaxed); return false; }
-    true
-}
-
-// ---------- packet summary ----------
+// ---------- IPv4 mDNS ----------
 
 /// IPv4 socket on port 5353 for answering. The radio's kernel has no IPv4 multicast receive, so the
-/// packet log spots the queries and the answers go straight back to the asking phone.
+/// packet socket spots the queries and the answers go straight back to the asking phone.
 fn mdns4_socket() -> io::Result<UdpSocket> {
     let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0) };
     if fd < 0 {
@@ -776,7 +764,7 @@ pub fn mdns4_query(p: &[u8]) -> Option<(std::net::SocketAddrV4, &[u8])> {
 }
 
 /// Classic BPF for "IPv4, UDP, not a fragment, destination port 5353" on Ethernet frames (what `tcpdump -dd 'ip and udp
-/// dst port 5353'` prints): once the packet log is full only these still matter to `sniff` (the IPv4 mDNS answers).
+/// dst port 5353'` prints): only these matter to `sniff` (the IPv4 mDNS answers).
 const MDNS4_FILTER: [(u16, u8, u8, u32); 11] = [
     (0x28, 0, 0, 12),     // ldh [12]            EtherType
     (0x15, 0, 8, 0x0800), // jeq IPv4 else drop
@@ -898,10 +886,6 @@ fn join_watch(iface: &str, sock: UdpSocket, dest: SocketAddrV6, name: &str, txt:
     }
 }
 
-/// Set when a screen stream starts (media.rs spawn_screen): the packet log ends and the IPv4-mDNS
-/// kernel filter goes on at the next packet. Never reset: sniff only fails before its loop, so it is not restarted
-/// after a screen stream started in this process (a restart then would end its packet log at its first packet).
-pub static SCREEN_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn sniff(iface: &str, name: &str, ipv4: &str, txt: &[String]) -> io::Result<()> {
     let m4 = match mdns4_socket() {
@@ -927,9 +911,12 @@ fn sniff(iface: &str, name: &str, ipv4: &str, txt: &[String]) -> io::Result<()> 
     if unsafe { libc::bind(fd, &sll as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_ll>() as u32) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    log(&format!("packet log on {iface}"));
+    // only IPv4 mDNS reaches wcpd (kernel filter): the queries the IPv4 answer below needs
+    match mdns4_only(fd) {
+        Ok(()) => log(&format!("IPv4 mDNS watch on {iface}")),
+        Err(e) => log(&format!("IPv4 mDNS watch on {iface}: the kernel filter failed ({e}): every packet comes")),
+    }
     let mut b = [0u8; 2048];
-    let mut shown = 0;
     loop {
         let mut from: libc::sockaddr_ll = unsafe { std::mem::zeroed() };
         let mut fl = std::mem::size_of::<libc::sockaddr_ll>() as u32;
@@ -946,7 +933,7 @@ fn sniff(iface: &str, name: &str, ipv4: &str, txt: &[String]) -> io::Result<()> 
                     if let Some(l) = crate::translate::bonjour::observe(dns, || from_us(&us, iface) || v4.is_some_and(|x| src.ip().octets() == x), &crate::carname::session_or(name), PORT, &src, iface) {
                         log(&l);
                     }
-                    if answered < 300 && (mdns_ours(&q, &a) || mdns_full_lines()) {
+                    if answered < 300 && mdns_ours(&q, &a) {
                         log(&format!("mDNS (IPv4) from {src}: asks {q:?} tells {a:?}"));
                     } else {
                         summ4.count(&q, &a);
@@ -977,57 +964,7 @@ fn sniff(iface: &str, name: &str, ipv4: &str, txt: &[String]) -> io::Result<()> 
                 }
             }
         }
-        // only the first 600 packets are logged; then the kernel filter keeps every other packet away.
-        // Or sooner: as soon as a screen stream starts (measured: ~460 of the 600 lines fell into the first
-        // second of video at every wcpd start, 5.5-7 % of the core); the join, DHCP and pairing lines come before it.
-        // One try only (shown = 600 either way).
-        if shown < 600 && SCREEN_STARTED.load(std::sync::atomic::Ordering::Relaxed) {
-            let k = shown;
-            shown = 600;
-            match mdns4_only(fd) {
-                Ok(()) => log(&format!("packet log: the screen stream started, {k} packets logged; from now on only IPv4 mDNS reaches wcpd (kernel filter)")),
-                Err(e) => log(&format!("packet log: the screen stream started, {k} packets logged; the kernel filter failed ({e}): every packet still comes (not logged)")),
-            }
-        }
-        if shown < 600 {
-            if let Some(s) = summary(&b[..n as usize]) {
-                shown += 1;
-                log(&format!("pkt {dir} {s}"));
-                if shown == 600 {
-                    match mdns4_only(fd) {
-                        Ok(()) => log("packet log: 600 packets logged; from now on only IPv4 mDNS reaches wcpd (kernel filter)"),
-                        Err(e) => log(&format!("packet log: 600 packets logged; the kernel filter failed ({e}): every packet still comes")),
-                    }
-                }
-            }
-        }
     }
-}
-
-/// One line per packet: addresses, protocol, ports and length.
-pub fn summary(p: &[u8]) -> Option<String> {
-    if p.len() < 14 {
-        return None;
-    }
-    let mac = |o: usize| p[o..o + 6].iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(":");
-    let et = u16::from_be_bytes([p[12], p[13]]);
-    let l = &p[14..];
-    let ports = |q: &[u8]| if q.len() >= 4 { format!(" {}>{}", u16::from_be_bytes([q[0], q[1]]), u16::from_be_bytes([q[2], q[3]])) } else { String::new() };
-    let proto = |n: u8| match n { 6 => "tcp".to_string(), 17 => "udp".into(), 58 => "icmp6".into(), 1 => "icmp".into(), x => format!("proto{x}") };
-    let s = match et {
-        0x0800 if l.len() >= 20 => {
-            let hl = ((l[0] & 15) as usize) * 4;
-            format!("ipv4 {}.{}.{}.{} > {}.{}.{}.{} {}{}", l[12], l[13], l[14], l[15], l[16], l[17], l[18], l[19], proto(l[9]), ports(l.get(hl..).unwrap_or(&[])))
-        }
-        0x86dd if l.len() >= 40 => {
-            let a = |o: usize| Ipv6Addr::from(<[u8; 16]>::try_from(&l[o..o + 16]).unwrap()).to_string();
-            format!("ipv6 {} > {} {}{}", a(8), a(24), proto(l[6]), ports(&l[40..]))
-        }
-        0x0806 => "arp".into(),
-        0x888e => "eapol (Wi-Fi key exchange)".into(),
-        x => format!("ethertype 0x{x:04x}"),
-    };
-    Some(format!("{} > {} {s} len {}", mac(6), mac(0), p.len()))
 }
 
 #[cfg(test)]
@@ -1173,16 +1110,5 @@ mod tests {
         p.extend_from_slice(&[4, b'_', b'r', b'a', b'p', 0xc0, 21, 0, 12, 0, 1]);
         let (q, _) = names(&p).unwrap();
         assert_eq!(q, vec!["_airplay._tcp.local", "_rap._tcp.local"]);
-    }
-    #[test]
-    fn summarises_ipv4_tcp() {
-        let mut p = vec![0u8; 14 + 20 + 4];
-        p[12] = 8;
-        p[14] = 0x45;
-        p[14 + 9] = 6;
-        p[14 + 12..14 + 16].copy_from_slice(&[192, 168, 43, 10]);
-        p[14 + 16..14 + 20].copy_from_slice(&[192, 168, 43, 1]);
-        p[34..38].copy_from_slice(&[0xc0, 0x00, 0x1b, 0x58]);
-        assert!(summary(&p).unwrap().contains("ipv4 192.168.43.10 > 192.168.43.1 tcp 49152>7000"));
     }
 }

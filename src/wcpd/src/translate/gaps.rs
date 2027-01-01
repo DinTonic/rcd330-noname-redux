@@ -181,20 +181,15 @@ impl GapCounters {
         }
     }
 
-    /// The window's line (counters moved into the totals); None when it had no frame.
-    pub fn take_line(&self, t_secs: f64) -> Option<String> {
-        let v: Vec<u64> = (0..N).map(|i| {
+    /// The counters so far moved into the totals.
+    pub fn fold(&self) {
+        for i in 0..N {
             let x = self.win[i].swap(0, Ordering::Relaxed);
             self.tot[i].fetch_add(x, Ordering::Relaxed);
-            x
-        }).collect();
-        if v[FRAMES] == 0 && v[WRITTEN] == 0 && v[TOUCH..TOUCH + 6].iter().all(|x| *x == 0) {
-            return None;
         }
-        Some(format!("gaps: t={t_secs:.0} {}", fields(&v)))
     }
 
-    /// The session's totals (call `take_line` first so the last window is in).
+    /// The session's totals (call `fold` first).
     pub fn total_line(&self) -> String {
         let v: Vec<u64> = (0..N).map(|i| self.tot[i].load(Ordering::Relaxed)).collect();
         format!("gaps total: {}", fields(&v))

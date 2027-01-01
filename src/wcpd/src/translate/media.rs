@@ -102,7 +102,6 @@ fn set_fifo(_prio: i32) -> Result<(), std::io::Error> {
 pub static SCREEN_RESTARTS: AtomicU64 = AtomicU64::new(0);
 /// (where wcpd's CPU goes) reads on the iPhone's screen socket that got bytes, and TCP_QUICKACK calls
 pub static SCREEN_READS: AtomicU64 = AtomicU64::new(0);
-pub static QUICKACKS: AtomicU64 = AtomicU64::new(0);
 static SCREEN_RESTART_LAST: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 pub fn screen_restart(why: &str) {
     let mut g = SCREEN_RESTART_LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -144,14 +143,11 @@ pub struct VideoBufs {
     pub rt: bool,
     /// TCP quick ACK on the iPhone's screen connection (`QuickAck`)
     pub quickack: QuickAck,
-    /// the hitch diagnostics (hitchlog.rs: TCP_INFO per hitch, the screen connection's packet capture, audio
-    /// lateness lines); off with WCP_HITCHLOG=0 (card wcp-nohitchlog) or `hitchlog=off` in wcp-video.txt
-    pub hitchlog: bool,
     /// `latencyMs` the radio gets in the screen stream SETUP; 0 = the iPhone's own (75 on Wi-Fi; a cable's lead
     /// is about 29 ms). `latency=N` in wcp-video.txt.
     pub latency_ms: u32,
 }
-pub const VIDEO_BUFS_DEFAULT: VideoBufs = VideoBufs { phone_kb: 128, radio_kb: 64, rt: true, quickack: QuickAck::On, hitchlog: true, latency_ms: 30 };
+pub const VIDEO_BUFS_DEFAULT: VideoBufs = VideoBufs { phone_kb: 128, radio_kb: 64, rt: true, quickack: QuickAck::On, latency_ms: 30 };
 
 /// The screen stream (type 110) as the radio gets it: `latencyMs` set to `video_bufs().latency_ms` unless that is 0.
 pub fn screen_stream_to_radio(st: &Value, id: impl std::fmt::Display) -> Value {
@@ -184,15 +180,6 @@ pub fn quickack_env(v: Option<&str>) -> Option<QuickAck> {
     match v.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
         Some("0") | Some("off") => Some(QuickAck::Off("WCP_QUICKACK=0, card wcp-noquickack")),
         Some("1") | Some("on") => Some(QuickAck::On),
-        _ => None,
-    }
-}
-
-/// WCP_HITCHLOG's value: `0` or `off` = off, `1` or `on` = on, anything else (or unset) = no say.
-pub fn hitchlog_env(v: Option<&str>) -> Option<bool> {
-    match v.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("0") | Some("off") => Some(false),
-        Some("1") | Some("on") => Some(true),
         _ => None,
     }
 }
@@ -244,7 +231,6 @@ impl QuickAcker {
             return None;
         }
         self.rearms += 1;
-        QUICKACKS.fetch_add(1, Ordering::Relaxed);
         match set_quickack(self.fd) {
             Ok(()) => None,
             Err(e) => {
@@ -285,10 +271,6 @@ pub fn parse_video_bufs(text: &str, notes: &mut Vec<String>) -> VideoBufs {
             match val.trim() { "off" => v.rt = false, "on" => v.rt = true, _ => notes.push(format!("ignored (rt=on or rt=off): {l:?}")) }
             continue;
         }
-        if k.trim() == "hitchlog" {
-            match val.trim() { "off" => v.hitchlog = false, "on" => v.hitchlog = true, _ => notes.push(format!("ignored (hitchlog=on or hitchlog=off): {l:?}")) }
-            continue;
-        }
         if k.trim() == "latency" {
             match val.trim().parse::<u32>() { Ok(n) if n == 0 || (10..=500).contains(&n) => v.latency_ms = n, _ => notes.push(format!("ignored (latency=0 or 10..500): {l:?}")) }
             continue;
@@ -317,9 +299,6 @@ pub fn load_video_bufs(get: &dyn Fn(&str) -> Option<String>, notes: &mut Vec<Str
     };
     if let Some(q) = quickack_env(get("WCP_QUICKACK").as_deref()) {
         v.quickack = q;
-    }
-    if let Some(h) = hitchlog_env(get("WCP_HITCHLOG").as_deref()) {
-        v.hitchlog = h;
     }
     (v, from)
 }
@@ -603,74 +582,22 @@ pub struct Stats {
     pub skipenc: std::sync::atomic::AtomicU8,
     /// Visible hitches (in motion) against still-screen ones, and the frame rate while in motion (`Motion`).
     pub motion: Motion,
-    /// the last video frames' timing, for the heavy-scrolling lines (stats.rs `heavy_line`)
-    pub ring: FrameRing,
     /// keep-awake (keepawake.rs, off by default): its latest send in this session (ns after `start` + 1; 0 =
-    /// none). Only after one do the `hitch` lines carry its field.
+    /// none).
     pub ka_last_ns: AtomicU64,
-    /// keep-awake's latest answer: its arrival (ns after `start` + 1; 0 = none) and round trip in ms.
-    pub ka_ans_ns: AtomicU64,
-    pub ka_ans_rtt: AtomicU64,
     /// frame gap histograms (gaps.rs)
     pub gaps: super::gaps::GapCounters,
-}
-
-/// (why does the iPhone send fewer frames on heavy content: ~49 fps against 60 on light content, seen on a real radio)
-/// The last RING video frames, written by the screen thread (a few relaxed stores per frame, no lock), read by the
-/// reporter only for an interval with fps_in under 50 at over 5 Mbit/s: per frame its arrival gap, the iPhone's own
-/// gap (from its frame time; u32::MAX = none), its size, and how long we took with the frame before it.
-pub const RING: usize = 256;
-pub struct FrameRing {
-    pub n: AtomicU64,
-    pub arr_us: [std::sync::atomic::AtomicU32; RING],
-    pub own_us: [std::sync::atomic::AtomicU32; RING],
-    pub bytes: [std::sync::atomic::AtomicU32; RING],
-    pub busy_us: [std::sync::atomic::AtomicU32; RING],
-}
-
-impl Default for FrameRing {
-    fn default() -> FrameRing {
-        let a = || std::array::from_fn(|_| std::sync::atomic::AtomicU32::new(0));
-        FrameRing { n: AtomicU64::new(0), arr_us: a(), own_us: a(), bytes: a(), busy_us: a() }
-    }
-}
-
-impl FrameRing {
-    /// One video frame (gaps and busy time in ns, `own` None: no usable frame time).
-    pub fn push(&self, arr_ns: u64, own_ns: Option<u64>, bytes: u64, busy_ns: u64) {
-        let i = (self.n.load(Ordering::Relaxed) % RING as u64) as usize;
-        let us = |v: u64| (v / 1000).min(u32::MAX as u64 - 1) as u32;
-        self.arr_us[i].store(us(arr_ns), Ordering::Relaxed);
-        self.own_us[i].store(own_ns.map_or(u32::MAX, us), Ordering::Relaxed);
-        self.bytes[i].store(bytes.min(u32::MAX as u64) as u32, Ordering::Relaxed);
-        self.busy_us[i].store(us(busy_ns), Ordering::Relaxed);
-        self.n.fetch_add(1, Ordering::Release);
-    }
-    /// The frames pushed since `from` (at most RING), oldest first: (arrival us, own us or None, bytes, busy us).
-    pub fn since(&self, from: u64) -> (u64, Vec<(u32, Option<u32>, u32, u32)>) {
-        let n = self.n.load(Ordering::Acquire);
-        let start = from.max(n.saturating_sub(RING as u64));
-        let v = (start..n).map(|k| {
-            let i = (k % RING as u64) as usize;
-            let o = self.own_us[i].load(Ordering::Relaxed);
-            (self.arr_us[i].load(Ordering::Relaxed), (o != u32::MAX).then_some(o), self.bytes[i].load(Ordering::Relaxed), self.busy_us[i].load(Ordering::Relaxed))
-        }).collect();
-        (n, v)
-    }
 }
 
 /// ("how smooth was it while moving") A real radio log: 171 hitches, most on a still screen (~1 KB frames,
 /// nothing to see). A hitch counts as VISIBLE when the picture was moving: the screen stream carried at least
 /// MOTION_BPS over the last second (300 kB/s, from radio logs), or a touch was sent in the last second
 /// (scrolling); else it is a still-screen hitch (only counted). Per `stat` line (only when there was one):
-/// ` hitch_vis=<n>/<worst gap>ms hitch_still=<n>`; at the end: both totals, the worst visible gap, and the median fps
+/// At the session's end: visible and still-screen hitch totals, the worst visible gap, and the median fps
 /// of the 2 s intervals in motion.
 pub const MOTION_BPS: u64 = 300_000;
 #[derive(Default)]
 pub struct Motion {
-    pub iv_vis: AtomicU64,
-    pub iv_still: AtomicU64,
-    pub iv_vis_gap_ns: AtomicU64,
     pub vis: AtomicU64,
     pub still: AtomicU64,
     pub vis_worst_ns: AtomicU64,
@@ -681,20 +608,11 @@ pub struct Motion {
 impl Motion {
     pub fn hitch(&self, visible: bool, gap_ns: u64) {
         if visible {
-            self.iv_vis.fetch_add(1, Ordering::Relaxed);
             self.vis.fetch_add(1, Ordering::Relaxed);
-            self.iv_vis_gap_ns.fetch_max(gap_ns, Ordering::Relaxed);
             self.vis_worst_ns.fetch_max(gap_ns, Ordering::Relaxed);
         } else {
-            self.iv_still.fetch_add(1, Ordering::Relaxed);
             self.still.fetch_add(1, Ordering::Relaxed);
         }
-    }
-    /// The interval's fields for the `stat` line ("" when it had no hitch).
-    pub fn take_line(&self) -> String {
-        let (v, s, g) = (self.iv_vis.swap(0, Ordering::Relaxed), self.iv_still.swap(0, Ordering::Relaxed), self.iv_vis_gap_ns.swap(0, Ordering::Relaxed));
-        if v + s == 0 { return String::new(); }
-        format!(" hitch_vis={v}/{}ms hitch_still={s}", g / 1_000_000)
     }
     /// An interval of `bytes` over `secs` with `fps`: kept when it was in motion.
     pub fn interval(&self, bytes: u64, secs: f64, fps: f64) {
@@ -863,10 +781,9 @@ impl FrameTiming {
 /// (held up before it reached us: Wi-Fi, power save, the iPhone's sending), `body` = its bytes trickled in slowly
 /// (a slow or retrying link); `queued` = bytes already waiting in the kernel behind it (a burst: frames held up and
 /// released together); `since` = time since the previous hitch (a steady ~1 s rhythm would point at the iPhone's
-/// periodic off-channel trips). At most `HITCH_LINES` lines a session, then only counted; `summary` for the end.
+/// periodic off-channel trips). Counted only; `summary` for the end.
 #[derive(Default)]
 pub struct Hitches {
-    pub logged: u32,
     pub n: u64,
     pub ours: u64,
     pub waited: u64,
@@ -876,55 +793,32 @@ pub struct Hitches {
     pub visible: u64,
     last_ns: u64,
     since: Vec<u64>,
-    /// every hitch's arrival time (ns), for the beacon phase lock in the summary
-    times: Vec<u64>,
 }
-pub const HITCH_LINES: u32 = 80;
 impl Hitches {
     /// A video frame: `t_ns` its arrival (any clock), `gap`/`own` as in `FrameTiming::frame`, `busy`/`wait`/`body` in ns
-    /// (see above), `size` its body bytes, `queued` bytes waiting behind it. A line when it is a hitch worth logging.
-    pub fn frame(&mut self, t_ns: u64, gap: u64, own: Option<u64>, busy: u64, wait: u64, body: u64, size: usize, queued: u64, visible: bool) -> Option<String> {
-        let o = own?;
+    /// (see above), `queued` bytes waiting behind it. Counted when it is a hitch.
+    pub fn frame(&mut self, t_ns: u64, gap: u64, own: Option<u64>, busy: u64, wait: u64, body: u64, queued: u64, visible: bool) {
+        let Some(o) = own else { return };
         if gap <= 50_000_000 || o >= 34_000_000 {
-            return None;
+            return;
         }
         self.n += 1;
         if visible { self.visible += 1; }
-        let ms = |v: u64| v / 1_000_000;
         // the biggest share of the gap names the cause (ties: ours first, then waiting)
-        let cause = if busy >= wait && busy >= body {
+        if busy >= wait && busy >= body {
             self.ours += 1;
-            "ours (still busy with the previous frame)"
         } else if wait >= body {
             self.waited += 1;
-            "held up before it reached us (Wi-Fi / power save / the iPhone's sending)"
         } else {
             self.slow += 1;
-            "its bytes came in slowly (slow or retrying link)"
-        };
+        }
         if queued >= 4096 {
             self.burst += 1;
         }
-        if self.times.len() < 8192 {
-            self.times.push(t_ns);
+        if self.last_ns != 0 && self.since.len() < 4096 {
+            self.since.push(t_ns.saturating_sub(self.last_ns));
         }
-        let since = if self.last_ns == 0 { None } else { Some(t_ns.saturating_sub(self.last_ns)) };
         self.last_ns = t_ns;
-        if let Some(v) = since {
-            if self.since.len() < 4096 {
-                self.since.push(v);
-            }
-        }
-        if self.logged >= HITCH_LINES {
-            return None;
-        }
-        self.logged += 1;
-        Some(format!(
-            "screen: hitch {} ms{} (iPhone's own gap {} ms): busy with the previous frame {} ms, waited for this one {} ms, its {} KB came in over {} ms, {} bytes queued behind it, {}; cause: {}",
-            ms(gap), if visible { ", visible (in motion)" } else { ", still screen" }, ms(o), ms(busy), ms(wait), size / 1024, ms(body), queued,
-            since.map(|v| format!("{} ms after the previous hitch", ms(v))).unwrap_or_else(|| "the first hitch".to_string()),
-            cause
-        ))
     }
     /// The session's hitch totals, and how regular they were (share of intervals within 0.9-1.1 s and their median).
     pub fn summary(&self) -> String {
@@ -933,73 +827,9 @@ impl Hitches {
         let med = v.get(v.len() / 2).map(|x| format!("{} ms", x / 1_000_000)).unwrap_or_else(|| "-".to_string());
         let near1s = v.iter().filter(|x| (900_000_000..=1_100_000_000).contains(*x)).count();
         format!(
-            "screen: hitches (made on time, arrived over 50 ms late): {} ({} logged; visible in motion {}, still screen {}): ours {}, held up before us {}, slow bytes {}; with a burst behind {}; time between hitches median {}, {} of {} within 0.9-1.1 s",
-            self.n, self.logged, self.visible, self.n - self.visible, self.ours, self.waited, self.slow, self.burst, med, near1s, v.len()
-        ) + &super::hitchlog::phase_text(&self.times).map(|p| format!("; {p}")).unwrap_or_default()
-    }
-}
-
-/// One log line per pause in the picture (a video frame arriving more than 100 ms after the one before), at
-/// most `PAUSE_LINES` a session (then only counted): the pause on arrival, the iPhone's own gap between the two frames
-/// (about the same = it made no frame; much smaller = the frame was made but held up on the way), the two frame
-/// times as sent (header bytes 8..16), the last touch report relative to the pause's start with its round trip, and
-/// how many frames came within 20 ms after (a burst = frames held up and delivered together). The line is finished
-/// at the first frame more than 20 ms later (or at the end). Only pauses worth a line get one: a touch sent in the
-/// second before the pause or during it, the iPhone's own gap under 80 % of the arrival gap (held up), or no frame
-/// time; the rest (a still picture: nothing to draw) are only counted (`still`), so they cannot use up the lines.
-pub const PAUSE_NS: u64 = 100_000_000;
-pub const PAUSE_LINES: u32 = 300;
-#[derive(Default)]
-pub struct Pauses {
-    open: Option<(u64, String, u32)>,
-    pub logged: u32,
-    pub more: u64,
-    pub still: u64,
-}
-impl Pauses {
-    /// A video frame at `t_ns` (any clock in ns), `gap` after the one before; `own` the iPhone's own gap; `prev8`/`now8`
-    /// the two frames' header bytes 8..16; `touch_ns` when the last touch report was sent (same clock, 0 = none) and
-    /// its round trip (0 = no answer yet). Returns the lines finished now.
-    pub fn frame(&mut self, t_ns: u64, gap: u64, own: Option<u64>, prev8: &[u8], now8: &[u8], touch_ns: u64, rtt_ns: u64) -> Vec<String> {
-        let mut out = Vec::new();
-        if let Some((t0, _, n)) = self.open.as_mut() {
-            if t_ns.saturating_sub(*t0) <= 20_000_000 && gap <= PAUSE_NS {
-                *n += 1;
-                return out;
-            }
-            out.extend(self.finish());
-        }
-        if gap > PAUSE_NS {
-            let start = t_ns.saturating_sub(gap);
-            let touched = touch_ns != 0 && touch_ns + 1_000_000_000 >= start;
-            let held = own.is_none_or(|o| o * 5 < gap * 4);
-            if !touched && !held {
-                self.still += 1;
-                return out;
-            }
-            if self.logged >= PAUSE_LINES {
-                self.more += 1;
-                return out;
-            }
-            self.logged += 1;
-            let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-            let touch = if touch_ns == 0 {
-                "no touch yet".to_string()
-            } else if touch_ns <= start {
-                format!("last touch sent {} ms before it began", (start - touch_ns) / 1_000_000)
-            } else {
-                format!("a touch sent {} ms into it", (touch_ns - start) / 1_000_000)
-            };
-            let rtt = if rtt_ns == 0 { "-".to_string() } else { format!("{} ms", rtt_ns / 1_000_000) };
-            let ownt = own.map(|o| format!("{} ms", o / 1_000_000)).unwrap_or_else(|| "-".into());
-            let line = format!("screen: pause {} ms on arrival, iPhone's own gap {ownt} (frame times {} -> {}); {touch}, last round trip {rtt}",
-                               gap / 1_000_000, hex(prev8), hex(now8));
-            self.open = Some((t_ns, line, 0));
-        }
-        out
-    }
-    pub fn finish(&mut self) -> Option<String> {
-        self.open.take().map(|(_, l, n)| format!("{l}; then {n} frame(s) within 20 ms"))
+            "screen: hitches (made on time, arrived over 50 ms late): {} (visible in motion {}, still screen {}): ours {}, held up before us {}, slow bytes {}; with a burst behind {}; time between hitches median {}, {} of {} within 0.9-1.1 s",
+            self.n, self.visible, self.n - self.visible, self.ours, self.waited, self.slow, self.burst, med, near1s, v.len()
+        )
     }
 }
 
@@ -1061,10 +891,7 @@ impl Default for Stats {
             event_fd: std::sync::atomic::AtomicI32::new(-1),
             skipenc: std::sync::atomic::AtomicU8::new(0),
             motion: Motion::default(),
-            ring: FrameRing::default(),
             ka_last_ns: z(),
-            ka_ans_ns: z(),
-            ka_ans_rtt: z(),
             gaps: Default::default(),
         }
     }
@@ -1357,8 +1184,6 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
             Err(e) => return log(&format!("screen: iPhone {peer} connected, but the radio's screen port {radio} refused: {e}")),
         };
         let _ = car.set_nodelay(true);
-        // the packet log ends now (probe.rs sniff: the kernel filter at its next packet)
-        crate::probe::SCREEN_STARTED.store(true, Ordering::Relaxed);
         log(&format!("screen: thread {}", thread_fast(0)));
         let bufs = {
             use std::os::fd::AsRawFd;
@@ -1377,28 +1202,6 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
             log(&line);
             q
         };
-        // why the hitches happen (hitchlog.rs): the packets of this connection, TCP_INFO per hitch
-        let hitchlog = video_bufs().hitchlog;
-        let capture = if hitchlog {
-            let local = phone.local_addr().ok();
-            let ifx = local.map(|a| super::hitchlog::ifindex_of(a.ip())).unwrap_or(0);
-            match local.map(|a| super::hitchlog::Capture::start(a.port(), ifx, alive.clone())) {
-                Some(Ok(c)) => {
-                    log(&format!("screen: hitch log on (wcp-nohitchlog turns it off): TCP_INFO per hitch, packet headers of port {} captured on {} (kernel ring, emptied every 50 ms)",
-                        local.map(|a| a.port()).unwrap_or(0), if ifx == 0 { "every interface".to_string() } else { format!("interface {ifx}") }));
-                    Some(c)
-                }
-                Some(Err(e)) => {
-                    log(&format!("screen: hitch log: no packet capture ({e}); TCP_INFO per hitch only"));
-                    None
-                }
-                None => None,
-            }
-        } else {
-            log("screen: hitch log off (WCP_HITCHLOG=0 / wcp-nohitchlog)");
-            None
-        };
-        let mut hitch_no = 0u64;
         // Anything the radio sends back on the screen connection is only counted (not seen so far).
         if let Ok(mut back) = car.try_clone() {
             let alive = alive.clone();
@@ -1441,8 +1244,6 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
         let mut t_ready = Instant::now();
         let mut last_video: Option<Instant> = None;
         let mut last_own: Option<u64> = None;
-        let mut hdr_logged = 0;
-        let mut pauses = Pauses::default();
         let mut hitches = Hitches::default();
         let mut recent = Recent::default();
         // when the previous video frame was read in (t_in): with t_ready, how long we were busy after it
@@ -1450,7 +1251,6 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
         // when we were done with the previous VIDEO frame (written, or dropped): `busy` ends there, so a non-video
         // message handled in between (emulator: a 167-byte one 1-2 ms before the frame) does not count as ours
         let mut t_vdone: Option<Instant> = None;
-        let mut last8 = [0u8; 8];
         // gap histograms (gaps.rs): per-stream state; the last write to the radio and its frame time
         let mut gtrack = super::gaps::Track::default();
         let mut t_last_write: Option<Instant> = None;
@@ -1495,10 +1295,6 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
                     stats.gaps.touch(tn_now - (ft - 1));
                 }
                 t_prev_tn = tn_now;
-                if hdr_logged < 3 {
-                    hdr_logged += 1;
-                    slog(&mut sc, &format!("screen: video frame header {hdr_logged} (bytes 0..32): {}", hdr[..32].iter().map(|b| format!("{b:02x}")).collect::<String>()));
-                }
                 match last_video {
                     Some(p) => {
                         let gap = ns(t_in.saturating_duration_since(p));
@@ -1507,19 +1303,14 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
                         // change is no frame time)
                         let own = match (own_t, last_own) { (Some(a), Some(b)) if a > b && a - b < 10_000_000_000 => Some(a - b), _ => None };
                         stats.timing.frame(gap, own);
-                        // for the heavy-scrolling lines: this frame's gaps, size, and our time on the one before
+                        // our time on the frame before this one
                         let busy_prev = match (t_prev_in, t_vdone) { (Some(p), Some(d)) => ns(d.saturating_duration_since(p)), _ => 0 };
-                        stats.ring.push(gap, own, 128 + size as u64, busy_prev);
                         let tn = ns(t_in.saturating_duration_since(stats.start));
                         // the picture in motion: the last second's bytes, or a touch in it
                         let bytes_1s = recent.add(tn, 128 + size as u64);
                         let touch = stats.timing.last_touch_ns.load(Ordering::Relaxed);
                         let visible = bytes_1s >= MOTION_BPS || (touch != 0 && touch - 1 + 1_000_000_000 >= tn);
                         stats.gaps.arrival(&mut gtrack, gap, own, size, busy_prev, visible);
-                        // (last_touch_ns is +1 ns so that 0 means none: the same clock)
-                        for l in pauses.frame(tn, gap, own, &last8, &hdr[8..16], stats.timing.last_touch_ns.load(Ordering::Relaxed), stats.timing.last_rtt_ns.load(Ordering::Relaxed)) {
-                            slog(&mut sc, &l);
-                        }
                         // a hitch: where the time went (only for frames made on time but late; the queue
                         // ioctl only then)
                         if gap > 50_000_000 && own.is_some_and(|o| o < 34_000_000) {
@@ -1533,23 +1324,8 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
                                 // SAFETY: FIONREAD writes one int into q
                                 if unsafe { libc::ioctl(phone.as_raw_fd(), libc::FIONREAD as _, &mut q) } == 0 { q.max(0) as u64 } else { 0 }
                             };
-                            hitch_no += 1;
                             stats.motion.hitch(visible, gap);
-                            if let Some(c) = &capture {
-                                c.hitch(super::hitchlog::now_real_ns(), gap, hitch_no);
-                            }
-                            if let Some(mut l) = hitches.frame(tn, gap, own, busy, wait, body, size, queued, visible) {
-                                // the TCP state at this moment (only on logged hitches: one system call)
-                                let tcp = if hitchlog {
-                                    use std::os::fd::AsRawFd;
-                                    super::hitchlog::tcp_snapshot(phone.as_raw_fd()).map(|t| format!(" (#{hitch_no}; {t})")).unwrap_or_default()
-                                } else {
-                                    String::new()
-                                };
-                                // when keep-awake runs: how long before this frame it last sent
-                                super::keepawake::hitch_field(&stats, ns(t_in.saturating_duration_since(stats.start)), &mut l);
-                                slog(&mut sc, &format!("{l}{tcp}"));
-                            }
+                            hitches.frame(tn, gap, own, busy, wait, body, queued, visible);
                         }
                     }
                     None => {
@@ -1559,7 +1335,6 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
                 last_video = Some(t_in);
                 t_prev_in = Some(t_in);
                 last_own = own_t;
-                last8.copy_from_slice(&hdr[8..16]);
                 stats.last_video_ns.store(ns(t_in.saturating_duration_since(stats.start)), Ordering::Relaxed);
             }
             if let Some(c) = sc.as_mut() {
@@ -1649,16 +1424,7 @@ pub fn spawn_screen(listener: TcpListener, radio: SocketAddr, scid: u64, output_
         }
         stats.screen_fd.store(-1, Ordering::Relaxed);
         stats.set_phase(PHASE_NONE, Instant::now());
-        if let Some(l) = pauses.finish() {
-            log(&l);
-        }
-        if pauses.logged > 0 || pauses.still > 0 {
-            log(&format!("screen: pauses over 100 ms: {} logged one by one, {} more only counted, {} with a still picture (no touch, the iPhone's own gap as long: nothing to draw)", pauses.logged, pauses.more, pauses.still));
-        }
         log(&hitches.summary());
-        if let Some(c) = &capture {
-            c.finish();
-        }
         if let Some(l) = qa.summary(stats.screen_frames.load(Ordering::Relaxed) + stats.screen_other.load(Ordering::Relaxed)) {
             log(&l);
         }
@@ -1758,17 +1524,15 @@ mod tests {
         use super::*;
         let mut h = Hitches::default();
         // not a hitch: on time, or the iPhone itself was late
-        assert!(h.frame(0, 20_000_000, Some(16_000_000), 0, 0, 0, 1000, 0, false).is_none());
-        assert!(h.frame(0, 80_000_000, Some(70_000_000), 0, 0, 0, 1000, 0, false).is_none());
-        let l = h.frame(1_000_000_000, 90_000_000, Some(16_000_000), 70_000_000, 10_000_000, 5_000_000, 40_000, 0, true).unwrap();
-        assert!(l.contains("cause: ours"), "{l}");
-        assert!(l.contains("the first hitch"));
-        let l = h.frame(2_000_000_000, 120_000_000, Some(17_000_000), 3_000_000, 100_000_000, 2_000_000, 20_000, 9000, false).unwrap();
-        assert!(l.contains("held up before it reached us") && l.contains("1000 ms after the previous hitch"), "{l}");
-        let l = h.frame(2_500_000_000, 60_000_000, Some(17_000_000), 1_000_000, 5_000_000, 50_000_000, 90_000, 0, true).unwrap();
-        assert!(l.contains("came in slowly"), "{l}");
+        h.frame(0, 20_000_000, Some(16_000_000), 0, 0, 0, 0, false);
+        h.frame(0, 80_000_000, Some(70_000_000), 0, 0, 0, 0, false);
+        assert_eq!(h.n, 0);
+        h.frame(1_000_000_000, 90_000_000, Some(16_000_000), 70_000_000, 10_000_000, 5_000_000, 0, true);
+        h.frame(2_000_000_000, 120_000_000, Some(17_000_000), 3_000_000, 100_000_000, 2_000_000, 9000, false);
+        h.frame(2_500_000_000, 60_000_000, Some(17_000_000), 1_000_000, 5_000_000, 50_000_000, 0, true);
+        assert_eq!((h.ours, h.waited, h.slow), (1, 1, 1));
         let s = h.summary();
-        assert!(s.contains(": 3 (3 logged; visible in motion 2, still screen 1): ours 1, held up before us 1, slow bytes 1; with a burst behind 1") && s.contains("1 of 2 within 0.9-1.1 s"), "{s}");
+        assert!(s.contains(": 3 (visible in motion 2, still screen 1): ours 1, held up before us 1, slow bytes 1; with a burst behind 1") && s.contains("1 of 2 within 0.9-1.1 s"), "{s}");
     }
 
     /// Visible (motion) hitches apart from still-screen ones; the fps while in motion.
@@ -1776,12 +1540,9 @@ mod tests {
     fn motion_split() {
         use super::*;
         let m = Motion::default();
-        assert_eq!(m.take_line(), "", "no hitch: nothing on the stat line");
         m.hitch(true, 120_000_000);
         m.hitch(true, 80_000_000);
         m.hitch(false, 300_000_000);
-        assert_eq!(m.take_line(), " hitch_vis=2/120ms hitch_still=1");
-        assert_eq!(m.take_line(), "", "per interval");
         m.interval(2 * 1_000_000, 2.0, 55.04); // 1 MB/s: in motion
         m.interval(2 * 2_000, 2.0, 30.0); // 2 kB/s: still
         m.interval(2 * 400_000, 2.0, 41.0);
@@ -1813,35 +1574,6 @@ mod tests {
         assert_eq!(t.take(), "", "swapped to 0");
         assert!(t.summary().starts_with("frame gaps over 33/50/100 ms: arrival 3/2/1, iPhone's own 1/1/1; late on the way 1 (worst 43 ms); touch round trip 2 reports, avg 41 ms, worst 70 ms, over 50 ms 1, by 0-20/20-50/50-100/100-200/200+ ms 1/0/1/0/0; iPhone's frame clock check: 153 ms own over 196 ms of arrivals (ratio 0.78"), "{}", t.summary());
         assert!(t.summary().ends_with("frames without a time 1"), "{}", t.summary());
-    }
-
-    #[test]
-    fn pause_lines() {
-        use super::*;
-        let mut p = Pauses::default();
-        let (a, b) = ([0u8; 8], [1u8; 8]);
-        assert!(p.frame(1_000_000_000, 16_000_000, Some(16_000_000), &a, &b, 0, 0).is_empty(), "no pause");
-        // a 300 ms pause: the iPhone's own gap 17 ms (held up), a touch 40 ms before it began, 2 frames right after
-        assert!(p.frame(2_000_000_000, 300_000_000, Some(17_000_000), &a, &b, 1_660_000_000, 120_000_000).is_empty());
-        assert!(p.frame(2_005_000_000, 5_000_000, Some(17_000_000), &a, &b, 0, 0).is_empty());
-        assert!(p.frame(2_010_000_000, 5_000_000, Some(17_000_000), &a, &b, 0, 0).is_empty());
-        let l = p.frame(2_100_000_000, 90_000_000, Some(90_000_000), &a, &b, 0, 0);
-        assert_eq!(l, vec!["screen: pause 300 ms on arrival, iPhone's own gap 17 ms (frame times 0000000000000000 -> 0101010101010101); last touch sent 40 ms before it began, last round trip 120 ms; then 2 frame(s) within 20 ms".to_string()]);
-        // a pause right after another closes the first; a touch during the pause; no time
-        assert!(p.frame(3_000_000_000, 500_000_000, None, &a, &b, 2_600_000_000, 0).is_empty());
-        let l = p.frame(3_200_000_000, 200_000_000, Some(100_000_000), &a, &b, 0, 0); // held up: logged
-        assert!(l[0].contains("pause 500 ms on arrival, iPhone's own gap - ") && l[0].contains("a touch sent 100 ms into it, last round trip -; then 0 frame(s)"), "{l:?}");
-        assert!(p.finish().unwrap().starts_with("screen: pause 200 ms"));
-        assert_eq!(p.finish(), None);
-        assert_eq!(p.logged, 3);
-        // a still picture: no touch for over a second, the iPhone's own gap as long as the pause: counted only
-        assert!(p.frame(5_000_000_000, 400_000_000, Some(390_000_000), &a, &b, 3_000_000_000, 0).is_empty());
-        assert_eq!(p.finish(), None);
-        assert_eq!(p.still, 1);
-        for i in 0..400u64 {
-            p.frame(10_000_000_000 + i * 1_000_000_000, 150_000_000, None, &a, &b, 0, 0);
-        }
-        assert_eq!((p.logged, p.more), (PAUSE_LINES, 103));
     }
 
     #[test]
@@ -1910,33 +1642,6 @@ mod tests {
         let (v, _) = load(&[("WCP_VIDEO", "phone_kb=64,quickack=off")], &mut n);
         assert_eq!(v, VideoBufs { phone_kb: 64, quickack: QuickAck::Off("quickack=off in wcp-video.txt"), ..VIDEO_BUFS_DEFAULT });
         assert!(n.is_empty(), "{n:?}");
-    }
-
-    /// WCP_HITCHLOG and `hitchlog=` in wcp-video.txt: on unless switched off; the environment has the last word.
-    #[test]
-    fn hitchlog_setting() {
-        assert!(VIDEO_BUFS_DEFAULT.hitchlog);
-        assert_eq!((hitchlog_env(None), hitchlog_env(Some("0")), hitchlog_env(Some(" OFF")), hitchlog_env(Some("1")), hitchlog_env(Some("x"))),
-            (None, Some(false), Some(false), Some(true), None));
-        let mut n = Vec::new();
-        assert!(!parse_video_bufs("hitchlog=off\n", &mut n).hitchlog);
-        assert!(n.is_empty());
-        let get = |k: &str| match k { "WCP_HITCHLOG" => Some("0".to_string()), "WCP_VIDEO" => Some("hitchlog=on".to_string()), _ => None };
-        assert!(!load_video_bufs(&get, &mut n).0.hitchlog);
-        let get = |k: &str| (k == "WCP_HITCHLOG").then(|| "1".to_string());
-        assert!(load_video_bufs(&get, &mut n).0.hitchlog);
-    }
-
-    /// The hitch summary carries the beacon phase lock once there are enough hitches.
-    #[test]
-    fn hitch_summary_with_phase_lock() {
-        let mut h = Hitches::default();
-        assert!(!h.summary().contains("phase lock"));
-        for i in 0..10u64 {
-            h.frame(i * 2 * 51_200_000 + 5_000_000, 55_000_000, Some(17_000_000), 0, 50_000_000, 1_000_000, 1000, 0, false);
-        }
-        let s = h.summary();
-        assert!(s.contains("; hitch arrival phase lock (60 s windows, 10 hitches): 25.6 ms beacon R=1.00, 51.2 ms R=1.00, 102.4 ms R=1.00"), "{s}");
     }
 
     fn tcp_pair() -> (TcpStream, TcpStream) {

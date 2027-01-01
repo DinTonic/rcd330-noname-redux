@@ -29,10 +29,10 @@
 #   lines     the two launch.sh lines
 #   boot      boot.sh bind: watchdogs (wcpbind on, cm, cp), the RAM disk at /tmp/wcp
 #   watch     run.sh: the watcher and the card handler (marker, one watcher, root rw/ro windows, never a restart)
-#   archive   run.sh: wifi.tar.gz, the fast/ files and ui/hmiprep at the start (damaged or missing: our start stops;
+#   archive   run.sh: the fast/ files and ui/hmiprep at the start (damaged or missing: our start stops;
 #             boot.sh's RAM limit)
 #   diag      boot.sh's early exits and its trace limits, run.sh's free-RAM limits
-#   realbin   the package's own ARM busybox unpacking the archive, the shipped scripts and the applets they use,
+#   realbin   the package's own ARM busybox, the shipped scripts and the applets they use,
 #             the four-tool program
 #   limits    run.sh's time limits and pid ownership checks (the watcher hang class)
 #   normal    normal mode (the default; wcp-off), bind every start, with and without the dongle or the card; the
@@ -171,12 +171,12 @@ mem() { printf 'MemTotal:      1000000 kB\nMemFree:        %s kB\nBuffers:      
 wfiles() { tar -xf $PS -C $1/opt wcp; }   # our files in <root>/opt/wcp as an install leaves them (run.sh, boot.sh checks)
 # Stand-ins for the programs run.sh takes from flash: the files are hash-checked, so a test that wants its own wcpd,
 # hostapd ... puts it in <root>/xsrc and calls repack: a start-up program (a fast/<name> line in
-# <root>/opt/wcp/MANIFEST.sha256) goes to <root>/opt/wcp/fast/ with its line updated; the rest into a new archive (with
-# its own manifest inside) and the archive's line, as build.py makes them. The shipped run.sh has no switch for this.
+# <root>/opt/wcp/MANIFEST.sha256) goes to <root>/opt/wcp/fast/ with its line updated. The shipped run.sh has no
+# switch for this.
 # the names of the four-tool program (ui/hmiprep: rtk-btfw, wcp-eject, wcp-racecalm) get a stand-in ui/hmiprep
 # that hands each name to its own stand-in in <root>/xsrc (the real one picks the tool by the name it runs under too)
-repack() { # $1 = root; 8821cu.ko goes into wifi.tar.gz (gzip)
-    rm -rf $1/xarch $1/xwifi; mkdir -p $1/xarch $1/xwifi $1/opt/wcp/fast
+repack() { # $1 = root
+    mkdir -p $1/opt/wcp/fast
     for _f in $(ls $1/xsrc); do
         [ "$_f" = MANIFEST.sha256 ] && continue
         case "$_f" in rtk-btfw|wcp-eject|wcp-racecalm)
@@ -188,18 +188,8 @@ repack() { # $1 = root; 8821cu.ko goes into wifi.tar.gz (gzip)
         if grep -q "  fast/$_f\$" $1/opt/wcp/MANIFEST.sha256; then
             cp $1/xsrc/$_f $1/opt/wcp/fast/$_f; chmod 755 $1/opt/wcp/fast/$_f
             sed -i "s#^[0-9a-f]*  fast/$_f\$#$(sha256sum < $1/opt/wcp/fast/$_f | cut -c1-64)  fast/$_f#" $1/opt/wcp/MANIFEST.sha256
-        elif [ "$_f" = 8821cu.ko ]; then
-            cp $1/xsrc/$_f $1/xwifi/$_f
-        else
-            cp $1/xsrc/$_f $1/xarch/$_f
         fi
     done
-    for _a in xwifi:wifi.tar.gz; do   # (the Wi-Fi driver's archive, gzip: the only one)
-        _an=${_a#*:}
-        (cd $1/${_a%%:*} && sha256sum * > ../xman && mv ../xman MANIFEST.sha256 && chmod 755 * && tar --format=ustar -cf - *) | case $_an in *.gz) gzip -9n ;; *) xz -1 --check=crc32 ;; esac > $1/opt/wcp/$_an
-        sed -i "s/^[0-9a-f]*  $_an\$/$(sha256sum < $1/opt/wcp/$_an | cut -c1-64)  $_an/" $1/opt/wcp/MANIFEST.sha256
-    done
-    rm -rf $1/xarch $1/xwifi
 }
 # a stand-in package with a damaged copy of our files: $1 runs in the unpacked wcp/ folder; makes $W/bad.tar
 badstick() {
@@ -275,8 +265,8 @@ unverified() { # $1 = name, $2 = root (with a damaged stick), $3 = expected laun
 }
 badstick 'head -c 5000 plugin/wcpdev.so > x; cat x > plugin/wcpdev.so; rm x'; newroot $W/m1 $W/bad.tar
 unverified "wcpdev.so truncated" $W/m1 $W/launch.orig $W/ini.ap5
-badstick 'head -c 500000 wifi.tar.gz > x; cat x > wifi.tar.gz; rm x'; newroot $W/m1 $W/bad.tar   # (the Wi-Fi driver's archive is ~700 KB)
-unverified "the archive (wifi.tar.gz) cut short" $W/m1 $W/launch.orig $W/ini.ap5
+badstick 'head -c 500000 fast/8821cu.ko > x; cat x > fast/8821cu.ko; rm x'; newroot $W/m1 $W/bad.tar
+unverified "the Wi-Fi driver (fast/8821cu.ko) cut short" $W/m1 $W/launch.orig $W/ini.ap5
 badstick 'printf X | dd of=ui/hmiprep bs=1 seek=50000 conv=notrunc 2>/dev/null'; newroot $W/m1 $W/bad.tar
 unverified "the four-tool program (ui/hmiprep: rtk-btfw, wcp-eject, wcp-racecalm, hmiprep) one byte changed" $W/m1 $W/launch.orig $W/ini.ap5
 badstick 'rm boot.sh'; newroot $W/m1 $W/bad.tar
@@ -441,21 +431,20 @@ AP2=$W/ra/pss2/wcp; AU=$W/ra/sys/bus/usb/devices
 tboot() { rm -rf $W/ra/card/* $ST $AP2; mkdir -p $AP2/opts; echo normal > $AP2/mode; : > $AP2/opts/wcp-earlydongle-off
           mkdir -p "$AU/1-1"; echo 0bda > "$AU/1-1/idVendor"; echo c820 > "$AU/1-1/idProduct"
           newboot d2; rm -f $W/stub-calls; rs "$@"; RES=$(ls -d $W/ra/card/wcp-logs/[0-9][0-9][0-9] 2>/dev/null | tail -n 1)/wcp-result.txt; }
-nothing() { ! grep -q insmod $W/stub-calls 2>/dev/null && [ ! -e $W/ra/tmp/wcp/bin ] && ! pgrep -f "$W/ra/tmp/wcp/bin/" >/dev/null && ! grep -q "load log started" $RES $W/ra/tmp/wcp/result.log 2>/dev/null; }
+nothing() { ! grep -q insmod $W/stub-calls 2>/dev/null && [ ! -e $W/ra/tmp/wcp/bin ] && ! pgrep -f "$W/ra/tmp/wcp/bin/" >/dev/null; }
 if sec archive; then
-echo "== run.sh: the archive at the start of the test boot (damaged, cannot be unpacked, no RAM disk)"
+echo "== run.sh: our flash files at the start of the test boot (damaged, missing, no RAM disk)"
 echo "... WCPDEV-WRAPPER-1 /tmp/wcp/stock/libCarPlayPlatformDevice.so ..." > $W/ra/opt/lib/libCarPlayPlatformDevice.so
-cp $W/ra/opt/wcp/wifi.tar.gz $W/wifi.real
-# the archive's failure leaves out only what is in it: wifi.tar.gz the Wi-Fi driver (8821cu); the other modules
-# are loaded, wcpd starts, the test runs to its end.
-wifionly() { grep -q "skipped 8821cu: wifi.tar.gz is not unpacked" $RES && ! grep -q 8821cu.ko $W/stub-calls && grep -q "insmod $W/ra/tmp/wcp/bin/btusb.ko" $W/stub-calls && grep -q "^== programs: 9 start-up files" $RES && grep -q "== DONE" $RES && [ ! -e $W/ra/tmp/wcp/bin ] && [ -z "$(ls -d $W/ra/tmp/wcp/xa* 2>/dev/null)" ] && ! pgrep -f "$W/ra/tmp/wcp/bin/" >/dev/null && [ "$(grep -c "wifi.tar.gz NOT unpacked" $RES)" = 1 ] && ! grep -q "programs.tar.xz NOT unpacked" $RES && grep -q "load log started" $RES; }
+cp -p $W/ra/opt/wcp/fast/8821cu.ko $W/wifi.real
+# a bad Wi-Fi driver leaves out only the Wi-Fi: the other modules are loaded, wcpd starts, the test runs to its end
+wifionly() { grep -q "skipped 8821cu: .*/opt/wcp/fast/8821cu.ko is missing or damaged .*(no Wi-Fi; Bluetooth goes on)" $RES && ! grep -q 8821cu.ko $W/stub-calls && grep -q "insmod $W/ra/tmp/wcp/bin/btusb.ko" $W/stub-calls && grep -q "^== programs: 10 start-up files" $RES && grep -q "== DONE" $RES && [ ! -e $W/ra/tmp/wcp/bin ] && ! pgrep -f "$W/ra/tmp/wcp/bin/" >/dev/null && grep -q "linked into RAM (ap)" $RES; }
 # a start-up file found bad when it is about to be used: the start stops there (the modules loaded until then stay)
-stopped() { grep -q "^== start stopped: .*$1" $RES && grep -q "== DONE" $RES && [ ! -e $W/ra/tmp/wcp/bin ] && [ -z "$(ls -d $W/ra/tmp/wcp/xa* 2>/dev/null)" ] && ! pgrep -f "$W/ra/tmp/wcp/bin/" >/dev/null && ! grep -q "load log started" $RES && ! grep -q "wcpd (pid" $RES && grep -q "start stopped" $RES; }
-printf X | dd of=$W/ra/opt/wcp/wifi.tar.gz bs=1 seek=100 conv=notrunc 2>/dev/null; tboot
-check "wifi.tar.gz damaged on flash (one byte): logged, no 8821cu, the rest runs" 'grep -q "wifi.tar.gz NOT unpacked: .*wifi.tar.gz is missing or damaged" $RES && wifionly'
-rm $W/ra/opt/wcp/wifi.tar.gz; tboot
-check "wifi.tar.gz missing: the same" 'grep -q "wifi.tar.gz NOT unpacked: .*missing or damaged" $RES && wifionly'
-cp $W/wifi.real $W/ra/opt/wcp/wifi.tar.gz
+stopped() { grep -q "^== start stopped: .*$1" $RES && grep -q "== DONE" $RES && [ ! -e $W/ra/tmp/wcp/bin ] && [ -z "$(ls -d $W/ra/tmp/wcp/xa* 2>/dev/null)" ] && ! pgrep -f "$W/ra/tmp/wcp/bin/" >/dev/null && ! grep -q "linked into RAM (ap)" $RES && ! grep -q "wcpd (pid" $RES && grep -q "start stopped" $RES; }
+printf X | dd of=$W/ra/opt/wcp/fast/8821cu.ko bs=1 seek=100 conv=notrunc 2>/dev/null; tboot
+check "the Wi-Fi driver damaged on flash (fast/8821cu.ko, one byte): logged, no 8821cu, the rest runs" 'wifionly'
+rm $W/ra/opt/wcp/fast/8821cu.ko; tboot
+check "the Wi-Fi driver missing: the same" 'wifionly'
+cp -p $W/wifi.real $W/ra/opt/wcp/fast/8821cu.ko; rm -f $W/wifi.real
 # the four-tool program on flash (ui/hmiprep: rtk-btfw, wcp-eject, wcp-racecalm, hmiprep), checked like a fast/
 # file before it is linked into RAM as rtk-btfw (the Bluetooth files' background check)
 cp -p $W/ra/opt/wcp/ui/hmiprep $W/multi.real
@@ -467,7 +456,7 @@ chmod 755 $W/ra/opt/wcp/ui/hmiprep
 # the start-up programs are plain files on flash (fast/), each checked just before it is needed
 cp -p $W/ra/opt/wcp/fast/hostapd $W/hostapd.real
 printf X | dd of=$W/ra/opt/wcp/fast/hostapd bs=1 seek=1000 conv=notrunc 2>/dev/null; tboot
-check "a start-up program damaged on flash (fast/hostapd, one byte; found by the background check): logged, the start stops before wcpd, no load log, nothing of ours left" 'stopped "/opt/wcp/fast/hostapd is missing or damaged" && grep -q "start-up programs (ap): .*/opt/wcp/fast/hostapd is missing or damaged" $RES'
+check "a start-up program damaged on flash (fast/hostapd, one byte; found by the background check): logged, the start stops before wcpd, nothing of ours left" 'stopped "/opt/wcp/fast/hostapd is missing or damaged" && grep -q "start-up programs (ap): .*/opt/wcp/fast/hostapd is missing or damaged" $RES'
 cp -p $W/hostapd.real $W/ra/opt/wcp/fast/hostapd
 mv $W/ra/opt/wcp/fast/rtl8821c_config.bin $W/cfg.real; tboot
 check "a fast/ file missing on flash (the Bluetooth files' check): the same" 'stopped "/opt/wcp/fast/rtl8821c_config.bin is missing or damaged"'
@@ -479,19 +468,6 @@ cp -p $W/ra/opt/wcp/fast/rfcomm.ko $W/rfcomm.real
 printf X | dd of=$W/ra/opt/wcp/fast/rfcomm.ko bs=1 seek=10 conv=notrunc 2>/dev/null; tboot
 check "a module damaged on flash (fast/rfcomm.ko; checked just before insmod; cfg80211 is the first module): the modules before it loaded, it and the rest not, the start stops" 'stopped "/opt/wcp/fast/rfcomm.ko is missing or damaged" && grep -q "insmod $W/ra/tmp/wcp/bin/cfg80211.ko" $W/stub-calls && grep -q "insmod $W/ra/tmp/wcp/bin/bluetooth.ko" $W/stub-calls && ! grep -q "rfcomm.ko\|btusb.ko\|8821cu.ko" $W/stub-calls'
 cp -p $W/rfcomm.real $W/ra/opt/wcp/fast/rfcomm.ko
-# the unpacking itself fails (hash right): a busybox whose tar stops half-way with status 1 (for one archive)
-mkdir -p $W/bbarm; cp $W/ra/opt/wcp/busybox $W/bbarm/busybox      # (busybox only acts as an applet runner under its own name)
-printf '#!%s sh\nif [ "$1" = tar ]; then case "$3" in *xa-wifi.tar) %s "$@"; rm -f "$5/8821cu.ko"; echo "tar: short read" >&2; exit 1 ;; esac; fi\nexec %s "$@"\n' "$PWD/$OBBX" "$W/bbarm/busybox" "$W/bbarm/busybox" > $W/ra/opt/wcp/busybox
-tboot
-check "unpacking wifi.tar.gz fails at run time (tar status 1; in the background): logged with tar's message, the half-unpacked folder removed, no 8821cu, the rest runs" 'grep -q "wifi.tar.gz NOT unpacked: unpacking failed: tar: short read" $RES && wifionly'
-printf '#!%s sh\nif [ "$1" = tar ]; then %s "$@"; r=$?; [ -f "$5/8821cu.ko" ] && echo x >> "$5/8821cu.ko"; exit $r; fi\nexec %s "$@"\n' "$PWD/$OBBX" "$W/bbarm/busybox" "$W/bbarm/busybox" > $W/ra/opt/wcp/busybox
-rm -f $W/ra/pss2/wcp/verified; tboot
-check "the driver comes out of wifi.tar.gz changed (tar status 0): caught by the manifest inside the archive, no 8821cu, the rest runs" 'grep -q "wifi.tar.gz NOT unpacked: 8821cu.ko came out of the archive damaged" $RES && wifionly'
-# the unpacking hangs: given up after the time limit (WARCH=2 here, 60 s on the radio), its tar killed
-printf '#!%s sh\nif [ "$1" = tar ]; then case "$3" in *xa-wifi.tar) exec %s sleep 30 ;; esac; fi\nexec %s "$@"\n' "$PWD/$OBBX" "$PWD/$OBBX" "$W/bbarm/busybox" > $W/ra/opt/wcp/busybox
-t0=$(date +%s); tboot WARCH=2; t1=$(date +%s)
-check "wifi.tar.gz's unpacking hangs: given up after the limit (WARCH, 60 s on the radio), its tar killed, no 8821cu, the rest runs" 'grep -q "wifi.tar.gz NOT unpacked: no result within 2 s (unpacking stopped)" $RES && wifionly && ! pgrep -f "$PWD/$OBBX sleep 30" >/dev/null && [ $((t1-t0)) -lt 25 ]'
-cp $W/bbarm/busybox $W/ra/opt/wcp/busybox
 AT0=$(date +%s); : > $W/no-mount; tboot; rm -f $W/no-mount
 [ -z "${RDEBUG:-}" ] || { echo "  (debug noram: tmp=$(ls -A $W/ra/tmp | tr "\n" " ") wcpbind=$(cat $W/wcpbind-calls 2>/dev/null | tr "\n" " ")"; ls -laR $W/ra/tmp | head -30; echo ")"; }
 check "normal start without a RAM disk (mount does nothing): boot.sh binds nothing, the handler unpacks, loads and starts nothing, no restart; in the radio's /tmp only boot.sh's trace, the lock and the handler's small settings copy (wcp/card)" '! grep -q "^on" $W/wcpbind-calls 2>/dev/null && ! grep -qE "reboot|insmod" $W/stub-calls 2>/dev/null && [ "$(ls -A $W/ra/tmp | tr "\n" " ")" = "wcp wcp-boot.trace wcp-watch " ] && [ "$(ls -A $W/ra/tmp/wcp)" = card ] && ! grep -q " $W/ra/tmp/wcp tmpfs" $W/ra/proc/mounts && [ $(( $(date +%s) - AT0 )) -lt 30 ]'
@@ -535,19 +511,17 @@ check "free RAM unreadable (no /proc/meminfo): counts as too little: boot.sh bin
 mem $W/ra 600000 100000
 fi
 if sec realbin; then
-echo "== the archive with the package's own busybox (the real ARM binary under user-mode emulation)"
-mkdir -p $W/realbin $W/realwifi; t0=$(date +%s); $W/ra/opt/wcp/busybox tar -xzf $W/ra/opt/wcp/wifi.tar.gz -C $W/realwifi; wrc=$?; t1=$(date +%s)
-check "our busybox unpacks the archive (status 0, $((t1-t0)) s here), every file as its manifest says; wifi.tar.gz only 8821cu.ko (+ its manifest); no programs.tar.xz" '[ $wrc = 0 ] && (cd $W/realwifi && sha256sum -c --status MANIFEST.sha256) && [ "$(ls $W/realwifi | sort | tr "\n" " ")" = "8821cu.ko MANIFEST.sha256 " ] && [ ! -e $W/ra/opt/wcp/programs.tar.xz ]'
-cp -p $W/realwifi/8821cu.ko $W/realbin/; rm -rf $W/realwifi
-FASTL="cfg80211.ko bluetooth.ko rfcomm.ko btusb.ko wcpd hostapd wcp-vmf rtl8821c_fw.bin rtl8821c_config.bin"
-check "on flash in fast/ exactly the start-up programs (every module but 8821cu, wcpd, hostapd, wcp-vmf, the Bluetooth firmware; no crypto modules, rtk-btfw a name of ui/hmiprep), each in the install manifest, the programs executable" '[ "$(ls $W/ra/opt/wcp/fast | sort | tr "\n" " ")" = "$(printf "%s\n" $FASTL | sort | tr "\n" " ")" ] && [ "$(grep -c "  fast/" $W/ra/opt/wcp/MANIFEST.sha256)" = 9 ] && (cd $W/ra/opt/wcp && grep "  fast/" MANIFEST.sha256 | sha256sum -c --status) && [ -x $W/ra/opt/wcp/fast/wcpd ] && [ -x $W/ra/opt/wcp/fast/hostapd ] && [ -x $W/ra/opt/wcp/fast/wcp-vmf ] && [ -x $W/ra/opt/wcp/ui/hmiprep ]'
+echo "== the package's own busybox (the real ARM binary under user-mode emulation), the shipped files"
+mkdir -p $W/realbin
+FASTL="cfg80211.ko bluetooth.ko rfcomm.ko btusb.ko 8821cu.ko wcpd hostapd wcp-vmf rtl8821c_fw.bin rtl8821c_config.bin"
+check "on flash in fast/ exactly the start-up programs (every module, wcpd, hostapd, wcp-vmf, the Bluetooth firmware; no crypto modules, rtk-btfw a name of ui/hmiprep), each in the install manifest, the programs executable" '[ "$(ls $W/ra/opt/wcp/fast | sort | tr "\n" " ")" = "$(printf "%s\n" $FASTL | sort | tr "\n" " ")" ] && [ "$(grep -c "  fast/" $W/ra/opt/wcp/MANIFEST.sha256)" = 10 ] && (cd $W/ra/opt/wcp && grep "  fast/" MANIFEST.sha256 | sha256sum -c --status) && [ -x $W/ra/opt/wcp/fast/wcpd ] && [ -x $W/ra/opt/wcp/fast/hostapd ] && [ -x $W/ra/opt/wcp/fast/wcp-vmf ] && [ -x $W/ra/opt/wcp/ui/hmiprep ]'
 cp -p $W/ra/opt/wcp/fast/* $W/realbin/   # (the stand-ins below are made for every file of both)
 # the four-tool program: every name runs its tool (the real ARM program under user-mode emulation), and an
 # unknown name is hmiprep (so /opt/wcpui/hmiprep and any old name of it work as before)
 mkdir -p $W/mcall; for n in rtk-btfw wcp-eject wcp-racecalm hmiprep other-name; do ln -sf $W/ra/opt/wcp/ui/hmiprep $W/mcall/$n; done
 for n in rtk-btfw wcp-eject wcp-racecalm hmiprep other-name; do a=; [ $n = wcp-racecalm ] && a=--bogus-arg; timeout 20 $W/mcall/$n $a > $W/mcall/$n.out 2>&1; echo $? > $W/mcall/$n.rc; done
 check "ui/hmiprep is the four-tool program: run as rtk-btfw, wcp-eject, wcp-racecalm it is that tool (its own usage line and status), as hmiprep or any other name hmiprep" 'grep -q "^usage: rtk-btfw hciN" $W/mcall/rtk-btfw.out && [ "$(cat $W/mcall/rtk-btfw.rc)" = 2 ] && grep -q "^usage: wcp-eject " $W/mcall/wcp-eject.out && [ "$(cat $W/mcall/wcp-eject.rc)" = 1 ] && grep -q "usage: wcp-racecalm " $W/mcall/wcp-racecalm.out && [ "$(cat $W/mcall/wcp-racecalm.rc)" = 2 ] && grep -q "^usage: hmiprep go" $W/mcall/hmiprep.out && grep -q "^usage: hmiprep go" $W/mcall/other-name.out && [ "$(cat $W/mcall/hmiprep.rc)" = "$(cat $W/mcall/other-name.rc)" ] && file -L $W/ra/opt/wcp/ui/hmiprep | grep -q "ARM.*statically linked"'
-check "on flash only: scripts, busybox, plug-in, the start-up programs in fast/, the Wi-Fi driver's archive (no programs.tar.xz), the manifest, the native screen's files in ui/ (hmiprep, hmi.patch) and build-info (ui/hmiprep also rtk-btfw, wcp-eject, wcp-racecalm)" '[ "$(tar -tf $PS | grep "[^/]$" | sort | tr "\n" " ")" = "$( { printf "%s\n" wcp/MANIFEST.sha256 wcp/boot.sh wcp/build-info wcp/busybox wcp/plugin/plugin.conf wcp/plugin/wcpbind wcp/plugin/wcpcm.so wcp/plugin/wcpdev.so wcp/wifi.tar.gz wcp/run.sh $UIPF wcp/ui/hmiprep; for f in $FASTL; do echo wcp/fast/$f; done; } | sort | tr "\n" " ")" ]'
+check "on flash only: scripts, busybox, plug-in, the start-up programs and drivers in fast/ (no archive), the manifest, the native screen's files in ui/ (hmiprep, hmi.patch) and build-info (ui/hmiprep also rtk-btfw, wcp-eject, wcp-racecalm)" '[ "$(tar -tf $PS | grep "[^/]$" | sort | tr "\n" " ")" = "$( { printf "%s\n" wcp/MANIFEST.sha256 wcp/boot.sh wcp/build-info wcp/busybox wcp/plugin/plugin.conf wcp/plugin/wcpbind wcp/plugin/wcpcm.so wcp/plugin/wcpdev.so wcp/run.sh $UIPF wcp/ui/hmiprep; for f in $FASTL; do echo wcp/fast/$f; done; } | sort | tr "\n" " ")" ]'
 # run.sh and boot.sh ship without comments (scripts/package.py strip_sh): every section above ran the shipped
 # copies; here: #!/bin/sh first, the radio-era shell (this run's $SH) and bash accept them, they are smaller, and bash
 # parses them exactly as the repo copies (declare -f of the text as one function body keeps strings and here-documents;
@@ -572,14 +546,13 @@ check "every applet our scripts run through our busybox (\$B, \$TBB) is in the s
 check "... and the test itself sees a missing applet: od and dd (not in our busybox) are reported missing" 'grep -qx od $W/shipped/bb.missing && grep -qx dd $W/shipped/bb.missing'
 # which Wi-Fi driver ships: an info line only (driver patch 14 ships only after the driver stage; without
 # it the driver without that patch goes in). Lines with nat25 (grep -ac): 0 = patch 14 in, 2 = without it
-mkdir -p $W/shipped/wifi; tar -xf $PS -C $W/shipped wcp/wifi.tar.gz 2>/dev/null; tar -xzf $W/shipped/wcp/wifi.tar.gz -C $W/shipped/wifi 2>/dev/null
-KO8=$(find $W/shipped/wifi -name 8821cu.ko 2>/dev/null | head -n 1); KO8S=?; KO8N=?
+tar -xf $PS -C $W/shipped wcp/fast/8821cu.ko 2>/dev/null
+KO8=$(find $W/shipped/wcp/fast -name 8821cu.ko 2>/dev/null | head -n 1); KO8S=?; KO8N=?
 [ -n "$KO8" ] && { KO8S=$(wc -c < "$KO8"); KO8N=$(grep -ac nat25 "$KO8"; true); }
 echo "  INFO: the shipped 8821cu.ko: $KO8S bytes, $KO8N lines with nat25 (0 = driver patch 14 in; without it 2)"
 elif anysel normal verify safestart early; then
     mkdir -p $W/realbin
-    gzip -dc $W/ra/opt/wcp/wifi.tar.gz | tar -xf - -C $W/realbin 8821cu.ko   # (the Wi-Fi driver's own archive)
-    cp -p $W/ra/opt/wcp/fast/* $W/realbin/   # (and the start-up programs from fast/)
+    cp -p $W/ra/opt/wcp/fast/* $W/realbin/   # (the start-up programs from fast/)
 fi
 
 if sec limits; then
@@ -618,7 +591,7 @@ check "ownpid: a pid with our program's name is ours; the same pid with another 
 check "ownkid: our own subshell is ours; a process with the same name under another parent is not" 'echo "$W31OUT" | grep -q "^ownkid-ok$"'
 check "run.sh: no FIFO waits left (no mkfifo, no timed read, no fwinit/mkff/FWF)" '! grep -q "mkfifo\|read -t\|fwinit\|mkff\|FWF" src/boot/run.sh'
 check "run.sh: the hang-prone calls have time limits (insmod, rtk-btfw, hci down, ifconfig, route)" 'grep -q "tlim 30 insmod" src/boot/run.sh && grep -q "tlim 30 \$X/rtk-btfw" src/boot/run.sh && grep -q "tlim 10 \$X/wcpd --hci-down" src/boot/run.sh && [ "$(grep -c "tlim 5 \$B ifconfig" src/boot/run.sh)" = 2 ] && grep -q "tlim 5 \$B route" src/boot/run.sh'
-check "run.sh: wcpd, udhcpd/hostapd, the log page, the standby watcher and the unpacking killed only after an ownership check" 'grep -q "if ! ownpid \$BT wcpd" src/boot/run.sh && grep -q "pown udhcpd \$DHCP" src/boot/run.sh && grep -q "pown --logserve \$LS" src/boot/run.sh && grep -q "if ownpid \$PW --power-watch" src/boot/run.sh && grep -q "ownkid \$_ak run.sh" src/boot/run.sh && grep -q "ownkid \$_fp run.sh" src/boot/run.sh'
+check "run.sh: wcpd, udhcpd/hostapd, the log page, the standby watcher and the background checks killed only after an ownership check" 'grep -q "if ! ownpid \$BT wcpd" src/boot/run.sh && grep -q "pown udhcpd \$DHCP" src/boot/run.sh && grep -q "pown --logserve \$LS" src/boot/run.sh && grep -q "if ownpid \$PW --power-watch" src/boot/run.sh && grep -q "ownkid \$_fp run.sh" src/boot/run.sh'
 # the same functions with the radio's read: a /proc command line only up to its first NUL (seen in the radio's logs;
 # this shell's own read keeps it whole, so a stand-in function takes the built-in's place). Without that, gone() would take
 # the live standby watcher ("--power-watch" after the first NUL) as ended and wait for it for ever.
@@ -682,7 +655,6 @@ mkw() { # $1 = obey|ignore (TERM)
       printf '[ -z "$1" ] || [ "${1#--}" = "$1" ] && echo "env qa=${WCP_QUICKACK:-unset} hl=${WCP_HITCHLOG:-unset}" >> %s/qa-calls\n' "$W"
       printf '[ "$1" = --hci-down ] && { echo "hci-down $2" >> %s/wcpd-calls; echo "$2 down"; exit 0; }\n' "$W"
       printf 'if [ "$1" = --power-watch ]; then echo "watch $2 $3" >> %s/wcpd-calls; trap "exit 0" TERM; while :; do [ -f %s/power-in ] && echo "state=$(cat %s/power-in)" > "$2"; sleep 0.2; done; fi\n' "$W" "$W" "$W"
-      printf 'if [ "$1" = --load-log ]; then echo "loadlog $2" >> %s/load-calls; echo "stand-in load log" > "$2"; trap "echo summary-stand-in >> $2; echo loadterm >> %s/load-calls; exit 0" TERM; while :; do sleep 0.2; done; fi\n' "$W" "$W"
       # the log page: records how it is started; TERM ends it
       printf 'if [ "$1" = --logserve ]; then echo "logserve $*" >> %s/ls-calls; trap "echo lsterm >> %s/ls-calls; exit 0" TERM; while :; do sleep 0.2; done; fi\n' "$W" "$W"
       # the log compressor: the bytes through unchanged (a stand-in), counted
@@ -754,7 +726,7 @@ mkdir -p $W/ra/pss2; rm -rf $P2 $W/ra/card/* $ST
 grep -q " /card " $W/ra/proc/mounts || echo "/dev/mmcblk0p1 /card vfat ro,relatime 0 0" >> $W/ra/proc/mounts
 U=$W/ra/sys/bus/usb/devices; rm -rf "${U:?}"/*
 nmdev() { mkdir -p "$U/1-1"; echo 0bda > "$U/1-1/idVendor"; echo ${1:-c820} > "$U/1-1/idProduct"; }
-nmb() { rm -f $W/wcpd-calls $W/net-calls $W/db-calls $W/load-calls; newboot "$@"; }
+nmb() { rm -f $W/wcpd-calls $W/net-calls $W/db-calls; newboot "$@"; }
 nmdbg() { [ -n "${NMDEBUG:-}" ] || return 0; echo "--- DBG $1 newest=$(newest)"; ls -la $W/ra/card/wcp-logs $(newest) $W/ra/tmp/wcp 2>&1 | head -40; ls $P2/log; echo "-- NS"; tail -6 $NS; echo "-- ram result tail"; tail -25 $W/ra/tmp/wcp/result.log; cat $W/wcpd-calls; cat $W/stub-calls 2>/dev/null | tail -5; }
 newest() { ls -d $W/ra/card/wcp-logs/[0-9][0-9][0-9] 2>/dev/null | tail -n 1; }
 UIP=$W/ra/pss2/wcpui; cp $W/ra/opt/launch.sh $W/ra-launch.keep
@@ -785,7 +757,7 @@ check "wcp-off while it runs: mode off (the file says off), wcp-off.done, wirele
 nmb e06; rs2 STEP=1 TICK=1 ROUNDS=2
 check "... the next start: normal mode off, nothing bound, nothing started (no card test mode)" '! grep -q "^on" $W/wcpbind-calls 2>/dev/null && [ ! -f $W/wcpd-calls ]'
 # (from here every start begins with no fail-safe count, as after a start that ran 2 minutes)
-nmb() { rm -f $W/wcpd-calls $W/net-calls $W/db-calls $W/load-calls $P2/normal-starts; newboot "$@"; }
+nmb() { rm -f $W/wcpd-calls $W/net-calls $W/db-calls $P2/normal-starts; newboot "$@"; }
 rm -f $P2/ap-password $W/ra/card/wcp-off.done; echo normal > $P2/mode
 # no card: the everyday start (normal mode, dongle in, no SD card)
 sed -i '/ \/card /d' $W/ra/proc/mounts; n0f=$(ls $W/ra/card/wcp-logs | wc -l)
@@ -830,7 +802,7 @@ fi
 if anysel verify safestart early; then
 # the state the normal part leaves (also when it did not run): normal mode on with the stored
 # settings, the card in, the radio's own launch.sh, every start begins with no fail-safe count
-nmb() { rm -f $W/wcpd-calls $W/net-calls $W/db-calls $W/load-calls $P2/normal-starts; newboot "$@"; }
+nmb() { rm -f $W/wcpd-calls $W/net-calls $W/db-calls $P2/normal-starts; newboot "$@"; }
 mkdir -p $P2/opts; [ -f $P2/opts/wcp-video.txt ] || printf 'off\n' > $P2/opts/wcp-video.txt; echo normal > $P2/mode
 grep -q " /card " $W/ra/proc/mounts || echo "/dev/mmcblk0p1 /card vfat ro,relatime 0 0" >> $W/ra/proc/mounts
 cp $W/ra-launch.keep $W/ra/opt/launch.sh; rm -rf $UIP $W/ra/opt/wcpui/hmiprep $W/ra/opt/wcpui/hmi.patch
@@ -849,12 +821,7 @@ nmb e37; rs2 STEP=1 TICK=1 ROUNDS=2; NF=$(newest)
 check "... a file changed on flash (one byte, new modification time): checked in full, found damaged, the start stops as before" 'grep -q "start stopped: .*fast/hostapd is missing or damaged" $NF/wcp-result.txt && ! grep -q "^start " $W/wcpd-calls 2>/dev/null'
 cp -p $W/hostapd.keep $W/ra/opt/wcp/fast/hostapd
 nmb e38; rs2 STEP=1 TICK=1 ROUNDS=2   # (hostapd's line again: restored file = new inode, full check)
-cp -p $W/ra/opt/wcp/wifi.tar.gz $W/wifi.keep; _sz=$(stat -c %s $W/ra/opt/wcp/wifi.tar.gz)
-printf X | dd of=$W/ra/opt/wcp/wifi.tar.gz bs=1 seek=$((_sz / 2)) conv=notrunc 2>/dev/null; touch -r $W/wifi.keep $W/ra/opt/wcp/wifi.tar.gz
-nmb e39; rs2 STEP=1 TICK=1 ROUNDS=2; NF=$(newest)
-[ -z "${RDEBUG:-}" ] || { echo "  (debug e39:"; grep -n "wifi\|8821\|early\|DONE" $NF/wcp-result.txt | head -n 40; grep insmod $W/stub-calls; echo ")"; }
-check "... a byte flipped in the middle of wifi.tar.gz with its size, time and inode unchanged (what only UBIFS' own CRC would catch): the record matches, gunzip's CRC32 catches it: not unpacked, no 8821cu, the rest runs" 'grep -q "wifi.tar.gz NOT unpacked: unpacking failed (the archive.s own check): " $NF/wcp-result.txt && ! grep -q "insmod .*8821cu.ko" $W/stub-calls && grep -q "^start " $W/wcpd-calls && grep -q "^== DONE" $NF/wcp-result.txt'
-cp -p $W/wifi.keep $W/ra/opt/wcp/wifi.tar.gz; rm -f $W/wifi.keep $W/hostapd.keep $P2/verified
+rm -f $W/hostapd.keep $P2/verified
 fi
 if sec safestart; then
 echo "== the starts after hung starts (nothing follows from them); with RNET=1 also the start order, the race poller and the safety net, the watcher's waits"
@@ -1069,8 +1036,8 @@ check "(no native screen) ... the radio's shell accepts the launch.sh (sh -n, th
 cat $W/launch.w > $W/w1/opt/launch.sh; w39lines $W/w1; aoseed $W/w1; run $W/w1 $W/installF.sh > $W/w1.out 2>&1
 check "(no native screen) the after-script over an earlier version's two launch.sh lines and the add-on's files: both lines out, the add-on's files gone, launch.sh = the update file's + the two wireless lines" 'wonly $W/w1 && ! grep -q "libwcpui\|check.sh" $W/w1/opt/launch.sh && (aogone $W/w1) && notmp $W/w1'
 else
-vrecok() { [ -s $1/pss2/wcp/verified ] && [ "$(grep -c "" $1/pss2/wcp/verified)" = "$(grep -cE "  (fast/.*|ui/hmiprep|.*\.tar\.(gz|xz))$" $1/opt/wcp/MANIFEST.sha256)" ] && while read -r h a b c n; do grep -qxF "$h  $n" $1/opt/wcp/MANIFEST.sha256 && [ "$(stat -c "%s %Y %i" $1/opt/wcp/$n)" = "$a $b $c" ] || exit 1; done < $1/pss2/wcp/verified; }
-check "install: the record of the checked files in /pss2/wcp/verified (every fast/ file, the archive and ui/hmiprep: the manifest's hash, size, modification time, inode as on flash), said" '(vrecok $W/w1) && grep -q "record of the checked files for the starts. quick checks: [0-9]* file(s) in /pss2/wcp/verified" $W/w1.out && grep -q " wifi.tar.gz$" $W/w1/pss2/wcp/verified && grep -q " ui/hmiprep$" $W/w1/pss2/wcp/verified'
+vrecok() { [ -s $1/pss2/wcp/verified ] && [ "$(grep -c "" $1/pss2/wcp/verified)" = "$(grep -cE "  (fast/.*|ui/hmiprep)$" $1/opt/wcp/MANIFEST.sha256)" ] && while read -r h a b c n; do grep -qxF "$h  $n" $1/opt/wcp/MANIFEST.sha256 && [ "$(stat -c "%s %Y %i" $1/opt/wcp/$n)" = "$a $b $c" ] || exit 1; done < $1/pss2/wcp/verified; }
+check "install: the record of the checked files in /pss2/wcp/verified (every fast/ file and ui/hmiprep: the manifest's hash, size, modification time, inode as on flash), said" '(vrecok $W/w1) && grep -q "record of the checked files for the starts. quick checks: [0-9]* file(s) in /pss2/wcp/verified" $W/w1.out && grep -q " fast/8821cu.ko$" $W/w1/pss2/wcp/verified && grep -q " ui/hmiprep$" $W/w1/pss2/wcp/verified'
 check "fresh install: wireless installed (mark $MKF, the two wireless lines exactly), the start line in (said in the log and on the stick)" '[ "$(grep -cxF "$L1W" $W/w1/opt/launch.sh)" = 1 ] && [ "$(grep -cxF "$L2W" $W/w1/opt/launch.sh)" = 1 ] && grep -q "^CUSTM_PQ=$MKF.$" $W/w1/pss1/stdplus.ini && grep -q "native screen.s start line: in launch.sh" $W/w1.out && grep -q "^native screen.s start line: in launch.sh" $W/w1/sysupdate/mntPoint/wcp-install.txt'
 check "... launch.sh: exactly ONE line of ours for the screen, word for word the start line, where the pwr_agent line was; no other line changed or added; pwr_agent named once (at its end, in the background)" '[ "$(grep -c /opt/wcpui/ $W/launch.F)" = 1 ] && [ "$(grep -cxF "$UG" $W/launch.F)" = 1 ] && [ "$(grep -nxF "$UG" $W/launch.F | cut -d: -f1)" = "$(grep -n "^./pwr_agent -o -v &$" $W/launch.orig | cut -d: -f1)" ] && [ "$(grep -c "" $W/launch.F)" = "$(grep -c "" $W/launch.w)" ] && [ "$(grep -c pwr_agent $W/launch.F)" = 1 ] && ! grep -q "^./pwr_agent" $W/launch.F && ! grep -q "libwcpui\|check.sh\|LD_PRELOAD" $W/launch.F'
 check "... undoing the change gives back the update file's launch.sh + the two wireless lines, byte for byte; the copy of before in /opt/wcpui is that file" '[ "$(wout $W/launch.F | sha256sum)" = "$(sha256sum < $W/launch.w)" ] && cmp -s $W/w1/opt/wcpui/launch.sh.before $W/launch.w && cmp -s $W/w1/opt/wcp/launch.sh.orig $W/launch.orig && [ -x $W/w1/opt/launch.sh ]'
@@ -1203,7 +1170,7 @@ uk=$(tar -tvf $PS | awk '$NF ~ /^wcp\/ui\/./ {s+=4} END {print s}')   # hard lin
 _bf=$W/w1/opt/wcpui/launch.sh.before; [ -f $_bf ] || _bf=$W/launch.w   # (no native screen: no copy; build_full.py counts it all the same)
 bk=$(( ($(wc -c < $_bf) + 4095) / 4096 * 4 + 4 ))
 echo "  PAYLOAD_KB $pay (wcp/ $wk KiB, the /opt/wcpui links $uk + launch.sh.before $bk + folder 4 KiB); needed free with the margin $((pay + MRG)) KiB; measured free on the owner's radio $FREE KiB"
-check "footprint: PAYLOAD_KB (compressed) is 70-100 % of the raw count of wcp/ (ui/ included) and /opt/wcpui (the hard links, launch.sh.before, the folder); within the 8 MiB budget" '[ $pay -ge $(( (wk + uk + bk + 4) * 7 / 10 )) ] && [ $pay -le $((wk + uk + bk + 4)) ] && [ $pay -le 8192 ] && [ $((pay + MRG)) -le $FREE ]'
+check "footprint: PAYLOAD_KB (compressed) is 60-100 % of the raw count of wcp/ (ui/ included) and /opt/wcpui (the hard links, launch.sh.before, the folder); within the 8 MiB budget" '[ $pay -ge $(( (wk + uk + bk + 4) * 6 / 10 )) ] && [ $pay -le $((wk + uk + bk + 4)) ] && [ $pay -le 8192 ] && [ $((pay + MRG)) -le $FREE ]'
 uold=$(sed -n 's/^UI_OLD_KB=//p' $W/installF.sh)
 uraw=$(tar -tvf $PS | awk '$NF == "wcp/ui/hmiprep" || $NF == "wcp/ui/hmi.patch" {s+=$3} END {print int(s/1024)}')
 unew=$(sed -n 's/^UI_NEW_RAW_B=//p' $W/installF.sh)

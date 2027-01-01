@@ -65,6 +65,7 @@ static int g_held = -1;                         /* held control: 0 Back, 1-5 row
 static struct { int on, what; uint32_t x, y; } g_press;
 static int g_seq, g_restart_due, g_pop, g_pop_after;   /* request numbers; a change that needs a restart this visit; pop-ups */
 static uint32_t g_pop_after_t;                         /* the Restart question only within PG_ASK_MS of the Back */
+static int g_keep_due;                                 /* reopening after the keyboard: the same visit */
 static int g_due_seq = -1;                             /* the request whose "ok" makes the Restart question due */
 static int g_np_up;                                    /* one of core.c's pop-ups is up: the catch-all is its tap-outside */
 static struct { int on, val, seq; uint32_t t; } g_pk[4];   /* per key (1 standby 2 channel 3 logpage): the shown value until run.sh answered */
@@ -408,7 +409,9 @@ static void do_open(uint32_t now, int l1)
     hmi_show(M->scr);
     hmi_unlock();
     g_state = PG_OPENING; g_t_show = g_t_write = now; g_l1_open = l1;
-    g_restart_due = 0; g_pop = 0; g_due_seq = -1;
+    g_pop = 0;
+    if (!g_keep_due) { g_restart_due = 0; g_due_seq = -1; }
+    g_keep_due = 0;
     for (int k = 0; k < 4; k++) { g_vis[k] = -1; g_pk[k].on = 0; }
     ST.pg_opens++; ST.pg_state = PG_OPENING;
     publish_live();
@@ -450,7 +453,8 @@ static void rewrite(uint32_t now)
     publish_live();
 }
 
-void page_want_open(void) { if (g_on) { g_want_open = 1; g_t_want = os_now_ms(); } }
+void page_want_open(void) { if (g_on) { g_want_open = 1; g_t_want = os_now_ms(); g_keep_due = 0; } }
+void page_want_reopen(void) { page_want_open(); g_keep_due = g_on; }
 void page_off(void)
 {
     g_want_open = 0;
@@ -510,7 +514,7 @@ static void send_set(int key, int val)
     }
     if (g_vname_on) { g_pkn.on = 1; g_pkn.seq = g_seq; g_pkn.t = os_now_ms(); }
     for (int k = 1; k <= 3; k++) if (g_vis[k] >= 0) { g_pk[k].on = 1; g_pk[k].val = g_vis[k]; g_pk[k].seq = g_seq; g_pk[k].t = os_now_ms(); }
-    if (g_vis[1] >= 0 || g_vis[2] >= 0) g_due_seq = g_seq;
+    if (g_vis[1] >= 0 || g_vis[2] >= 0 || g_vname_on) g_due_seq = g_seq;   /* (the name: for the Wi-Fi name) */
     ST.pg_reqs++;
 }
 static void send_reset(void)

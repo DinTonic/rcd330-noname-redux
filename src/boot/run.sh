@@ -33,9 +33,8 @@
 # R, STEP, ROUNDS, TICK, CDSTEP, WSTEP, WPOLLS, WCP_STANDBY_GRACE, WCP_REPLUG_MAX, WNMOK, WNMCAP, WNMCAPN,
 # WNMTRIM, WNMKEEP, WARCH, WRACE, WCPWAIT, WCPAPP, WEJOIN, WEOWN, WEARLYMAX are only used to test this script off the
 # radio.
-# On flash (/opt/wcp) are only this script, boot.sh, busybox, the plug-in, fast/ with the start-up programs
-# uncompressed (checked and linked into our own RAM disk, /tmp/wcp/bin, at the start) and
-# wifi.tar.gz with the Wi-Fi driver, unpacked into the same folder in the background. The eject, the Bluetooth
+# On flash (/opt/wcp) are only this script, boot.sh, busybox, the plug-in and fast/ with the start-up programs and
+# drivers uncompressed (checked and linked into our own RAM disk, /tmp/wcp/bin, at the start). The eject, the Bluetooth
 # firmware loader, wcp-racecalm and wcp-btloop are names of ui/hmiprep, one program for the small tools (src/wcp-multi),
 # linked into RAM under their own names. Logs, flags and sockets are in the same RAM disk.
 M=${R}/opt/wcp
@@ -138,39 +137,6 @@ hmigfx() {
 }
 # (no sync call: /pss2 is mounted "sync" on the radio, so the record is on flash when mv returns)
 hmiset() { mkdir -p $P2 2>/dev/null; echo "$1 $ID8 up=$(upt) $2" > $HMIF.new 2>/dev/null && mv $HMIF.new $HMIF 2>/dev/null; }
-# (read only) a slow start: what every program is doing, into $NML/hmi-slow.txt (log page: radio/hmi-slow.txt; the
-# newest ~16 KiB kept). The core's split (idle and iowait apart), then per process: pid name state CPU-ticks wait
-# point; hmi's threads one by one.
-HMISN=0
-hmisnap() {
-    mkdir -p $NML 2>/dev/null || return 0
-    HMISN=$((HMISN + 1))
-    {
-        _cl=; { read -r _cl < ${R}/proc/stat; } 2>/dev/null; _la=; { read -r _la < ${R}/proc/loadavg; } 2>/dev/null
-        echo "== $ID8 up=$(upt) slow start, look $HMISN: $_cl | load $_la"
-        _hp=
-        for _d in ${R}/proc/[0-9]*; do
-            _s=; { read -r _s < $_d/stat; } 2>/dev/null; [ -n "$_s" ] || continue
-            set -- $_s; [ $# -ge 15 ] || continue
-            _w=; { read -r _w < $_d/wchan || :; } 2>/dev/null
-            [ "$2" = "(hmi)" ] && _hp=$_d
-            echo "$1 $2 $3 $((${14} + ${15})) ${_w:--}"
-        done
-        if [ -n "$_hp" ]; then
-            echo "-- hmi's threads: tid state CPU-ticks wait point"
-            for _d in $_hp/task/[0-9]*; do
-                _s=; { read -r _s < $_d/stat; } 2>/dev/null; set -- $_s; [ $# -ge 15 ] || continue
-                _w=; { read -r _w < $_d/wchan || :; } 2>/dev/null
-                echo "$1 $3 $((${14} + ${15})) ${_w:--}"
-            done
-        fi
-    } >> $NML/hmi-slow.txt 2>/dev/null
-    set -- $($B ls -ln $NML/hmi-slow.txt 2>/dev/null)
-    case "$5" in ''|*[!0-9]*) return 0 ;; esac
-    [ "$5" -gt 24576 ] || return 0
-    $B tail -c 16384 $NML/hmi-slow.txt 2>/dev/null | $B tail -n +2 > $NML/hmi-slow.new 2>/dev/null && [ -s $NML/hmi-slow.new ] && mv $NML/hmi-slow.new $NML/hmi-slow.txt
-    rm -f $NML/hmi-slow.new
-}
 # one look (the watcher's background loop: every second until HMIT s, then every 3 s until they are seen, however late)
 hmiw() {
     [ -z "$HMID" ] || return 0
@@ -178,14 +144,10 @@ hmiw() {
     case "$_hu" in ''|*[!0-9]*) return 0 ;; esac
     if hmigfx; then
         HMID=up; hmiset up "$HMIWHY"
-        [ -z "$HMIST" ] || hmisnap
         cpusnap
         plog "hmi's graphics started (seen at up=$(upt): $HMIWHY)$([ -n "$HMIST" ] && echo "; after the stuck mark: a slow start, taken back"); the core idle since the watcher's start: $([ $((CPT - CPT0)) -gt 0 ] 2>/dev/null && echo "$(( (CPI - CPI0) * 100 / (CPT - CPT0) )) %" || echo "?")"
-    elif [ -n "$HMIST" ] && [ $HMISN = 1 ] && [ "$_hu" -ge $((HMIT + 15)) ]; then
-        hmisnap   # (a second look while it still waits)
     elif [ -z "$HMIST" ] && [ "$_hu" -ge $HMIT ]; then
         HMIST=1; hmiset stuck "no GPU line, display interrupts under 20"
-        hmisnap
         plog "no sign of hmi's graphics by $HMIT s (no GPU line, display interrupts under 20): marked stuck (logged only; the screen may be off)"
     fi
 }
@@ -1113,7 +1075,7 @@ tlim() {
     wait $_tlp 2>/dev/null
 }
 # wcpdup: 0 while the wcpd of the wireless side runs (its command line names ap.env; the log page, the standby
-# watcher and the load log are wcpd too, with other words). A /proc look, not $BT: a handler that ended may have
+# watcher is wcpd too, with other words). A /proc look, not $BT: a handler that ended may have
 # left one.
 # (ap.env comes after the first NUL, which the radio's read never reaches; our busybox's grep -l does, as in
 # fsup and ours(); "ap[.]env" so grep's own command line does not match; the name, comm, must be wcpd)
@@ -1324,12 +1286,10 @@ mhash() { _mh=; while read -r h f; do [ "$f" = "$1" ] && _mh=$h; done < $M/MANIF
 # live on the radio's read-only root file system (UBIFS, mounted without no_chk_data_crc: car logs), which checks a
 # CRC of every data node it reads, so a flipped bit on flash makes the read fail rather than hand over other bytes;
 # a replaced or rewritten file gets a new inode or time. Anything that does not match the record: the full SHA-256
-# again, and nothing of ours runs if that fails. The archives the same way; their contents are covered by the
-# decompressor's own check (gzip CRC32 + length, xz CRC32), and checked against the archive's manifest in full
-# whenever the archive itself was checked in full.
+# again, and nothing of ours runs if that fails.
 VREC=$P2/verified
-# size, modification time and inode of our flash files (fast/ and the archives), one stat call, into $T/stat.now
-vstat() { $B stat -c '%s %Y %i %n' $M/fast/* $M/ui/hmiprep $M/*.tar.gz > $T/stat.now 2>/dev/null; return 0; }   # (a missing name: the rest still listed; + ui/hmiprep)
+# size, modification time and inode of our flash files (fast/), one stat call, into $T/stat.now
+vstat() { $B stat -c '%s %Y %i %n' $M/fast/* $M/ui/hmiprep > $T/stat.now 2>/dev/null; return 0; }   # (a missing name: the rest still listed; + ui/hmiprep)
 vcur() { _vs=; [ -f $T/stat.now ] && while read -r _vqa _vqb _vqc _vqn; do [ "$_vqn" = "$M/$1" ] && { _vs="$_vqa $_vqb $_vqc"; break; }; done < $T/stat.now; }
 # 0 = $1 (a name in the manifest) has a record with the manifest's hash ($2) and the same size, time and inode as now
 vrec_ok() {
@@ -1408,64 +1368,6 @@ fneed() {
     [ -f $T/fast-$1.ok ] && return 0
     WHYX=$(cat $T/fast-$1.bad); return 1
 }
-# $1 = wifi: $M/wifi.tar.gz checked against the install manifest, unpacked into $T/xa-$1, every
-# file checked against the manifest inside it, then moved into $X. The result in $T/$1.ok or $T/$1.bad (with the
-# reason), each with the time taken (arch_note logs it). Runs in the background (arch_start).
-arch_bg() {
-    _an=$1; _af=$(archname $1); _A=$M/$_af; _xd=$T/xa-$1; tk; _a0=$TK; _w=; _n=0; _mv=; _cheap=
-    mhash $_af
-    [ ${#_mh} = 64 ] || _w="$M/MANIFEST.sha256 does not list $_af"
-    if [ -z "$_w" ]; then
-        if vrec_ok $_af $_mh; then _cheap=1
-        else _g=$($B sha256sum $_A 2>/dev/null); _g=${_g%% *}; [ "$_g" = "$_mh" ] && vnew $_af $_mh || _w="$_A is missing or damaged (SHA-256 '$_g', expected $_mh)"; fi
-    fi
-    [ -n "$_w" ] || mkdir $_xd || _w="cannot make $_xd"
-    if [ -z "$_w" ]; then
-        # decompressed first (gunzip / unxz check the archive's own CRC32 and fail on a damaged one), then the
-        # plain tar unpacked
-        case $_af in *.gz) $UNI $B gunzip -c $_A > $_xd.tar 2> $T/$_an.err & ;; *) $UNI $B unxz -c $_A > $_xd.tar 2> $T/$_an.err & ;; esac
-        echo $! > $T/$_an.tarpid
-        wait $! || _w="unpacking failed (the archive's own check): $(cat $T/$_an.err)"
-        if [ -z "$_w" ]; then
-            $UNI $B tar -xf $_xd.tar -C $_xd > $T/$_an.err 2>&1 &
-            echo $! > $T/$_an.tarpid
-            wait $! || _w="unpacking failed: $(cat $T/$_an.err)"
-        fi
-        rm -f $T/$_an.tarpid $_xd.tar
-    fi
-    [ -n "$_w" ] || [ -s $_xd/MANIFEST.sha256 ] || _w="no manifest in the archive"
-    if [ -z "$_w" ]; then
-        while read -r h f; do
-            case "$f" in ''|/*|*/*|*..*|MANIFEST.sha256) _w="bad name in the archive's manifest"; break ;; esac
-            if [ -z "$_cheap" ]; then
-                _g=$($B sha256sum "$_xd/$f" 2>/dev/null); _g=${_g%% *}
-                [ "$_g" = "$h" ] || { _w="$f came out of the archive damaged or is missing"; break; }
-            else [ -f "$_xd/$f" ] || { _w="$f is not in the archive"; break; }; fi
-            { [ -e "$X/$f" ] || [ -L "$X/$f" ]; } && { _w="$f is in the archive and already in $X"; break; }
-            _n=$((_n+1))
-        done < $_xd/MANIFEST.sha256
-    fi
-    [ -n "$_w" ] || [ $_n -ge 1 ] || _w="the archive's manifest lists no file"
-    if [ -z "$_w" ]; then
-        while read -r h f; do
-            mv "$_xd/$f" "$X/$f" || { _w="cannot move $f into $X"; break; }
-            _mv="$_mv $f"
-        done < $_xd/MANIFEST.sha256
-    fi
-    if [ -n "$_w" ]; then
-        for f in $_mv; do rm -f "$X/$f"; done
-    else
-        mv $_xd/MANIFEST.sha256 $X/MANIFEST-$_an.sha256 2>/dev/null
-    fi
-    rm -rf $_xd $T/$_an.err $T/$_an.tarpid
-    tk; _ms=$(( (TK - _a0) * 10 ))
-    if [ -z "$_w" ]; then
-        echo "$_n file(s), all checked, in $_ms ms$([ -n "$_cheap" ] && echo " (the archive by its stored record, its contents by its own CRC32)" || echo " (in full: SHA-256 of the archive and of each file)"); ended up=$(upt)" > $T/$_an.tmp && mv $T/$_an.tmp $T/$_an.ok
-    else
-        echo "$_w (after $_ms ms, ended up=$(upt))" > $T/$_an.tmp && mv $T/$_an.tmp $T/$_an.bad
-    fi
-}
-archname() { case $1 in wifi) echo wifi.tar.gz ;; *) echo $1.tar.xz ;; esac; }   # (the Wi-Fi driver as gzip)
 ccread() {
     _c=; { IFS= read -r _c < "$C/wcp-country.txt"; } 2>/dev/null
     _c=${_c%"$(printf '\r')"}
@@ -1495,7 +1397,7 @@ H0C=; H0CT=; H0CI=
 # background right after its root write window, in normal mode with the dongle on USB (not with
 # wcp-earlydongle-off stored). It loads the drivers, brings wlan0 up and loads the Bluetooth
 # firmware while the handler sets itself up; the handler then finds them ready. Every file is checked exactly as the
-# handler checks it (fcheck, arch_bg above: the same functions, in its own folder /tmp/wcp/early, so nothing of the
+# handler checks it (fcheck above: the same function, in its own folder /tmp/wcp/early, so nothing of the
 # handler's is touched). One path per module: an atomic claim (mkdir early/c-<module>) right before each insmod; the
 # handler claims the same way before its own and never loads a module the early start claimed. Anything that does not
 # check out or fails: it stops and the handler does the rest. Never more than 60 s (a watchdog), never a
@@ -1504,15 +1406,14 @@ TE=$T/early
 ewr() { _eu=; read _eu _ex < ${R}/proc/uptime; EU=${_eu:-?}; echo "$1 $EU" > $TE/$2.new 2>/dev/null && mv $TE/$2.new $TE/$2 2>/dev/null; }
 elog() { _eu=; read _eu _ex < ${R}/proc/uptime; echo "${_eu:-?} $*" >> $TE/log 2>/dev/null; }
 eend() { elog "end: $1"; ewr "$1" done; [ -z "$EWD" ] || kill $EWD 2>/dev/null; exit 0; }
-# $1 = module: checked (not 8821cu: its archive was), claimed, loaded; status 1 = stop (EWHY)
+# $1 = module: checked, claimed, loaded; status 1 = stop (EWHY)
 emod() {
-    case $1 in 8821cu) ;; *) fcheck $1.ko || { EWHY="stopped: $WHYX"; return 1; } ;; esac
+    fcheck $1.ko || { EWHY="stopped: $WHYX"; return 1; }
     mkdir $TE/c-$1 2>/dev/null || { EWHY="stopped: $1 already taken by the handler"; return 1; }
     elog "insmod $1"
     if [ $1 = 8821cu ]; then
         tlim 30 insmod $X/$1.ko rtw_country_code=$CC rtw_power_mgnt=0 rtw_ips_mode=0 rtw_enusbss=0 rtw_vht_enable=2$RXAGG > $TE/ins.out 2>&1; _r=$?
         if [ $_r != 0 ] && [ $_r != 124 ]; then elog "8821cu: result $_r $(cat $TE/ins.out 2>/dev/null); again without the power options"; tlim 30 insmod $X/$1.ko rtw_country_code=$CC > $TE/ins.out 2>&1; _r=$?; fi
-        rm -f $X/$1.ko
     else
         tlim 30 insmod $X/$1.ko > $TE/ins.out 2>&1; _r=$?
     fi
@@ -1520,15 +1421,8 @@ emod() {
     ewr $_r r-$1
     [ $_r = 0 ] || { EWHY="stopped: insmod $1 result $_r"; return 1; }
 }
-# its unpacking stopped (the subshell and its gunzip/tar, only if they are still ours)
-ekarch() {
-    kill -0 $EAP 2>/dev/null || return 0
-    _tp=; { read -r _tp < $TE/wifi.tarpid; } 2>/dev/null
-    { ownpid "$_tp" gunzip || ownpid "$_tp" tar; } || _tp=
-    kill -9 $EAP $(edesc $EAP) $_tp 2>/dev/null
-}
 emain() {
-    EWD=; EAP=
+    EWD=
     # the watcher made the folder (so a handler always sees it); one early start per folder (early/run)
     [ -d $TE ] && mkdir $TE/run 2>/dev/null || exit 0
     echo $$ > $TE/pid
@@ -1559,15 +1453,7 @@ emain() {
     T=$TE; X=$TE/bin
     mkdir $X || eend "stopped: cannot make $X"
     vstat
-    arch_bg wifi & EAP=$!
-    for m in cfg80211 bluetooth rfcomm btusb; do emod $m || { ekarch; eend "$EWHY"; }; done
-    tk; _w0=$TK
-    while kill -0 $EAP 2>/dev/null && [ $((TK - _w0)) -lt 4000 ]; do $B usleep 200000 2>/dev/null || sleep 1; tk; done
-    kill -0 $EAP 2>/dev/null && { ekarch; eend "stopped: wifi.tar.gz not unpacked within 40 s"; }
-    wait $EAP 2>/dev/null
-    [ -f $T/wifi.ok ] || eend "stopped: wifi.tar.gz: $(cat $T/wifi.bad 2>/dev/null)"
-    elog "wifi.tar.gz: $(cat $T/wifi.ok)"
-    emod 8821cu || eend "$EWHY"
+    for m in cfg80211 bluetooth rfcomm btusb 8821cu; do emod $m || eend "$EWHY"; done
     _i=0; while { [ ! -e ${R}/sys/class/net/wlan0 ] || [ ! -e ${R}/sys/class/bluetooth/hci0 ]; } && [ $_i -lt 50 ]; do $B usleep 200000 2>/dev/null || sleep 1; _i=$((_i + 1)); done
     { [ -e ${R}/sys/class/net/wlan0 ] && [ -e ${R}/sys/class/bluetooth/hci0 ]; } || eend "stopped: wlan0 $([ -e ${R}/sys/class/net/wlan0 ] && echo yes || echo no), hci0 $([ -e ${R}/sys/class/bluetooth/hci0 ] && echo yes || echo no) after 10 s"
     _ix=; { read _ix < ${R}/sys/class/net/wlan0/ifindex; } 2>/dev/null; echo "yy:$_ix" > $TE/dongle
@@ -1638,6 +1524,7 @@ if [ "$1" != normal ]; then
     # the default written down where /pss2/wcp is in use and the mode file is absent (the native link reads it)
     [ -d $P2 ] && [ ! -e $NMF ] && { nmset normal || plog "start: /pss2/wcp/mode could not be written (normal mode on all the same: the default)"; }
     rm -f $P2/normal-starts 2>/dev/null   # (an older build's fail-safe counter)
+    rm -f $NML/hmi-slow.txt 2>/dev/null   # (an older build's slow-start snapshots)
     if [ -n "${HMILOG:-}" ]; then
         plog "radio's paired-device list: $(btplist); previous start's hmi: ${_hp:-no record}${_hi:+ ($_hi $_hr)}"
     fi
@@ -1972,16 +1859,9 @@ usb() { # (read with built-ins)
 #   wcp-bind.txt       wcpbind's own log                                   (from /tmp/wcp/wcpbind.log)
 #   wcp-plugin.txt     the dual-mode plug-in inside carplayd               (from /tmp/wcp/devplugin.log)
 #   wcp-pairing.txt    wcpd: Bluetooth, iAP2, Wi-Fi handover, translator   (from /tmp/wcp/wcpd.log)
-#   wcp-translate.txt  translator: requests, streams, packet log            (from /tmp/wcp/translate.log)
-#   wcp-vmf.txt        translator's radio side: every VMF message (wcpd, 1 MiB + .1)  (from /tmp/wcp/vmf.log, .1)
+#   wcp-translate.txt  translator: sessions, streams, summaries, errors     (from /tmp/wcp/translate.log)
 #   wcp-wifi.txt       hostapd                                              (from /tmp/wcp/hostapd.log)
 #   wcp-power.txt      the standby watcher: every power mode message        (from /tmp/wcp/power.log)
-#   wcp-load.txt       the radio's load every 10 s, the whole test, also without a dongle (from /tmp/wcp/load.log)
-#   wcp-dhcp.txt       the access point's address server (busybox udhcpd)   (from /tmp/wcp/udhcpd.log)
-#   wcp-screen.txt     the plug-in inside carplayd: video frames handed to the screen per 2 s, cable and
-#                      wireless alike (from /tmp/wcp/screen.log)
-#   wcp-threads.txt    every thread of bt, media, devicemanager, race_daemon, carplayd, carplay_App, hmi, iap2d at
-#                      the main loop's start and at the end: scheduling policy, real-time priority, CPU ticks (threads.log)
 # At the test's start, about 30 s in, then every 60 s and at the end (one sync per copy); wcp-result.txt is this
 # script's log, kept in RAM.
 CPN=
@@ -1992,14 +1872,12 @@ cpflush() { [ -z "$CPN" ] || { [ "$L" = "$T/result.log" ] && echo "$CPN" >> "$L"
 # "copylogs all" (the test's end). Without our busybox's nice/wc/tail -c (older install): whole copies.
 NI=; $B nice -n 19 true 2>/dev/null && NI="$B nice -n 19"
 CPAPP=; _w=$(echo abc | $B wc -c 2>/dev/null); [ "$(echo abcd | $B tail -c +3 2>/dev/null)" = cd ] && [ "${_w##* }" = 4 ] && CPAPP=1
-CPK=0; VMF1=
-CPLIST="result:result boot:boot bind:wcpbind plugin:devplugin pairing:wcpd translate:translate wifi:hostapd power:power load:load vmf:vmf dhcp:udhcpd threads:threads irq:irq screen:screen bt:bt"
+CPK=0
+CPLIST="result:result boot:boot bind:wcpbind plugin:devplugin pairing:wcpd translate:translate wifi:hostapd power:power bt:bt"
 # the CPU monitor of wireless sessions (smon). The copied sizes are kept per RAM log name (CPSZ_<name>)
 CPLIST="$CPLIST cpu:cpu"
 CPLIST="$CPLIST native:native"   # the native screen's start line and the link's stats
 CPLIST="$CPLIST btloop:btloop"   # wcp-btloop's log (the radio's own Bluetooth: the watch, any change, the verdict)
-# a file's inode number (busybox ls -i pads it with leading blanks: "   5711 name", so ${x%% *} would be empty)
-inode() { set -- $($B ls -i "$1" 2>/dev/null); echo "$1"; }
 # carplayd (the radio's own CarPlay program: it decodes our screen frames) at nice -5, all its threads, while a
 # wireless session runs; back to each thread's own value when it ends. Measured: at 99-100 % CPU while scrolling our
 # screen thread waited on carplayd (block 21-32 %). Not real-time (a stuck real-time program could freeze the radio).
@@ -2337,10 +2215,6 @@ sesstick() { # $1 = seconds since the last call
         if wsesson; then btnice on; smon_on; else btnice off "no wireless session for the radio's Bluetooth priority: $WSWHY"; smon_off; fi
     else [ -z "$SAGO" ] || SAGO=$((SAGO + $1)); smon_off; cpboost off; btnice off "wireless session ended"; fi
 }
-# the kernel's interrupt counters per source, once per round (30 s) while a wireless CarPlay session runs, plus
-# the first round (idle): ~2 interrupts per Wi-Fi packet system-wide were counted, the source unknown. At most 150.
-# (less logging in a session) every second round (60 s) in a session; the session's first round always
-IRQN=0; IRQS=0
 # the native screen in this start (card log wcp-native.txt): hmiprep's line for this boot (changed hmi with the
 # link / byte-identical copy / stock), and with the link every main-loop round (at most 30 s) its stats block, read
 # from outside hmi (hmiprep peek: /proc/<hmi>/mem; nothing runs in hmi). Its place and length come from the shipped patch's comment
@@ -2467,14 +2341,6 @@ linkwatch() {   # $1 = hmi's pid, then the stats words
     else _lm="native screen: the link in hmi is NOT working in this start: $_lw; /tmp/wcp-link-bad could not be written (hmiprep keeps its good verdict)"; fi
     say "== $(upt) $_lm"; echo "up=$(upt) $_lm" >> $T/native.log 2>/dev/null; plog "$_lm"
 }
-irqsnap() {
-    [ $IRQN -lt 150 ] || return 0
-    if [ -e ${R}/tmp/wcp/wireless-session ]; then IRQS=$((IRQS + 1)); else IRQS=0; fi
-    [ $IRQN = 0 ] || [ $IRQS = 1 ] || { [ $IRQS -gt 1 ] && [ $((IRQS % 2)) = 1 ]; } || return 0
-    [ -r ${R}/proc/interrupts ] || return 0
-    IRQN=$((IRQN + 1))
-    { echo "== up=$(upt) $([ -e ${R}/tmp/wcp/wireless-session ] && echo "wireless session" || echo "no session")"; cat ${R}/proc/interrupts; } >> $T/irq.log 2>/dev/null
-}
 CL=$C
 CPSKIP=; LDCP=
 # (else Wireless › Turn on can act 6.3 s late, behind a 3.8 s card copy, as seen on the car) a request from the screen waiting:
@@ -2566,12 +2432,6 @@ copylogs() { # $1 = all (whole copies) or force (also during a session: the car 
         eval "CPSZ_${p#*:}=$_n"
     done
     cprq && return 0
-    # the rotated VMF log (1 MiB) only once per rotation and card folder, not every 30 s
-    if [ -f $T/vmf.log.1 ]; then
-        _ci=; [ -n "$_szl" ] && cpsz vmf.log.1; [ -n "$_ci" ] || _ci=$(inode $T/vmf.log.1)   # (from the listing)
-        _v="$CL:$_ci"
-        [ "$_v" = "$VMF1" ] && [ -f "$CL/wcp-vmf.txt.1" ] || { cat $T/vmf.log.1 > "$CL/wcp-vmf.txt.1" 2>/dev/null && VMF1=$_v; }
-    fi
     # the older parts cut from the logs (compressed in RAM) that the card does not have yet: wcp-<log>.<n>.txt.gz
     for _g in $T/old/*.due; do
         [ -f "$_g" ] || continue
@@ -2688,7 +2548,7 @@ trimlogs() {
         case "$_b" in *.log) ;; *) continue ;; esac
         _f=$T/$_b
         [ -f "$_f" ] || continue
-        case "$_f" in */vmf.log|*/wcpui.log) continue ;; esac   # (wcpui.log: an older install's screen add-on log, never ours to cut)
+        case "$_f" in */wcpui.log) continue ;; esac   # (wcpui.log: an older install's screen add-on log, never ours to cut)
         case "$_n" in ''|*[!0-9]*) continue ;; esac
         _b=${_b%.log}
         case "$_b" in translate|wcpd) _cap=4194304; _kp=1024 ;; *) _cap=1048576; _kp=256 ;; esac
@@ -2738,7 +2598,7 @@ lastdrive() {
     _ld=$T/ld.new; rm -rf $_ld; mkdir -p $_ld 2>/dev/null || return 0
     { echo "id $ID8"; echo "build $(mark)"; echo "written up=$(upt), standby, normal mode"; } > $_ld/info.txt
     _sum=0; _lst=
-    for _e in translate:1536 wcpd:1024 result:512 vmf:512 hostapd:256 screen:256 cpu:256 bt:128 load:256 power:64 devplugin:128 udhcpd:32 irq:64 wcpbind:32 boot:16; do
+    for _e in translate:1536 wcpd:1024 result:512 hostapd:256 cpu:256 bt:128 power:64 devplugin:128 wcpbind:32 boot:16; do
         _lf=$T/${_e%%:*}.log; [ -s $_lf ] || continue
         _gz=$_ld/${_e%%:*}.log.gz
         $B tail -c $((${_e#*:} * 1024)) $_lf 2>/dev/null | $NI $X/wcpd --gzip > $_gz 2>/dev/null || { rm -f $_gz; continue; }
@@ -2774,30 +2634,6 @@ snap() {
     sync
     plog "$1 (snapshot in /pss2/wcp/log/crash-1.txt)"
 }
-# every thread of the radio's programs that may matter for cable CarPlay audio (seen on the car: cuts every ~10 s with a
-# card in; bt alternates ~24 % / ~0 % per 10 s in the load log), read with built-ins from /proc: pid, tid, state,
-# scheduling policy (0 normal, 1 FIFO, 2 RR: real time), real-time priority, nice, priority, CPU ticks (10 ms) used
-# so far, name. Two tables (the main loop's start and the test's end): the difference shows which thread used the CPU.
-threads() {
-    _lb=$1
-    {
-        echo "== $_lb, uptime $(cat ${R}/proc/uptime)"
-        echo "pid tid state policy rt_prio nice prio utime stime name"
-        for _f in ${R}/proc/[0-9]*/stat; do
-            _l=; { read -r _l < $_f; } 2>/dev/null
-            _c=${_l#*(}; _c=${_c%)*}
-            case "$_c" in bt|media|devicemanager|race_daemon|carplayd|carplay_App|hmi|iap2d|mfid) ;; *) continue ;; esac
-            _p=${_f%/stat}; _p=${_p##*/}
-            for _t in ${R}/proc/$_p/task/[0-9]*/stat; do
-                _x=; { read -r _x < $_t; } 2>/dev/null; [ -n "$_x" ] || continue
-                _n=${_x#*(}; _n=${_n%)*}; _i=${_t%/stat}; _i=${_i##*/}
-                set -- ${_x##*) }
-                # from field 3 (state) on: utime 14, stime 15, priority 18, nice 19, rt_priority 40, policy 41
-                echo "$_p $_i $1 ${39:-?} ${38:-?} ${17:-?} ${16:-?} ${12:-?} ${13:-?} $_n"
-            done
-        done
-    } >> $T/threads.log 2>/dev/null
-}
 uptint() { _u=$(upt); _u=${_u%%.*}; case "$_u" in ''|*[!0-9]*) echo 0 ;; *) echo "$_u" ;; esac; }
 # the same into UPI, without a subshell; dfree: the free KiB of $1's file system (df's 4th field of its 2nd line,
 # as "df | { read; read ... }" gave it) into FREE, with one process
@@ -2812,7 +2648,7 @@ ENDT=$((TB0 + 100000000))
 L=$T/result.log
 SYNC=
 : > "$L"
-rm -f $T/vmf.log $T/vmf.log.1
+rm -f $T/vmf.log $T/vmf.log.1   # (an older build's VMF log)
 # where the start's first seconds went (the watcher's stamps; this handler's own start: HSTART)
 [ -z "$WTS" ] || say "== start stamps: $WTS; handler started up=$HSTART; test started up=$(upt)"
 h0 teststart; h0cpu teststart; say "== H0 preamble stamps:$H0S; CPU ticks (all/idle):$H0C"
@@ -2834,48 +2670,13 @@ setmat   # the settings page's stored values (normal mode, page on): into $C bef
 # else took 5.9 s of the start on the car.) Each is checked just before it is needed: the modules one by one as they are loaded
 # (fx, in the foreground); the Bluetooth files, wcp-vmf and wcpd ("bt") and hostapd ("ap") in the background from the
 # test's first second (fast_bg), waited for before wcpd and the access point start (fneed). One that does not match:
-# logged, and nothing more of ours starts (startfail; the modules loaded until then stay loaded, as after a failed
-# archive). The archive: wifi.tar.gz (gzip; only 8821cu.ko, unpacked in the background from the
-# test's first second, so the driver does not wait for the rest). Its SHA-256 must be the one the manifest lists and
-# the file in it must match the manifest inside it, else it is not used (no Wi-Fi driver); the rest runs. No SSH.
+# logged, and nothing more of ours starts (startfail; the modules loaded until then stay loaded), except the Wi-Fi
+# driver: without it Bluetooth and the rest still run. No SSH.
 # (flash space) rtk-btfw, wcp-eject and wcp-racecalm are names of ONE program on flash, ui/hmiprep (wcp-multi,
 # src/wcp-multi: it picks the tool by the name it runs under; hmiprep for any other name). fcheck checks ui/hmiprep
 # against the manifest like a fast/ file and links it into $X under the tool's name ($X/rtk-btfw, $X/wcp-eject).
-arch_start() { eval "_ap=\${ARP_$1:-}"; [ -n "$_ap" ] && return 0; arch_bg $1 & eval "ARP_$1=$!"; }
-arch_note() { # the archive's ($1) result into the log, once
-    eval "_ar=\${ARN_$1:-}"; [ -z "$_ar" ] || return 0
-    _wo="no Wi-Fi driver (8821cu); Bluetooth and the rest run"
-    if [ -f $T/$1.ok ]; then
-        eval "ARN_$1=1"; say "== $(upt) $(archname $1) unpacked into RAM ($X) in the background: $(cat $T/$1.ok 2>/dev/null)"
-    elif [ -f $T/$1.bad ]; then
-        eval "ARN_$1=1"; say "== $(upt) $(archname $1) NOT unpacked: $(cat $T/$1.bad 2>/dev/null). Without it: $_wo"
-    fi
-}
-arch_stop() { # $1 = wifi: its background unpacking (and its tar) killed; $2 = why, into $T/$1.bad unless it has a result
-    eval "_ap=\${ARP_$1:-}"
-    if [ -n "$_ap" ] && kill -0 $_ap 2>/dev/null; then
-        _tp=; { read -r _tp < $T/$1.tarpid; } 2>/dev/null
-        # only our own unpacking (a subshell of this script) and its unxz/gunzip/tar
-        { ownpid "$_tp" unxz || ownpid "$_tp" gunzip || ownpid "$_tp" tar; } || _tp=
-        _ak=$_ap; ownkid $_ak run.sh || _ak=
-        [ -z "$_ak$_tp" ] || kill -9 $_ak $_tp 2>/dev/null; [ -z "$_ak" ] || wait $_ak 2>/dev/null
-    fi
-    [ -z "$_ap" ] || [ -f $T/$1.ok ] || [ -f $T/$1.bad ] || { rm -rf $T/xa-$1 $T/xa-$1.tar $T/$1.tmp $T/$1.tarpid; echo "$2" > $T/$1.bad; }
-}
-arch_wait() { # $1 = wifi, $2 = what needs it: started if not yet, waited for up to WARCH (60) s; 0 = its files are in $X
-    arch_start $1
-    if [ ! -f $T/$1.ok ] && [ ! -f $T/$1.bad ]; then
-        tk; _w0=$TK; eval "_ap=\${ARP_$1:-}"
-        bgwait "$_ap" $T/$1.tarpid
-        arch_stop $1 "no result within ${WARCH:-60} s (unpacking stopped)"
-        tk; say "  $(upt) waited for $(archname $1) ($2): $(( (TK - _w0) * 10 )) ms"
-    fi
-    arch_note $1
-    [ -f $T/$1.ok ]
-}
 # what runs in the background stopped ($1 = why: the end, a stop at the start)
 bg_stop() {
-    arch_stop wifi "stopped ($1)"
     for _j in bt ap; do eval "_fp=\${FBP_$_j:-}"; [ -n "$_fp" ] && kill -0 $_fp 2>/dev/null && ownkid $_fp run.sh && { kill -9 $_fp 2>/dev/null; wait $_fp 2>/dev/null; }; done   # (ownkid)
 }
 # ---- the early dongle start's results in the handler (see emain above). EJ: this handler is the first of the
@@ -2907,9 +2708,6 @@ estop() {
         _ek=$(edesc $_ep)
         kill -9 $_ep $_ek 2>/dev/null
     fi
-    # its archive's gunzip/tar (an orphan once its shell is gone), only if still ours
-    _tp=; { read -r _tp < $TE/wifi.tarpid; } 2>/dev/null
-    { ownpid "$_tp" gunzip || ownpid "$_tp" tar; } && kill -9 $_tp 2>/dev/null
     [ -f $TE/done ] || { echo "stopped by the handler after ${WEJOIN:-30} s (or it never began) up=$(upt)" > $TE/done.new && mv $TE/done.new $TE/done; }
 }
 # $1 = module: 0 = the early start has it (claimed before this handler): its result in _r (124 when none came in
@@ -2948,17 +2746,14 @@ ebtuse() {
     [ "$_er" = 0 ] || return 1
     say "== $(upt) Bluetooth firmware: loaded by the early start at up=$_eu (exit 0)"
 }
-# 0 = the early start still unpacks (or has loaded) the Wi-Fi driver: prep starts no unpacking of its own
-ewifi() { [ -d $TE ] && { [ -d $TE/c-8821cu ] || [ ! -f $TE/done ]; }; }
-# $X made, the Wi-Fi driver's archive and the background checks started; status 1 = WHYX
+# $X made and the background checks started; status 1 = WHYX
 prep() {
     [ -f $M/MANIFEST.sha256 ] || { WHYX="no $M/MANIFEST.sha256"; return 1; }
     NX=0; while read -r h f; do case "$f" in fast/*) NX=$((NX+1)) ;; esac; done < $M/MANIFEST.sha256
     mhash fast/wcpd; [ ${#_mh} = 64 ] || { WHYX="no fast/wcpd on flash (MANIFEST.sha256 lists $NX fast/ files)"; return 1; }
-    rm -rf $X $T/xa-* $T/vrec; rm -f $T/wifi.ok $T/wifi.bad $T/fast-*
+    rm -rf $X $T/vrec; rm -f $T/fast-*
     mkdir $X || { WHYX="cannot make $X"; return 1; }
     vstat
-    ewifi || arch_start wifi   # not while the early dongle start unpacks it (arch_wait starts it when needed)
     fast_start bt rtk-btfw rtl8821c_fw.bin rtl8821c_config.bin wcp-vmf wcpd
     fast_start ap hostapd
 }
@@ -2980,7 +2775,6 @@ mfidnote() {
 }
 WHYX=
 # normal mode: unpacked at nice 10, behind the radio's own start (measured: unpack 6.7 s under the start's load, 3.6 s idle)
-UNI=   # (no lower priority for the unpacking: at nice 10 it took 17 s instead of 7 s while the radio boots)
 MEM1=$(memfree)
 say "== free RAM before unpacking: $MEM1 KiB (MemFree + Cached; at least $MINRAM needed)"
 T0=$(ticks)
@@ -2994,7 +2788,7 @@ if [ "$MEM1" -lt $MINRAM ]; then
 elif prep; then
     T1=$(ticks)
     say "== free RAM after unpacking: $(memfree) KiB"
-    say "== programs: $NX start-up files on flash (fast/), each checked against the manifest just before it is needed (by the stored record when it matches, $($B grep -c '' $VREC 2>/dev/null || echo 0) record lines in $VREC); wifi.tar.gz (the Wi-Fi driver) unpacks in the background (pid $ARP_wifi), the start-up programs are checked in the background (pids $FBP_bt, $FBP_ap); $(( (T1 - T0) * 10 )) ms; RAM disk: $($B df -k $T 2>/dev/null | { read _h; read _f _t u a _r; echo "${u:-?} KiB used, ${a:-?} KiB free"; })"
+    say "== programs: $NX start-up files on flash (fast/), each checked against the manifest just before it is needed (by the stored record when it matches, $($B grep -c '' $VREC 2>/dev/null || echo 0) record lines in $VREC); the start-up programs are checked in the background (pids $FBP_bt, $FBP_ap); $(( (T1 - T0) * 10 )) ms; RAM disk: $($B df -k $T 2>/dev/null | { read _h; read _f _t u a _r; echo "${u:-?} KiB used, ${a:-?} KiB free"; })"
 else
     say "== programs NOT unpacked: $WHYX. Nothing of ours runs in this test."
     bg_stop "not started"
@@ -3034,38 +2828,13 @@ startfail() {
     START=failed; STARTWHY="A file of the wireless part did not check out; reflash the package."
     echo "$STARTWHY" > $T/start-failed 2>/dev/null; syswrite
     status "$ID8 up=$(upt): start stopped: $WHYX"
-    [ -z "$BT" ] || stop_wcpd; stop_load; btw_stop; bg_stop "start stopped"   # (wcpd: only once started, after its check)
-    rm -rf $X $T/xa-*
+    [ -z "$BT" ] || stop_wcpd; btw_stop; bg_stop "start stopped"   # (wcpd: only once started, after its check)
+    rm -rf $X
     endnote "start stopped"
     cpflush; say "== DONE"
     copylogs
     case ",$CARDOPTS," in *,ro,*) mount -o remount,ro "$CARD" 2>/dev/null ;; esac
     exit 0
-}
-# ---- load log (docs/install.md "Load log"): the radio's CPU, memory and busiest processes every 10 s, for
-# the whole test, with or without the dongle (wcpd --load-log: reads /proc itself, no child processes; writes only
-# to /tmp/wcp/load.log, which copylogs puts on the card as wcp-load.txt). Stopped with TERM at the end (summary).
-# started once wcpd is checked (ll_start, before Bluetooth), not at the test's first second.
-LOADLOG=
-ll_start() {
-    [ -z "$LOADLOG" ] || return 0
-    rm -f $T/load.log
-    $X/wcpd --load-log $T/load.log > /dev/null 2>&1 &
-    LOADLOG=$!
-    say "== load log started (pid $LOADLOG), every 10 s, on the card as wcp-load.txt"
-}
-stop_load() {
-    [ -n "$LOADLOG" ] || return 0
-    kill $LOADLOG 2>/dev/null
-    n=0
-    while kill -0 $LOADLOG 2>/dev/null && [ $n -lt 5 ]; do sleep 1; n=$((n+1)); done
-    if kill -0 $LOADLOG 2>/dev/null; then
-        kill -9 $LOADLOG 2>/dev/null; say "load log did not stop within 5 s: killed (no summary)"
-    else
-        say "load log stopped (summary at the end of wcp-load.txt)"
-    fi
-    wait $LOADLOG 2>/dev/null
-    LOADLOG=
 }
 # wcpd's own small files (sockets, ui-state for the native screen, ap.env) have the fixed path /tmp/run/wcp: a link
 # into our RAM disk, so they are not in the radio's /tmp either (a plain folder if the link cannot be made).
@@ -3251,9 +3020,9 @@ fi
 [ -z "$KAMS" ] || say "== keep-awake on: every $KAMS ms while the iPhone's screen is quiet (wcp-ap.txt nokeepawake turns it off)"
 [ -z "$APWMM" ] || say "== access point: WMM for normal data: backoff 7-63 slots, 3 ms send window (wcp-ap.txt nowmmvideo turns it off)"
 [ -z "$APCP" ] || [ ! -f $P2/ap-nocp ] || { APCP=; say "== access point: no CarPlay profile (an earlier start: the iPhone did not join it; a WCPFULL flash tries it again)"; }
-# (wcp-noboost, wcp-nodeeplog, wcp-nobtnice, wcp-noquickack, wcp-nohitchlog, wcp-nobtspy, wcp-nonetwatch and
-# wcp-noneigh are not read: carplayd's boost, the per-second CPU monitor, bt at nice 19, TCP quick ACK, the per-hitch log, the bt
-# spy, the safety net and the neighbour entries always on, as they run on the car)
+# (wcp-noboost, wcp-nodeeplog, wcp-nobtnice, wcp-noquickack, wcp-nonetwatch and wcp-noneigh are not read: carplayd's
+# boost, the per-second CPU monitor, bt at nice 19, TCP quick ACK, the safety net and the neighbour entries always on,
+# as they run on the car)
 if [ -z "$APNARROW" ] && [ -f $P2/ap-narrow ]; then
     APNARROW="an earlier start"; say "== access point: no 80 MHz try (an earlier start fell back to 20 MHz: the iPhone did not join; a WCPFULL flash tries 80 MHz again)"
 fi
@@ -3269,13 +3038,12 @@ h0s "modules"
 for m in cfg80211 bluetooth rfcomm btusb 8821cu; do
     # a module the early start claimed: never loaded here (its result instead; 124 = no more modules, as below)
     if eown $m; then [ $_r != 124 ] || { say "  $(upt) $m: the early start's insmod hit its time limit or gave no result: no more modules"; break; }; continue; fi
-    # the Wi-Fi driver is in its own archive (wifi.tar.gz, unpacked in the background from the test's
-    # first second): without it Bluetooth still comes up, as when wlan0 is missing. Every other module is checked
-    # against the manifest just before it is loaded; one that does not match stops the start (startfail).
+    # every module is checked against the manifest just before it is loaded; one that does not match stops the
+    # start (startfail), except the Wi-Fi driver: without it Bluetooth still comes up, as when wlan0 is missing
     if [ $m = 8821cu ]; then
         [ $FXN = 0 ] || say "  $(upt) the $FXN modules above checked against the manifest just before loading: $FXMS ms in all ($FCR by the stored record, $FCS by a full SHA-256)"
-        if ! arch_wait wifi "the Wi-Fi driver 8821cu"; then
-            NOWIFI=1; say "skipped 8821cu: wifi.tar.gz is not unpacked (no Wi-Fi; Bluetooth goes on)"; continue
+        if ! fx $m.ko; then
+            NOWIFI=1; say "skipped 8821cu: $WHYX (no Wi-Fi; Bluetooth goes on)"; continue
         fi
     else
         fx $m.ko || startfail
@@ -3622,14 +3390,15 @@ start_ap() { # $1 = hw_mode, $2 = channel, $3 = wide, cp, ext or plain
 }
 # the address server (udhcpd, our busybox 1.36.1): "-a 200" = it waits 200 ms (its default 2000)
 # for an ARP answer before it offers an address (car: every slow join got its offer exactly 2.04 s late); DHA empty =
-# without it (a udhcpd that refused the option: its "Usage" in the log). Each of its lines gets the uptime in front
+# without it (a udhcpd that refused the option: its "Usage" in udhcpd.out, which is never shipped). Each of its lines gets the uptime in front
 # (dhts reads its output; DHCP stays udhcpd's own pid: the subshell writes its pid, then becomes udhcpd by exec)
 DHA="-a 200"
 dhts() { while IFS= read -r _l; do _du=; read _du _dx < ${R}/proc/uptime; echo "${_du:-?} $_l"; done; }
 dhstart() {
-    $B grep -q "Usage: udhcpd\|invalid option\|unrecognized option" $T/udhcpd.log 2>/dev/null && [ -n "$DHA" ] && { DHA=; say "  $(upt) udhcpd refused \"-a 200\": started without it"; }
+    $B grep -q "Usage: udhcpd\|invalid option\|unrecognized option" $T/udhcpd.out 2>/dev/null && [ -n "$DHA" ] && { DHA=; say "  $(upt) udhcpd refused \"-a 200\": started without it"; }
+    : > $T/udhcpd.out 2>/dev/null
     rm -f $T/udhcpd.wpid
-    ( _sp=; read _sp _r < /proc/self/stat; echo "$_sp" > $T/udhcpd.wpid; exec $B udhcpd $DHA -f $T/udhcpd.conf 2>&1 ) < /dev/null | dhts >> $T/udhcpd.log 2>&1 &
+    ( _sp=; read _sp _r < /proc/self/stat; echo "$_sp" > $T/udhcpd.wpid; exec $B udhcpd $DHA -f $T/udhcpd.conf 2>&1 ) < /dev/null | dhts >> $T/udhcpd.out 2>&1 &
     _dr=$!; _i=0
     while [ ! -s $T/udhcpd.wpid ] && [ $_i -lt 20 ]; do $B usleep 50000 2>/dev/null || sleep 1; _i=$((_i + 1)); done
     DHCP=; { read -r DHCP < $T/udhcpd.wpid; } 2>/dev/null
@@ -3962,12 +3731,11 @@ wenv() {
             echo WCP_HOSTAPD_LOG=$T/hostapd.log
             echo WCP_RADIO_HOOK=vmf
             echo WCP_VMF_HELPER=$X/wcp-vmf
-            # (the card only for wcp-audio.txt; the VMF log goes into RAM and onto the card with the other logs)
+            # (the card only for wcp-audio.txt)
             echo "WCP_CARD_DIR=$C"
             # Sound: opus is the default: over Wi-Fi the iPhone wants AAC/Opus, the
             # radio plays PCM only, so wcpd decodes. A wcp-audio.txt on the card (e.g. "pcm") still decides.
             [ -f "$C/wcp-audio.txt" ] || echo WCP_AUDIO=opus
-            echo WCP_VMF_LOG=$T/vmf.log
             # standby: the session ends, none starts until the radio wakes (the watcher below writes the file)
             echo WCP_POWER_FILE=$T/power
             # seconds a running session is kept through a standby (0: ended at once, wcp-nokeep)
@@ -3978,7 +3746,7 @@ wenv() {
             echo WCP_VMF_STEP_MS=$VSTEP
             # Bluetooth dropped after disableBluetooth
             echo WCP_BTDROP=1
-            # (stock routes) TCP quick ACK, the per-hitch log, the bt spy, the quiet Bluetooth, new
+            # (stock routes) TCP quick ACK, the quiet Bluetooth, new
             # phones only via Add phone, the 42:2 name, the safety net and the neighbour entries: wcpd's defaults (on)
             # keep-awake, only when a wcp-ap.txt word turned it on: <ms>[:silent][:vo]
             [ -z "$KAMS" ] || echo "WCP_KEEPAWAKE=$KAMS$KASIL$KAVO"
@@ -4020,12 +3788,11 @@ APGONE=
 BTGONE=
 # normal mode: no card copy before the access point and wcpd are up (~2.5 s on a "sync" card; RAM keeps it all)
 # the start-up programs checked in the background since the test's start: waited for here (wcpd, the Bluetooth
-# files, wcp-vmf, hostapd); one that does not match stops the start. Then the load log in the background.
+# files, wcp-vmf, hostapd); one that does not match stops the start.
 syswrite
 fneed bt "Bluetooth and wcpd" || startfail
 
 fneed ap "the access point" || startfail
-ll_start
 rm -f $T/ap-ready
 bt_first
 if [ -z "$PASS" ]; then
@@ -4183,8 +3950,7 @@ wake_tick() {
     fi
 }
 
-# The test runs its full time also without the dongle (nothing to pair then): the load log measures the radio as it
-# is used (FM, USB music, cable CarPlay).
+# The test runs its full time also without the dongle (nothing to pair then).
 pw_start() {
     [ -z "$PW" ] || return 0
     hmiwait "the standby watcher (VMF)"
@@ -4395,7 +4161,6 @@ STARTING=; uitick
 # the dongle the programs were started for (tried with a password and a dongle there), for the replug check
 dnow; RLAST=$DNOW
 [ -n "$PASS" ] && [ "${DNOW%%:*}" != nn ] && { DGONE=; DUP=1; DHAVE=$DNOW; }
-threads "the main loop's start"
 say "== radio CarPlay start so far (the race poller's log, $RACEL):"; racelog
 n=0
 # normal mode: logs onto the card every 30 s; the CarPlay session's start and end into the radio's short log
@@ -4447,7 +4212,6 @@ while [ $n -lt ${ROUNDS:-100000} ]; do
         uitick
     done
     gone
-    irqsnap
     linkstats
     [ -n "$LS" ] && [ -f "$C/wcp-nologpage" ] && { ls_stop "the log page off (settings page)"; LSOFF=1; }
     # wcp-off on the card being written (a card put in later: nmcard looks at its switches at once)
@@ -4480,7 +4244,6 @@ if [ -n "$SLB" ]; then _wm="the shell's own sleep (built in: no process per wait
 else _wm="sleep processes (no FIFO waits, they hung on the car)"; fi
 say "== waits: $_wm; screen requests looked at every $([ -n "$RSQ" ] && [ -n "$SLB" ] && echo "1 s" || echo "250 ms (usleep) outside sessions")"
 dtrip "end of the test"
-threads "the end of the test"
 sessoff "end of the test"   # (first, before the up to 12 s wcpd stop)
 if [ -n "$DONGLE" ]; then
     ls_stop "end of the test"
@@ -4499,12 +4262,10 @@ latediag "the end of the test"
 # take the core to 100 % for ~20 s), so they never compete with start-up or a session
 cpsoft
 spacediag
-stop_load
 btw_stop
 copylogs all
 if [ -n "$DONGLE" ]; then
     say "== pairing log"; cat $T/wcpd.log >> "$L" 2>/dev/null
-    say "== address log"; cat $T/udhcpd.log >> "$L" 2>/dev/null
     ap_down
     rm -f $T/translate.log $T/wcpd.log
 fi
@@ -4516,8 +4277,8 @@ say "== plug-in log at the end"; cat $T/devplugin.log >> "$L" 2>/dev/null
 # alias, its flag and its log there for as long as the radio's CarPlay runs (cable CarPlay included).
 say "== RAM: radio's /tmp $($B df -k ${R}/tmp 2>/dev/null | { read _h; read _f _t u a _r; echo "${u:-?} KiB used, ${a:-?} free"; }); ours ($T) $($B df -k $T 2>/dev/null | { read _h; read _f _t u a _r; echo "${u:-?} KiB used, ${a:-?} free"; })"
 # the background unpacking stopped if it still runs (a very short test), its result logged
-bg_stop "the end of the test"; arch_note wifi
-rm -rf $X $T/xa-*
+bg_stop "the end of the test"
+rm -rf $X
 say "== kernel log"; dmesg >> "$L"
 say "native screen's start line at the end: $(uistate)"
 endnote "the end"

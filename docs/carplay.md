@@ -66,8 +66,8 @@ Wireless > **Settings**:
 | Log page on the iPhone | `car.local` on or off |
 | Reset settings | Back to the defaults; phones and the Wi-Fi password are kept |
 
-Keep connected and the Wi-Fi channel count from the next Restart, Turn on or start; Back asks "Restart now" or
-"Later". A value set by a settings file on a card wins and shows "(settings card)".
+Keep connected, the Wi-Fi channel and the car's new Wi-Fi name count from the next Restart, Turn on or start; after
+a change of one of them Back asks "Restart now" or "Later". A value set by a settings file on a card wins and shows "(settings card)".
 
 ## If something goes wrong
 

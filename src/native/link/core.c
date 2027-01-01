@@ -1033,7 +1033,7 @@ void *link_main(void *arg)
                 static uint32_t kseen[KC_N];
                 int back = 0;
                 if (kbd_tick(now, kname, sizeof kname, &back)) page_kbd_name(kname);
-                if (back) page_want_open();                  /* the keyboard closed (our OK, Back, by VW): the page again */
+                if (back) page_want_reopen();                /* the keyboard closed (our OK, Back, by VW): the page again */
                 for (int i = 0; i < KC_N; i++) { uint32_t c = kbd_count(i); if (c != kseen[i]) { kseen[i] = c; ev(EV_KBD, i << 4 | (c > 15 ? 15 : c)); } }
                 if (kbd_state()) busy = 1;
             }

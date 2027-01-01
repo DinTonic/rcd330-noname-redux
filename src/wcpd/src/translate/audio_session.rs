@@ -283,7 +283,7 @@ impl Conn {
                 return Ok(rep);
             }
             let rv = plist::decode(&rep.body).ok_or("radio SETUP reply is not a plist")?;
-            log(&format!("[{id}] radio stream SETUP reply: {}", rv.brief()));
+            log(&format!("[{id}] radio stream SETUP reply: {}", super::streams_note(&rv)));
             rv
         };
         let mut radio_streams: Vec<Option<Value>> = rv.get("streams").and_then(Value::array).cloned().unwrap_or_default().into_iter().map(Some).collect();
@@ -380,7 +380,7 @@ impl Conn {
             self.media_takes_radio100();
         }
         let reply = Value::dict(vec![("streams", Value::Array(back))]);
-        log(&format!("[{id}] stream SETUP reply to the iPhone: {}", reply.brief()));
+        log(&format!("[{id}] stream SETUP reply to the iPhone: {}", super::streams_note(&reply)));
         Ok(m.reply(200, "OK", Some(PLIST), plist::encode(&reply)))
     }
 

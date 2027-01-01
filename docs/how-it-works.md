@@ -88,7 +88,8 @@ stops it ([switches-and-logs.md](switches-and-logs.md)). Not yet run on the real
   line that starts the radio's screen program runs a time-limited `hmiprep` check first, then starts the radio's
   own start program in every case (a byte-exact copy of the original start script is kept; a plain VW flash puts
   the original back).
-- **Every file is checked** (SHA-256) at the install and again at every start. A file that does not match is not used.
+- **Every file is checked** (SHA-256) at the install. At every start each file is checked against the install's
+  record (size, time, inode; a full SHA-256 again when that differs). A file that does not match is not used.
 - **Early bind.** About 5 seconds after power-on the plug-in is bound in front of the radio's own, before `carplayd`
   starts. Without the dongle, it passes everything through; cable CarPlay is unchanged.
 - **The dongle side** starts when the dongle is on USB (early in the start when it is already in), and stops cleanly

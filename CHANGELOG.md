@@ -5,6 +5,35 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ## [Unreleased]
 
+### Faster start
+
+- The Wi-Fi driver (`8821cu.ko`) is on flash uncompressed, in `fast/` with the other start-up files, instead of in
+  `wifi.tar.gz`: no unpacking at the start, so the driver loads sooner and the radio's own start has more CPU
+  (expected 0.3-1 s; to be seen in the car logs). About 650 KiB more on flash, still well inside the 8 MiB limit. A damaged driver still means no Wi-Fi with
+  Bluetooth and the rest running.
+- The native screen no longer reads the whole screen program (10 MB) again at every start to compare its SHA-256: the
+  quick check before it starts (size, time, inode against the install's record) stays.
+
+### Settings page
+
+- A new car name now also asks "Restart now" or "Later" on Back: the Wi-Fi name only changes when wireless restarts,
+  so an iPhone paired before that still got the old one. A channel or Keep connected change made before the rename
+  no longer loses its question.
+
+### Logging
+
+- Less logging while CarPlay runs, so the picture never waits on a log line: nothing is written per frame or every
+  few seconds during a session. `translate.log` keeps the session's start and end, one summary per session (frame
+  rate, frame rate in motion, hitches, gap totals, `wcpd`'s threads) and errors.
+- Removed: `screen.log` and the CarPlay plug-in's screen frame counter (no more hook on every video frame, cable or
+  wireless), `vmf.log` and the radio Bluetooth spy, `load.log`, `irq.log`, `threads.log`, the slow-start snapshots
+  (`hmi-slow.txt`), the per-hitch packet capture, the periodic `stat`, `gaps` and heavy-scrolling lines, the
+  keep-awake probe lines, the start's packet trace and full mDNS dumps, and the full `/command` and `/info` dumps
+  (one short line each now). `udhcpd`'s output stays in RAM and is no longer in the logs.
+- The session sampler only folds counters while a session runs; `wcpd`'s per-thread CPU is read at the start and end.
+- Kept: `bt.log` and `btloop.log` (the radio Bluetooth fix), `cpu.log`, `result.log`, `native.log`, `hostapd.log`,
+  `devplugin.log` and the radio's own records.
+
 ## [1.1.0] - 2026-12-30
 
 Built from VW's 5624 update only. Test builds 1.1.0-beta.1 to beta.8 ran in the car; the radio Bluetooth loop fix

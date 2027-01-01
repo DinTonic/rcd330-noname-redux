@@ -73,7 +73,7 @@ static int pn_native_req(const struct pn *p, const struct pn_ui *u, const struct
         snprintf(r->btn[0], NP_BTN_CH, "Cancel");
         snprintf(r->btn[1], NP_BTN_CH, "Reset");
         return 1;
-    case PV_SETRESTART:     /* after the page's Back, a change of Keep connected / Wi-Fi channel / Reset */
+    case PV_SETRESTART:     /* after the page's Back, a change of Car name / Keep connected / Wi-Fi channel / Reset */
         r->kind = NP_CONFIRM; r->nlines = 2;
         snprintf(r->line[0], NP_LINE_CH, "Wireless CarPlay restarts");
         snprintf(r->line[1], NP_LINE_CH, "to use the new settings.");

@@ -49,16 +49,12 @@ The settings page's Wi-Fi channel and the `wcp-video.txt` / `wcp-ap.txt` card fi
 
 ## Measuring
 
-- The translator writes a `stat` line every 2 seconds (`translate.log`, card `wcp-translate.txt`): frames in and out,
-  drops, time per frame for the re-wrap and the write, the longest gap, CPU of the radio, `wcpd` and `carplayd`
-  ([translator.md](translator.md#logs)).
-- `wcp-screen.txt` / `screen.log`: frames per second as the radio's screen plug-in sees them, for cable and wireless,
-  so the two can be compared with the same logging.
-- Gap histograms: `gaps:` / `gapsum:` in `translate.log` and `sgaps` in `screen.log` (cable and wireless, same bins).
-  They split each gap into "the iPhone made no frame", "arrived late" and "ours"
-  ([translator.md](translator.md#gap-lines)).
-- `wcp-load.txt`, `wcp-cpu.txt`, `wcp-irq.txt`, `wcp-threads.txt`: load, per-program CPU, interrupts and scheduling
-  during the session.
+- One summary per session in `translate.log` (card `wcp-translate.txt`), written at the session's end so nothing is
+  logged while the picture runs: frames in and out, average and lowest frame rate, the frame rate while the picture
+  moves, hitches, time per frame for the re-wrap and the write, the longest gap ([translator.md](translator.md#logs)).
+- Gap totals: `gaps total` / `gapsum` in `translate.log`. They split each gap into "the iPhone made no frame",
+  "arrived late" and "ours" ([translator.md](translator.md#gap-lines)).
+- `wcp-cpu.txt`: per-program CPU during the session; `wcpd`'s own threads are in the session summary.
 
 ## Ideas not done
 

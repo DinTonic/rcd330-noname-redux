@@ -90,8 +90,8 @@ expect nolog "GATE: reboot asked"
 # (boot gate f) the dongle's drivers load into the radio's kernel as run.sh loads them
 # (same order, same 8821cu options; no dongle here, so the drivers only register): each insmod status 0, the driver's
 # own init line, the shell still answers
-?cpdelay= sh "mkdir -p /tmp/wx && /opt/dbg/busybox tar -xzf /opt/wcp/wifi.tar.gz -C /tmp/wx 8821cu.ko && ls -l /tmp/wx/8821cu.ko" 60
-?cpdelay= expect sh "r=; for m in cfg80211 bluetooth rfcomm btusb; do insmod /opt/wcp/fast/$m.ko > /tmp/wx/$m.out 2>&1; r=\"$r $?\"; done; insmod /tmp/wx/8821cu.ko rtw_country_code=GB rtw_power_mgnt=0 rtw_ips_mode=0 rtw_enusbss=0 rtw_vht_enable=2 > /tmp/wx/8821cu.out 2>&1; r=\"$r $?\"; echo all rc$r; cat /tmp/wx/*.out" "^all rc 0 0 0 0 0\r?$"
+?cpdelay= sh "mkdir -p /tmp/wx && ls -l /opt/wcp/fast/8821cu.ko" 60
+?cpdelay= expect sh "r=; for m in cfg80211 bluetooth rfcomm btusb; do insmod /opt/wcp/fast/$m.ko > /tmp/wx/$m.out 2>&1; r=\"$r $?\"; done; insmod /opt/wcp/fast/8821cu.ko rtw_country_code=GB rtw_power_mgnt=0 rtw_ips_mode=0 rtw_enusbss=0 rtw_vht_enable=2 > /tmp/wx/8821cu.out 2>&1; r=\"$r $?\"; echo all rc$r; cat /tmp/wx/*.out" "^all rc 0 0 0 0 0\r?$"
 ?cpdelay= expect sh "dmesg | /opt/dbg/busybox grep -c 'RTW: module init ret=0'" "^[1-9]"
 ?cpdelay= expect sh "dmesg | /opt/dbg/busybox grep -c -E 'Oops|BUG:|Unable to handle'" "^0"
 ?cpdelay= wait shell 30

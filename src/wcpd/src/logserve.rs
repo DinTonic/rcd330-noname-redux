@@ -937,7 +937,7 @@ pub fn main(a: &[String]) -> i32 {
 // ---- a name to type in Safari: `car.local`
 
 /// The log page's short name. The translator's mDNS responder (probe.rs, in the main wcpd process: the IPv6 socket on
-/// wlan0 and the IPv4 queries its packet log sees there) answers a query for it with the access point's IPv4 address,
+/// wlan0 and the IPv4 queries its mDNS watch sees there) answers a query for it with the access point's IPv4 address,
 /// plus an NSEC record saying it has no other address (no IPv6: this page listens on IPv4 only, so Safari must not
 /// try IPv6 first). Nothing else changes in its answers; `rcd330air.local` stays as it was (A and AAAA in its
 /// announcement). With wcpd itself not running (it ended by itself) the name does not resolve: 192.168.43.1 still works.

@@ -21,7 +21,6 @@ mod control;
 mod gz;
 mod hap;
 mod hci;
-mod loadlog;
 mod logserve;
 mod mfi;
 mod neigh;
@@ -568,12 +567,6 @@ fn install_stop_handler() {
 
 fn main() {
     let path = std::env::args().nth(1).unwrap_or_else(|| "/tmp/run/wcp/ap.env".into());
-    // `wcpd --load-log <file>`: the radio's load every 10 s for the whole card test (loadlog.rs; run.sh starts it,
-    // also without a dongle). Before the stop handler: it takes TERM itself, writes its summary and exits.
-    if path == "--load-log" {
-        let file = std::env::args().nth(2).unwrap_or_else(|| "/tmp/wcp/load.log".into());
-        loadlog::run(&file);
-    }
     // `wcpd --logserve <mark> <source>...`: the log page on the car's Wi-Fi (logserve.rs), its own process that
     // run.sh starts and stops with the access point. Before the stop handler: TERM simply ends it.
     // `wcpd --gzip`: standard input to a .gz on standard output (gz.rs; run.sh's log history)

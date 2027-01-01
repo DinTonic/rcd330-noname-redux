@@ -18,7 +18,7 @@ expect sh "/opt/dbg/busybox grep -c 'early dongle start started' /tmp/wcp/result
 sh "mkdir /tmp/wcp/early && ( cd / && /opt/dbg/busybox timeout 70 sh /opt/wcp/run.sh early ); echo rc $?; cat /tmp/wcp/early/done; cat /tmp/wcp/early/log" 80
 expect sh "cat /tmp/wcp/early/done" "^stopped: wlan0 no, hci0 no after 10 s"
 expect sh "r=; for m in cfg80211 bluetooth rfcomm btusb 8821cu; do set -- $(cat /tmp/wcp/early/r-$m 2>/dev/null); r=\"$r ${1:-none}\"; done; echo results$r" "^results 0 0 0 0 0\r?$"
-expect sh "ls /tmp/wcp/early/bin/8821cu.ko 2>&1" "No such file"
+expect sh "/opt/dbg/busybox readlink /tmp/wcp/early/bin/8821cu.ko" "^/opt/wcp/fast/8821cu.ko\r?$"
 expect sh "dmesg | /opt/dbg/busybox grep -c -E 'Oops|BUG:|Unable to handle'" "^0"
 expect sh "dmesg | /opt/dbg/busybox grep -c 'RTW: module init ret=0'" "^[1-9]"
 # its watchdog ended with it (nothing of it left)

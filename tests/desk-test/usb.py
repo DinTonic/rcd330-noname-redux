@@ -12,7 +12,7 @@ instructions. Every other device of the Mac is listed and left alone.
 
 Output, last line: "PASS <vid:pid>" (exactly one allowed device found, exit 0), "NONE" (exit 2) or "REFUSE <why>" (exit 3).
 --fixture reads a saved `ioreg -a -p IOUSB -l -w0` instead of the live one (tests of desk-test.sh --dry-run only)."""
-import gzip, io, lzma, os, plistlib, re, subprocess, sys, tarfile
+import os, plistlib, re, subprocess, sys, tarfile
 
 NEVER = {'1234:5678': 'a USB stick (made-up id used by the test fixtures)'}
 # your own devices that must never reach the emulator: one vid:pid per line in usb-never.local next to this file
@@ -25,13 +25,8 @@ CDMODE = {'0bda:1a2b'}
 
 
 def allowed_ids(pkg):
-    with tarfile.open(pkg) as t:   # the driver is inside wcp/wifi.tar.gz (older packages: wcp/wifi.tar.xz or wcp/programs.tar.xz), unpacked into RAM by run.sh
-        g = t.getnames()
-        n = next(x for x in ('wcp/wifi.tar.gz', 'wcp/wifi.tar.xz', 'wcp/programs.tar.xz') if x in g)
-        arch = t.extractfile(n).read()
-        arch = gzip.decompress(arch) if n.endswith('.gz') else lzma.decompress(arch)
-    with tarfile.open(fileobj=io.BytesIO(arch)) as t:
-        ko = t.extractfile('8821cu.ko').read()
+    with tarfile.open(pkg) as t:   # the driver is the package's wcp/fast/8821cu.ko
+        ko = t.extractfile('wcp/fast/8821cu.ko').read()
     ids = set()
     for m in re.finditer(rb'alias=usb:v([0-9A-F]{4})p([0-9A-F]{4})d', ko):   # exact pairs only (no "p*")
         ids.add(f'{m.group(1).decode().lower()}:{m.group(2).decode().lower()}')

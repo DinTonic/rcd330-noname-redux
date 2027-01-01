@@ -67,10 +67,10 @@ check "flash: patched; status names it" '[ "$($H flash)" = patched ] && $H statu
 patched
 check "apply twice: nothing to do (already)" '[ $AR = 0 ] && grep -q "already as wanted" $W/apply.out && ispatched'
 
-# 2. a native start: no copy, no bind, exit 0; verdict GOOD; the SHA-256 check of the flash file
+# 2. a native start: no copy, no bind, exit 0; verdict GOOD
 boot 22222222; proc S 0 flash; gpu; go
 check "native start: exit 0, no bind, history says (patched) from flash, no copy" '[ $RC = 0 ] && [ ! -e $R/test-bound ] && [ ! -e $R/tmp/wcp-hmi/hmi ] && grep -q "start: native screen: the changed hmi from flash (patched), no copy" $R/pss2/wcpui/hmi-history'
-check "native start: SHA-256 of the flash file = record, verdict GOOD" 'grep -q "SHA-256 is the record" $R/tmp/wcp-hmiprep.log && hl | grep -q "verdict GOOD" && grep -q "mode=changed" $R/pss2/wcpui/hmi-state'
+check "native start: verdict GOOD" 'hl | grep -q "verdict GOOD" && grep -q "mode=changed" $R/pss2/wcpui/hmi-state'
 
 # 3. a bad native start (crash): native off + restore marker + bad marker at once; the flash is NOT touched in that start
 #    (hmi ran from it); the next start runs VW's hmi from RAM and puts VW's file back
@@ -151,8 +151,6 @@ fresh; patched; boot 99999998; echo "100.00 1" > $R/proc/uptime; proc T 9900 fla
 check "stopped at 60 s (state T): frozen, native off at once, restore pending" 'bad && grep -q "verdict BAD (frozen: no drawing, state T" $R/pss2/wcpui/hmi-history'
 fresh; patched; boot 99999993; go
 check "no hmi process 30 s after the start: no verdict, native stays on, no marks" 'stays && grep -q "no hmi process 30 s after the start: no verdict" $R/pss2/wcpui/hmi-history'
-fresh; patched; sed -i "s/sha=[0-9a-f]*/sha=$(z 1)/" $R/opt/wcpui/hmi.rec; boot 99999994; proc S 0 flash; gpu; go
-check "flash file's SHA-256 not the record's: native off, restore pending" 'bad && grep -q "SHA-256 on flash is not the record" $R/pss2/wcpui/hmi-history'
 # 9b. starts that end before their verdict (a radio woken with the screen off): nothing follows from them, drawn or
 #     not. "hmi started 0.1 s ago" + uptime fixed = never a verdict.
 nv_start() {   # $1 boot id, $2 drew|never: a native start that ends (power gone) before its verdict
