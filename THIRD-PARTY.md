@@ -13,10 +13,32 @@ built by each user from their own radio update file and must not be shared.
 |---|---|---|
 | **wcp** from [mofman/vw-rcd330-desay-b-version-air](https://github.com/mofman/vw-rcd330-desay-b-version-air) | GPL-3.0 | `src/wcpd` started as a port of it: `main.rs`, `bt.rs`, `session.rs`, `proto.rs`, `control.rs`, `ui.rs`, `phones.rs`, `ssp_agent.rs` (marked in their first lines), and `src/rtk-btfw`, `src/wcp-eject`. All modified for this radio. Other early files of `wcpd` (`hci.rs`, `mfi.rs`) may also carry code from it |
 | [lvalen91/carplayd](https://github.com/lvalen91/carplayd) | Unlicense (public domain dedication) | `src/wcpd/src/ssp_agent.rs` came from it via wcp. At build time it is cloned at the commit in `config/pins.env` into the git-ignored `carplayd/`: `wcpd` links its iAP2 library (`carplay-iap2-core`) and compiles three of its Bluetooth modules (`bt_bringup.rs`, `rfcomm.rs`, `sdp_server.rs`). Several docs cite it as a protocol reference |
+| [DinTonic/rcd330-desay-redux](https://github.com/DinTonic/rcd330-desay-redux), branch `feat/mcu-bridge`, commit `ff0938a11cf5de8147925338d05cf4f0dc9d5950` (Artem Dorosh) | GPL-3.0-or-later | `src/wcpd/src/nav/bap.rs` and `src/wcpd/src/nav/navsd.rs` started as its `bap.rs` and `navsd.rs` (turn directions on the instrument cluster). Both modified, as their first lines say. Its manoeuvre table credits livi-aa-stack and AAtoKombi; where those values first came from has not been checked |
+| [MIGINC/BAP_RE](https://github.com/MIGINC/BAP_RE) (Copyright (c) 2025 Max) | MIT | a few recorded CAN frames of a Passat B7, as test data in `src/wcpd/src/nav/bap.rs`; licence text below the table |
 | `carlink_linux` (Secure Simple Pairing auto-accept agent) | **not yet determined** | `src/wcpd/src/ssp_agent.rs` is described in its first lines as a port of it (via carplayd and wcp) |
 | [OpenSSL](https://github.com/openssl/openssl) 3.5.10 (release tarball, SHA-256 `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03`): `chacha-armv4.pl`, `poly1305-armv4.pl`, `aes-armv4.pl`, `bsaes-armv7.pl` (CRYPTOGAMS by Andy Polyakov), `arm-xlate.pl`, `arm_arch.h`, `LICENSE.txt` | Apache-2.0 | Unchanged copies in `src/wcpd/asm/openssl/`. `src/wcpd/build.rs` turns them into ARMv7 assembly and links them into the radio's `wcpd` for the screen re-wrap (ChaCha20, Poly1305, AES-128-CTR with NEON) |
 | Linux kernel (`include/linux/compiler-gcc4.h`) | GPL-2.0 | `kernel/patches/compiler-gcc9.h` is an adapted copy, so the 3.0 kernel builds with GCC 9 |
 | Linux kernel (`drivers/bluetooth/btrtl.c`) | GPL-2.0 (see "Licence identifier") | `src/rtk-btfw/rtk_btfw.c` follows its firmware selection and download steps |
+
+MIGINC/BAP_RE, MIT License, Copyright (c) 2025 Max:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
 
 `src/wcpd/src/hap.rs` (the AirPlay pair-setup and pair-verify) follows the conventions of the open implementations
 that work with iPhones, [shairport-sync](https://github.com/mikebrady/shairport-sync) and the

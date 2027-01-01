@@ -1,5 +1,6 @@
 //! iAP2 message bodies used by the wireless flow. Layouts follow the public carplayd code and the
 //! message catalog in its `spec.rs` (lvalen91/carplayd, public domain); none of this has been accepted by a real iPhone on this radio. Based on mofman's wcp (https://github.com/mofman/vw-rcd330-desay-b-version-air, GPL-3.0); modified for the RCD 330 Noname.
+use crate::{nowplaying, routeinfo};
 use carplay_iap2_core::message::Tlv;
 
 /// Our maker and model as iAP2 identification sends them; /info (translate/info.rs) says the same.
@@ -49,6 +50,60 @@ fn ids(v: &[u16]) -> Vec<u8> {
 /// IdentificationInformation, omitting any top-level parameter the phone rejected. Byte for byte the reference
 /// identification (no route guidance parts; test `identification_is_the_reference_byte_for_byte`).
 pub fn identification(name: &str, bt_mac: [u8; 6], exclude: &[u16]) -> Vec<u8> {
+    build_identification(name, bt_mac, exclude, Extra::None)
+}
+
+/// What the identification offers on top, each with all before it (only with the card's test switch).
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+pub enum Extra {
+    #[default]
+    None,
+    /// turn directions: their messages and the display component
+    Guidance,
+    /// and what the iPhone plays
+    Music,
+}
+
+pub fn identification_with(extra: Extra, name: &str, bt_mac: [u8; 6], exclude: &[u16]) -> Vec<u8> {
+    build_identification(name, bt_mac, exclude, extra)
+}
+
+/// The turn directions' identification parameters: the message lists and the display component.
+pub const GUIDANCE_PARAMS: [u16; 3] = [6, 7, GUIDANCE_COMPONENT];
+const GUIDANCE_COMPONENT: u16 = 30;
+
+/// StartRouteGuidanceUpdates (0x5200): our component, then the app's name, whether it supports guidance, exit texts
+/// and the time zone, each asked for.
+pub fn start_guidance() -> Vec<u8> {
+    let mut t = Tlv::new();
+    t.u16v(0, routeinfo::COMPONENT);
+    (1..=4).for_each(|i| t.none(i));
+    t.0
+}
+
+/// StartNowPlayingUpdates (0x5000): the fields asked for, by group.
+pub fn start_playing() -> Vec<u8> {
+    let mut t = Tlv::new();
+    for (group, fields) in nowplaying::WANTED {
+        let mut g = Tlv::new();
+        fields.iter().for_each(|f| g.none(*f));
+        t.bytes(group, &g.0);
+    }
+    t.0
+}
+
+fn build_identification(name: &str, bt_mac: [u8; 6], exclude: &[u16], extra: Extra) -> Vec<u8> {
+    let guidance = extra >= Extra::Guidance;
+    let (mut sent, mut received) = (ids(SENT), ids(RECEIVED));
+    if guidance {
+        sent.extend(ids(&[routeinfo::START, routeinfo::STOP]));
+        received.extend(ids(&[routeinfo::UPDATE, routeinfo::MANEUVER, routeinfo::LANES]));
+    }
+    if extra >= Extra::Music {
+        // the iPhone refuses a start without its stop
+        sent.extend(ids(&[nowplaying::START, nowplaying::STOP]));
+        received.extend(ids(&[nowplaying::UPDATE]));
+    }
     let mut out = Tlv::new();
     let mut add = |pid: u16, f: &dyn Fn(&mut Tlv)| {
         if !exclude.contains(&pid) {
@@ -61,8 +116,8 @@ pub fn identification(name: &str, bt_mac: [u8; 6], exclude: &[u16]) -> Vec<u8> {
     add(3, &|t| t.str(3, "0001"));
     add(4, &|t| t.str(4, "0.1.0"));
     add(5, &|t| t.str(5, "1.0"));
-    add(6, &|t| t.bytes(6, &ids(SENT)));
-    add(7, &|t| t.bytes(7, &ids(RECEIVED)));
+    add(6, &|t| t.bytes(6, &sent));
+    add(7, &|t| t.bytes(7, &received));
     add(8, &|t| t.u8v(8, 0)); // Bluetooth link: this accessory provides no power to the phone
     add(9, &|t| t.u16v(9, 0));
     add(12, &|t| t.str(12, "en"));
@@ -91,6 +146,18 @@ pub fn identification(name: &str, bt_mac: [u8; 6], exclude: &[u16]) -> Vec<u8> {
         g.none(4);
         t.bytes(24, &g.0);
     });
+    if guidance {
+        add(GUIDANCE_COMPONENT, &|t| {
+            let mut g = Tlv::new();
+            g.u16v(0, routeinfo::COMPONENT);
+            g.str(1, "Cluster");
+            // longest road, destination, next road and description texts; manoeuvres; lane text; lane groups
+            for (i, max) in (2..).zip([128, 128, 128, 128, 50, 128, 50]) {
+                g.u16v(i, max);
+            }
+            t.bytes(GUIDANCE_COMPONENT, &g.0);
+        });
+    }
     out.0
 }
 
@@ -152,6 +219,30 @@ mod tests {
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn guidance_only_adds_its_own_parts() {
+        let (plain, more) = (identification("N", [1; 6], &[]), identification_with(Extra::Guidance, "N", [1; 6], &[]));
+        let (mut a, b) = (params(&plain), params(&more));
+        a[6].1.extend([0x52, 0x00, 0x52, 0x03]);
+        a[7].1.extend([0x52, 0x01, 0x52, 0x02, 0x52, 0x04]);
+        assert_eq!((a[6].0, a[7].0, b.len()), (6, 7, a.len() + 1));
+        assert_eq!(a[..], b[..a.len()]);
+        let c = b.last().unwrap();
+        assert_eq!((c.0, find_param(&c.1, 0), find_param(&c.1, 6)), (30, Some(&[0, 0x2C][..]), Some(&[0, 50][..])));
+        assert_eq!(identification_with(Extra::Guidance, "N", [1; 6], &GUIDANCE_PARAMS), identification("N", [1; 6], &GUIDANCE_PARAMS));
+        assert_eq!(hex(&start_guidance()), "00060000002c0004000100040002000400030004" .to_owned() + "0004");
+    }
+
+    #[test]
+    fn music_only_adds_its_messages() {
+        let of = |e| params(&identification_with(e, "N", [1; 6], &[]));
+        let (mut a, b) = (of(Extra::Guidance), of(Extra::Music));
+        a[6].1.extend([0x50, 0x00, 0x50, 0x02]);
+        a[7].1.extend([0x50, 0x01]);
+        assert_eq!(a, b);
+        assert_eq!(hex(&start_playing()), "00100000000400010004000600".to_owned() + "04000c" + "000c00010004000000040007");
     }
 
     /// Top-level parameters in order, as (id, value).

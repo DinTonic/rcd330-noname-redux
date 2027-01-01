@@ -99,7 +99,7 @@ stops it ([switches-and-logs.md](switches-and-logs.md)). Not yet run on the real
 - **Never a restart.** The radio's sound depends on a restart going through the chip that runs the amplifier, which
   only the two knobs (or a power cycle) do. Nothing in this project restarts the radio, and nothing turns wireless
   off by itself.
-- **Logs** stay in RAM during a session and go to an SD card only outside one.
+- **Logs** are kept in RAM and copied to an SD card about every 30 seconds, also during a session.
 
 ## The install
 

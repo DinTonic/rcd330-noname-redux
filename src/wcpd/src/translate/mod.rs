@@ -20,6 +20,7 @@ pub mod codec;
 pub mod events;
 pub mod fastcrypto;
 pub mod gaps;
+pub mod iapchan;
 pub mod info;
 pub mod keepawake;
 pub mod keys;
@@ -627,6 +628,8 @@ struct Conn {
     since: Instant,
     /// Video while parked (video/mod.rs); None: not offered on this connection.
     video: Option<Arc<video::Rx>>,
+    /// iAP2 inside the session, for turn directions (iapchan.rs); None: the test switch is off.
+    iap: Option<Arc<iapchan::Chan>>,
 }
 
 enum After {
@@ -661,7 +664,7 @@ impl Conn {
         let peer = SocketAddr::new(plain_ip(peer.ip()), peer.port());
         let id = sh.next.fetch_add(1, Ordering::Relaxed);
         let video = video::Rx::new(id);
-        Conn { id, sh, s, peer, chan: None, ikm: None, sess: None, blocked: Arc::new(Mutex::new(None)), feedback: 0, quiet: false, last_rx: Instant::now(), feed_paused: false, since: Instant::now(), video }
+        Conn { id, sh, s, peer, chan: None, ikm: None, sess: None, blocked: Arc::new(Mutex::new(None)), feedback: 0, quiet: false, last_rx: Instant::now(), feed_paused: false, since: Instant::now(), video, iap: iapchan::Chan::new(id) }
     }
 
     fn run(mut self) {
@@ -821,6 +824,20 @@ impl Conn {
 
     /// With video on, a paired iPhone's requests go past video/mod.rs first (its `/info` before pairing too).
     fn handle(&mut self, m: &Msg, pairing: Option<&mut crate::hap::Pairing>) -> (Msg, After) {
+        let (Some(c), Some(ikm), true) = (&self.iap, &self.ikm, self.chan.is_some()) else { return self.handle_video(m, pairing) };
+        let c = c.clone();
+        match c.before(m, ikm, self.peer.ip()) {
+            iapchan::Before::Pass => self.handle_video(m, pairing),
+            iapchan::Before::Answer(rep) => (rep, After::Nothing),
+            iapchan::Before::Then(other, extra) => {
+                let (mut rep, after) = self.handle_video(other.as_ref().unwrap_or(m), pairing);
+                c.after(extra, &mut rep);
+                (rep, after)
+            }
+        }
+    }
+
+    fn handle_video(&mut self, m: &Msg, pairing: Option<&mut crate::hap::Pairing>) -> (Msg, After) {
         let Some(v) = &self.video else { return self.handle_radio(m, pairing) };
         let ikm = match (&self.ikm, self.chan.is_some()) {
             (Some(k), true) => &k[..],
@@ -1095,6 +1112,9 @@ impl Conn {
     fn end_session(&mut self, why: &str) {
         if let Some(v) = &self.video {
             v.close();
+        }
+        if let Some(c) = &self.iap {
+            c.close();
         }
         let Some(mut s) = self.sess.take() else { return };
         ENDING.store(self.id, Ordering::Relaxed); // the Phones state shows the end at once (ENDING)

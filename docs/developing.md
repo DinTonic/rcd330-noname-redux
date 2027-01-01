@@ -98,7 +98,7 @@ the patch, and the rehearsal checks that the package's patch was built from the 
   together with a source folder.
 - **Comments** say why, not when: no dates, version numbers or history in code comments. History belongs in
   [CHANGELOG.md](../CHANGELOG.md) and the pull request.
-- **Logs** go to RAM during a session and to the card only outside one; every new log file needs a size cap.
+- **Logs** go to RAM first and to the card about every 30 seconds, also during a session; every new log file needs a size cap.
 - **Settings** read from a card are size-limited (4 KiB) and every value is checked; anything not understood is
   logged and ignored.
 - **Every switch acts on a user action or a start**, never on a background event alone; pop-ups and lists close only

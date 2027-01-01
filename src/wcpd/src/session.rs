@@ -1,6 +1,7 @@
 //! Transport-independent iAP2 accessory session: link framing, acknowledgement, retransmission and
 //! the wireless CarPlay message flow. The same code runs over RFCOMM, the AirPlay iAP FIFOs and tests. Based on mofman's wcp (https://github.com/mofman/vw-rcd330-desay-b-version-air, GPL-3.0); modified for the RCD 330 Noname.
-use crate::proto::{self, AirPlayInfo, Ap};
+use crate::proto::{self, AirPlayInfo, Ap, Extra};
+use crate::{nowplaying, routeinfo};
 use carplay_iap2_core::link::{self, Link};
 use carplay_iap2_core::message::{group_one, parse_rejected_param_ids};
 use std::collections::VecDeque;
@@ -16,6 +17,10 @@ const MAX_RETRIES: u32 = 20;
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(120);
 const MAX_WIFI_BEFORE_TRANSPORT: u32 = 5;
 const MAX_WIFI_AFTER_TRANSPORT: u32 = 2;
+/// Link settings inside AirPlay with guidance: no acknowledgements or resends, the connection below is reliable.
+const TUNNEL_SYN: [u8; 16] = [1, 4, 0x10, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 2, 1, 2];
+/// Place of the most resends in the link settings; 0 = no acknowledgements.
+const SYN_RESENDS: usize = 8;
 
 pub trait Transport {
     /// `Ok(None)` means nothing arrived within `ms`; `Ok(Some(0))` means the peer closed.
@@ -69,6 +74,39 @@ pub struct Config {
 /// How long the Wi-Fi details wait for the access point before they go out as configured.
 pub const AP_WAIT: Duration = Duration::from_secs(20);
 
+/// Asking for turn directions (only with the card's test switch).
+struct Ask {
+    /// in the last identification sent
+    offered: Extra,
+    /// the most the iPhone has not refused
+    allowed: Extra,
+    got: bool,
+    music: Music,
+    asked: u32,
+    last: Option<Instant>,
+    /// the first request's packet, until the iPhone acknowledges it
+    seq: Option<u8>,
+}
+
+/// Asking for what the iPhone plays.
+#[derive(Default)]
+struct Music {
+    got: bool,
+    asked: u32,
+    last: Option<Instant>,
+}
+
+impl Default for Ask {
+    fn default() -> Ask {
+        Ask { offered: Extra::None, allowed: Extra::Music, got: false, music: Music::default(), asked: 0, last: None, seq: None }
+    }
+}
+
+/// Until the next request: 2 s for the first five, then 30 s (until the first answer).
+fn ask_gap(asked: u32) -> Duration {
+    Duration::from_secs(match asked { 0 => 1, 1..=4 => 2, _ => 30 })
+}
+
 struct Pending {
     seq: u8,
     pkt: Vec<u8>,
@@ -90,6 +128,14 @@ pub struct Session<'a, T: Transport, P: Platform> {
     wifi_before: u32,
     wifi_after: u32,
     tunnel: bool,
+    /// None: turn directions are not asked for.
+    ask: Option<Ask>,
+    auth_started: bool,
+    auth_ok: bool,
+    /// Parameters the iPhone rejected together with the guidance ones.
+    excluded: Vec<u16>,
+    /// The link runs without acknowledgements.
+    no_ack: bool,
     /// The access point settings in use (None until `cfg.ap_ready` says it is up).
     ap: Option<Ap>,
     /// Requests held until the access point is up (REQ_WIFI / TRANSPORT_ID / CP_AVAILABLE), and since when.
@@ -148,6 +194,11 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
             wifi_before: 0,
             wifi_after: 0,
             tunnel: false,
+            ask: None,
+            auth_started: false,
+            auth_ok: false,
+            excluded: Vec::new(),
+            no_ack: false,
             ap: if cfg.ap_ready.is_none() { Some(cfg.ap.clone()) } else { None },
             held: Vec::new(),
             held_since: None,
@@ -162,12 +213,26 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
         self
     }
 
+    /// Asks for turn directions too (routeinfo.rs).
+    pub fn with_guidance(mut self) -> Self {
+        self.ask = Some(Ask::default());
+        self
+    }
+
+    /// The guidance test's own link inside AirPlay (translate/iapchan.rs).
+    fn channel(&self) -> bool {
+        self.tunnel && self.ask.is_some()
+    }
+
     fn note(&mut self, m: &str) {
         (self.log)(m);
     }
 
     fn track(&mut self, pkt: Vec<u8>) -> io::Result<()> {
         self.t.send(&pkt)?;
+        if self.no_ack {
+            return Ok(());
+        }
         self.pending.push_back(Pending { seq: pkt[5], pkt, sent: Instant::now(), tries: 0 });
         Ok(())
     }
@@ -176,6 +241,67 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
         let pkt = self.link.build_msg(CONTROL_SESSION, id, body);
         self.note(&format!("tx 0x{id:04X} ({} bytes)", body.len()));
         self.track(pkt)
+    }
+
+    fn identify(&mut self, extra: Extra, exclude: &[u16]) -> io::Result<()> {
+        let n = crate::carname::session_or(&self.cfg.name);
+        crate::carname::sent(crate::carname::Out::Iap2, &n);
+        if let Some(a) = &mut self.ask {
+            a.offered = extra;
+        }
+        let b = proto::identification_with(extra, &n, self.cfg.bt_mac, exclude);
+        self.send_msg(proto::ID_INFO, &b)
+    }
+
+    /// The identification with more in it was rejected. With music: again with the directions only. With those: again
+    /// without them, and the test stops itself.
+    fn extra_rejected(&mut self, rejected: Vec<u16>) -> io::Result<()> {
+        if let Some(a) = self.ask.as_mut().filter(|a| a.offered == Extra::Music) {
+            a.allowed = Extra::Guidance;
+            self.stage(&format!("identification with music rejected ({rejected:?}): again with the directions only"));
+            let ex = self.excluded.clone();
+            return self.identify(Extra::Guidance, &ex);
+        }
+        self.note(&format!("identification with guidance rejected ({rejected:?}): again without it"));
+        routeinfo::give_up(&format!("the iPhone rejected the identification with guidance, parameters {rejected:?}"));
+        self.excluded = rejected.into_iter().filter(|p| !proto::GUIDANCE_PARAMS.contains(p)).collect();
+        if let Some(a) = &mut self.ask {
+            a.allowed = Extra::None;
+        }
+        let ex = self.excluded.clone();
+        self.identify(Extra::None, &ex)
+    }
+
+    /// 0x5200 when it is due: after identification and authentication, over Bluetooth also after the CarPlay start.
+    fn ask_guidance(&mut self) -> io::Result<()> {
+        let ready = self.identified && (self.auth_ok || self.tunnel && !self.auth_started) && (self.tunnel || self.carplay_started);
+        let Some(a) = self.ask.as_mut().filter(|a| ready && a.offered >= Extra::Guidance && !a.got) else { return Ok(()) };
+        if a.last.get_or_insert_with(Instant::now).elapsed() < ask_gap(a.asked) {
+            return Ok(());
+        }
+        a.last = Some(Instant::now());
+        a.asked += 1;
+        // not resent like the others: a request the iPhone ignores must not end the link
+        let pkt = self.link.build_msg(CONTROL_SESSION, routeinfo::START, &proto::start_guidance());
+        if a.asked == 1 {
+            a.seq = Some(pkt[5]);
+        }
+        routeinfo::note(&format!("0x5200 sent (no. {})", a.asked));
+        self.t.send(&pkt)
+    }
+
+    /// 0x5000, only once the directions were asked for.
+    fn ask_music(&mut self) -> io::Result<()> {
+        let Some(a) = self.ask.as_mut().filter(|a| a.offered == Extra::Music && (a.asked > 0 || a.got) && !a.music.got) else { return Ok(()) };
+        let m = &mut a.music;
+        if m.last.get_or_insert_with(Instant::now).elapsed() < ask_gap(m.asked) {
+            return Ok(());
+        }
+        m.last = Some(Instant::now());
+        m.asked += 1;
+        let pkt = self.link.build_msg(CONTROL_SESSION, nowplaying::START, &proto::start_playing());
+        routeinfo::note(&format!("0x5000 sent (no. {})", m.asked));
+        self.t.send(&pkt)
     }
 
     /// True once the access point's settings are known; the first time, they are logged.
@@ -273,20 +399,39 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
     }
 
     fn handle(&mut self, id: u16, body: &[u8]) -> io::Result<bool> {
+        if let (Some(a), true) = (&mut self.ask, routeinfo::is_guidance(id)) {
+            if !std::mem::replace(&mut a.got, true) {
+                routeinfo::note(&format!("first guidance message: 0x{id:04X}, after {} requests", a.asked));
+            }
+            self.identified = true; // the iPhone may go on from an earlier session without asking again
+            routeinfo::message(id, body);
+            return Ok(true);
+        }
+        if let (Some(a), nowplaying::UPDATE) = (&mut self.ask, id) {
+            if !std::mem::replace(&mut a.music.got, true) {
+                routeinfo::note(&format!("first 0x5001, after {} requests", a.music.asked));
+            }
+            self.identified = true;
+            nowplaying::message(body);
+            return Ok(true);
+        }
         self.note(&format!("rx 0x{id:04X} ({} bytes)", body.len()));
         // The phone's wireless CarPlay status messages: on the radio, runs where 0x4300 never came
         // ("Could not connect") and the one where it did differed only in these, so keep their contents.
-        if matches!(id, proto::CP_AVAILABLE | proto::WIRELESS_UPDATE | proto::TRANSPORT_ID) {
+        if matches!(id, proto::CP_AVAILABLE | proto::WIRELESS_UPDATE | proto::TRANSPORT_ID) && !self.channel() {
             self.note(&format!("  body {}", crate::control::hex(body)));
         }
         match id {
-            proto::REQ_CERT => match self.p.certificate() {
-                Ok(c) => self.send_msg(proto::CERT, &group_one(0, &c))?,
-                Err(e) => {
-                    self.note(&format!("certificate failed: {e}"));
-                    return Ok(false);
+            proto::REQ_CERT => {
+                self.auth_started = true;
+                match self.p.certificate() {
+                    Ok(c) => self.send_msg(proto::CERT, &group_one(0, &c))?,
+                    Err(e) => {
+                        self.note(&format!("certificate failed: {e}"));
+                        return Ok(false);
+                    }
                 }
-            },
+            }
             proto::REQ_SIGN => {
                 let challenge = proto::find_param(body, 0).unwrap_or(&[]).to_vec();
                 match self.p.sign(&challenge) {
@@ -297,7 +442,11 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
                     }
                 }
             }
-            proto::AUTH_OK => self.note("authentication accepted"),
+            proto::AUTH_OK => {
+                self.auth_ok = true;
+                self.note("authentication accepted");
+                self.stage("authenticated");
+            }
             proto::AUTH_FAILED => {
                 self.note("authentication rejected by phone");
                 return Ok(false);
@@ -305,14 +454,18 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
             proto::START_ID => {
                 // A new connection: it takes a changed car name now, unless an AirPlay session still runs
                 if crate::translate::active_session().is_none() { crate::carname::latch("an iPhone starts iAP2"); }
-                let n = crate::carname::session_or(&self.cfg.name);
-                crate::carname::sent(crate::carname::Out::Iap2, &n);
-                let b = proto::identification(&n, self.cfg.bt_mac, &[]);
-                self.send_msg(proto::ID_INFO, &b)?;
+                let extra = self.ask.as_ref().map_or(Extra::None, |a| a.allowed);
+                let ex = self.excluded.clone();
+                self.identify(extra, &ex)?;
             }
             proto::ID_ACCEPTED => {
                 self.identified = true;
                 self.note("identification accepted");
+                let with = self.ask.as_ref().map_or(Extra::None, |a| a.offered);
+                self.stage(&format!("identified, with {with:?}"));
+                if self.channel() {
+                    return Ok(true); // CarPlay runs already
+                }
                 // The radio shows its CarPlay page from here, not only once the iPhone's AirPlay session is there;
                 // only with the access point up (else from when it is, `ap_up`): carplay_App gives a start up 12 s
                 // after the HMI's request, too soon for an iPhone that still waits for the access point
@@ -328,20 +481,21 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
                     }
                 }
             }
+            proto::ID_REJECTED if self.ask.as_ref().is_some_and(|a| a.offered > Extra::None) => self.extra_rejected(parse_rejected_param_ids(body))?,
             proto::ID_REJECTED => {
                 if self.retried_id {
                     self.note("identification rejected twice");
                     return Ok(false);
                 }
                 self.retried_id = true;
-                let ex = parse_rejected_param_ids(body);
+                let mut ex = parse_rejected_param_ids(body);
                 self.note(&format!("identification rejected, removing {ex:?}"));
-                let n = crate::carname::session_or(&self.cfg.name);
-                crate::carname::sent(crate::carname::Out::Iap2, &n);
-                let b = proto::identification(&n, self.cfg.bt_mac, &ex);
-                self.send_msg(proto::ID_INFO, &b)?;
+                ex.extend(&self.excluded);
+                self.identify(Extra::None, &ex)?;
             }
             proto::CP_AVAILABLE if self.tunnel => {}
+            // CarPlay runs already: the access point's password stays here
+            proto::REQ_WIFI | proto::TRANSPORT_ID if self.channel() => {}
             proto::CP_AVAILABLE => self.needs_ap(proto::CP_AVAILABLE)?,
             proto::REQ_WIFI => self.needs_ap(proto::REQ_WIFI)?,
             proto::TRANSPORT_ID => {
@@ -360,9 +514,17 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
         };
         if r.ctl & link::CTL_ACK != 0 {
             self.pending.retain(|p| !acked(p.seq, r.ack));
+            if let Some(a) = self.ask.as_mut().filter(|a| a.seq.is_some_and(|s| acked(s, r.ack))) {
+                a.seq = None;
+                routeinfo::note("0x5200 acknowledged by the iPhone's link");
+            }
         }
         if r.is_syn_ack() {
             self.note("link up");
+            if self.ask.is_some() {
+                self.no_ack = self.tunnel && r.payload.get(SYN_RESENDS) == Some(&0);
+                self.stage(if self.no_ack { "link up, no acknowledgements" } else { "link up" });
+            }
             let a = self.link.build_ack();
             self.t.send(&a)?;
             return Ok(true);
@@ -370,8 +532,10 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
         if r.payload.is_empty() {
             return Ok(true);
         }
-        let a = self.link.build_ack();
-        self.t.send(&a)?;
+        if !self.no_ack {
+            let a = self.link.build_ack();
+            self.t.send(&a)?;
+        }
         if self.last_seq == Some(r.seq) {
             return Ok(true); // retransmission of a packet already handled
         }
@@ -403,13 +567,29 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
         Ok(true)
     }
 
+    /// A step of the guidance test, for its log.
+    fn stage(&self, m: &str) {
+        if self.ask.is_some() {
+            routeinfo::note(m);
+        }
+    }
+
     pub fn run(&mut self, stop: &AtomicBool) -> io::Result<()> {
+        let r = self.run_link(stop);
+        if let Some(a) = &self.ask {
+            routeinfo::ended(a.asked);
+            nowplaying::ended();
+        }
+        r
+    }
+
+    fn run_link(&mut self, stop: &AtomicBool) -> io::Result<()> {
         self.t.send(&link::DETECT)?;
         if self.tunnel {
             // The stock bridge forwards each FIFO read as one AirPlay message; keep packets apart.
             std::thread::sleep(Duration::from_millis(50));
         }
-        let syn = self.link.build_syn(&link::SYN_PARAMS);
+        let syn = self.link.build_syn(if self.channel() { &TUNNEL_SYN } else { &link::SYN_PARAMS });
         self.track(syn)?;
         let started = Instant::now();
         let mut buf = [0u8; 8192];
@@ -438,6 +618,8 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
                 return Ok(());
             }
             self.release_held()?;
+            self.ask_guidance()?;
+            self.ask_music()?;
         }
         Ok(())
     }
@@ -588,13 +770,18 @@ mod tests {
 
     /// One accessory session on a socket pair, the phone side authenticated up to (not including) START_ID.
     fn connect(cfg: std::sync::Arc<Config>) -> (Phone, std::thread::JoinHandle<()>, std::sync::Arc<AtomicBool>) {
+        connect_as(cfg, false)
+    }
+
+    fn connect_as(cfg: std::sync::Arc<Config>, guidance: bool) -> (Phone, std::thread::JoinHandle<()>, std::sync::Arc<AtomicBool>) {
         let (a, b) = UnixStream::pair().unwrap();
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
         let t = std::thread::spawn(move || {
             let mut x = FdTransport { r: file(a.try_clone().unwrap()), w: file(a) };
             let mut p = Fake;
-            Session::new(&mut x, &mut p, &cfg).run(&stop2).unwrap();
+            let s = Session::new(&mut x, &mut p, &cfg);
+            (if guidance { s.with_guidance() } else { s }).run(&stop2).unwrap();
         });
         b.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut ph = Phone { s: b, l: Link::new(), rx: Vec::new() };
@@ -610,6 +797,36 @@ mod tests {
         assert_eq!(ph.msg().0, SIGN);
         ph.send(AUTH_OK, &[]);
         (ph, t, stop)
+    }
+
+    /// With the test switch: guidance in the identification, 0x5200 after the CarPlay start, and a rejection falls back
+    /// to the identification without it.
+    #[test]
+    fn guidance_is_asked_for_over_bluetooth() {
+        let _one = routeinfo::TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut ph, t, stop) = connect_as(cfg(), true);
+        ph.send(START_ID, &[]);
+        let (id, with) = ph.msg();
+        assert_eq!((id, &with), (ID_INFO, &identification_with(Extra::Music, &cfg().name, cfg().bt_mac, &[])));
+        ph.send(ID_ACCEPTED, &[]);
+        ph.send(CP_AVAILABLE, &[]);
+        assert_eq!(ph.msg().0, CP_START);
+        assert_eq!(ph.msg(), (routeinfo::START, start_guidance()));
+        assert_eq!(ph.msg(), (nowplaying::START, start_playing()));
+        stop.store(true, Ordering::Relaxed);
+        t.join().unwrap();
+
+        let (mut ph, t, stop) = connect_as(cfg(), true);
+        ph.send(START_ID, &[]);
+        assert_eq!(ph.msg().0, ID_INFO);
+        ph.send(ID_REJECTED, &[0, 4, 0, 6, 0, 4, 0, 7]);
+        assert_eq!(ph.msg(), (ID_INFO, identification_with(Extra::Guidance, &cfg().name, cfg().bt_mac, &[])), "the directions survive");
+        ph.send(ID_REJECTED, &[0, 4, 0, 30]);
+        assert_eq!(ph.msg(), (ID_INFO, identification(&cfg().name, cfg().bt_mac, &[])), "the plain one, whole");
+        ph.send(ID_REJECTED, &[0, 4, 0, 24]);
+        assert_eq!(ph.msg(), (ID_INFO, identification(&cfg().name, cfg().bt_mac, &[24])), "the stock retry is still there");
+        stop.store(true, Ordering::Relaxed);
+        t.join().unwrap();
     }
 
     /// A control payload of only 6 bytes (header, no body; the checksum byte counted): ignored,

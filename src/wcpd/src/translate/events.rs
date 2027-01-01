@@ -172,9 +172,12 @@ pub fn spawn(listener: TcpListener, radio: TcpStream, ikm: Vec<u8>, connected: A
                                 log(&format!("events: answers matched by order (request CSeq none, answer CSeq {}); first round trip {} ms", m.cseq().unwrap_or("none"), ns / 1_000_000));
                             }
                             if owner == Owner::Video {
-                                // the answer to a message of video/mod.rs: nobody waits for it
+                                // the answer to a message of video/mod.rs or iapchan.rs: nobody waits for it
                                 if m.status() != 200 {
                                     log(&format!("events: the iPhone answered a video message with {}", m.start));
+                                    if super::iapchan::active() {
+                                        crate::routeinfo::note(&format!("the iPhone answered a message of ours with {}", m.status()));
+                                    }
                                 }
                                 if !out.pump() {
                                     log("events: cannot write to the iPhone");
@@ -325,7 +328,7 @@ fn radio_to_phone(mut radio_r: TcpStream, out: &Out, alive: &AtomicBool, quiet: 
         // wait for the radio or the plug-in (100 ms: the time-outs below are checked at least that often)
         let lfd = short.as_ref().and_then(|s| s.link.as_ref()).map(|f| f.as_raw_fd());
         let mut p = [libc::pollfd { fd: radio_r.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: lfd.unwrap_or(-1), events: libc::POLLIN, revents: 0 }];
-        let r = unsafe { libc::poll(p.as_mut_ptr(), if lfd.is_some() { 2 } else { 1 }, if short.is_some() { 100 } else { 500 }) };
+        let r = unsafe { libc::poll(p.as_mut_ptr(), if lfd.is_some() { 2 } else { 1 }, if short.is_some() || super::iapchan::active() { 100 } else { 500 }) };
         if let Some(s) = short.as_mut() {
             s.drain(out);
         }
@@ -408,7 +411,7 @@ fn radio_to_phone(mut radio_r: TcpStream, out: &Out, alive: &AtomicBool, quiet: 
                 out.gate.lock().unwrap().on = false;
             }
         }
-        for plain in super::video::outgoing() {
+        for plain in super::video::outgoing().into_iter().chain(super::iapchan::outgoing()) {
             out.gate.lock().unwrap().push(Item { plain, owner: Owner::Video, hid: false });
         }
         if !out.pump() {

@@ -26,10 +26,11 @@
 #   - the lock folder /tmp/wcp-watch cannot be made (the radio's /tmp, a few bytes, kept until power-off).
 # And the running watcher stops, writing nothing, when its lock folder is gone: the shutdown's new /tmp hides it.
 # Settings files on a card (mirrored, see nmcardfiles): wcp-ap.txt, wcp-audio.txt, wcp-video.txt, wcp-standby.txt,
-# wcp-country.txt, wcp-country-wait.txt, wcp-earlydongle-off. A card word that is no longer used gets one log line.
+# wcp-country.txt, wcp-country-wait.txt, wcp-earlydongle-off, wcp-navtest.txt.
+# A card word that is no longer used gets one log line.
 # Standby (car switched off): the CarPlay session is kept for the grace time (Keep connected), then Wi-Fi and Bluetooth
 # go off until the radio wakes. See the "standby" part below.
-# Card writes: the logs stay in our RAM disk and are copied to any SD card (wcp-logs/NNN), never during a session.
+# Card writes: the logs stay in our RAM disk and are copied to any SD card (wcp-logs/NNN), also during a session.
 # R, STEP, ROUNDS, TICK, CDSTEP, WSTEP, WPOLLS, WCP_STANDBY_GRACE, WCP_REPLUG_MAX, WNMOK, WNMCAP, WNMCAPN,
 # WNMTRIM, WNMKEEP, WARCH, WRACE, WCPWAIT, WCPAPP, WEJOIN, WEOWN, WEARLYMAX are only used to test this script off the
 # radio.
@@ -61,6 +62,7 @@ APW=$P2/ap-password     # the access point's password (made once at random)
 NMOPTS="wcp-video.txt wcp-audio.txt wcp-standby.txt wcp-country.txt wcp-country-wait.txt wcp-ap.txt"
 NMOPTS="$NMOPTS wcp-earlydongle-off"   # no early dongle start: the dongle starts in the handler
 NMOPTS="$NMOPTS wcp-carname-off wcp-namelive-off"   # (kept switches read from $C, mirrored like the rest)
+NMOPTS="$NMOPTS wcp-navtest.txt"   # the turn directions test: bluetooth or wifi
 # card words that are no longer read (cards made for earlier versions): a card
 # that still has one gets one log line per look ("no longer used"), nothing else; nothing renames or deletes them.
 # the words that make a card a settings card: the settings files and the switches still acted on
@@ -611,6 +613,24 @@ clipcardfile() {
     hist "$_clm"; nmstat "$_cld" "$ID8 up=$(upt): $_clm"
     return 0
 }
+# wcp-navdemo on a card: the made-up route on the instrument cluster, PARKED CAR ONLY. Act once (.done). Without our bridge
+# in the CAN chip (not in any package) it only says so. Ends by itself after 2-3 minutes, in standby and with this script.
+NDP=
+navdemofile() {
+    _ndd=${R}$1
+    [ -f "$_ndd/wcp-navdemo" ] || return 1
+    case ",$2," in *,rw,*) ;; *) mount -o remount,rw "$1" 2>/dev/null ;; esac
+    if mv "$_ndd/wcp-navdemo" "$_ndd/wcp-navdemo.done" 2>/dev/null && [ ! -e "$_ndd/wcp-navdemo" ]; then
+        if [ -n "$NDP" ] && ownpid $NDP --nav-demo; then _ndm="cluster demo: already running"
+        elif [ ! -x $X/wcpd ] || [ ! -x $X/wcp-vmf ]; then _ndm="cluster demo: no wcpd or wcp-vmf, not started"
+        else
+            WCP_POWER_FILE=$T/power $X/wcpd --nav-demo $X/wcp-vmf >> $T/nav.log 2>&1 &
+            NDP=$!; _ndm="cluster demo: started by the card (wcp-navdemo, now .done). PARKED CAR ONLY; see wcp-nav.txt"
+        fi
+    else _ndm="wcp-navdemo could not be renamed (card read-only or write-locked?): no cluster demo"; fi
+    hist "$_ndm"; nmstat "$_ndd" "$ID8 up=$(upt): $_ndm"
+    return 0
+}
 CL0= CLTRY=
 clipcheck() { # each round of the main loop: only a card put in by hand while a wireless session runs counts: no card seen for
     # 30 s or more of it, and not within 2 minutes of power-on, standby or waking (the radio mounts a card late then)
@@ -621,7 +641,7 @@ clipcheck() { # each round of the main loop: only a card put in by hand while a 
     [ -z "$CL0" ] || { [ $((UPI - CL0)) -lt 30 ] || CLTRY=xx; CL0=; }
     [ -n "$CLTRY" ] || return 0
     # (two looks: the radio may mount a card before its files can be read)
-    if clipcardfile "$_vc" "$_vo"; then CLTRY=; else CLTRY=${CLTRY#x}; fi
+    if clipcardfile "$_vc" "$_vo" || navdemofile "$_vc" "$_vo"; then CLTRY=; else CLTRY=${CLTRY#x}; fi
 }
 setread() { # the page's request; 1 = none there
     [ -n "$SGST" ] || setstate
@@ -1889,6 +1909,7 @@ usb() { # (read with built-ins)
 #   wcp-translate.txt  translator: sessions, streams, summaries, errors     (from /tmp/wcp/translate.log)
 #   wcp-wifi.txt       hostapd                                              (from /tmp/wcp/hostapd.log)
 #   wcp-power.txt      the standby watcher: every power mode message        (from /tmp/wcp/power.log)
+#   wcp-nav.txt        the turn directions test and the cluster demo         (from /tmp/wcp/nav.log)
 # At the test's start, about 30 s in, then every 60 s and at the end (one sync per copy); wcp-result.txt is this
 # script's log, kept in RAM.
 CPN=
@@ -1903,6 +1924,7 @@ CPK=0
 CPLIST="result:result boot:boot bind:wcpbind plugin:devplugin pairing:wcpd translate:translate wifi:hostapd power:power bt:bt"
 # the CPU monitor of wireless sessions (smon). The copied sizes are kept per RAM log name (CPSZ_<name>)
 CPLIST="$CPLIST cpu:cpu"
+CPLIST="$CPLIST nav:nav"
 CPLIST="$CPLIST native:native"   # the native screen's start line and the link's stats
 CPLIST="$CPLIST btloop:btloop"   # wcp-btloop's log (the radio's own Bluetooth: the watch, any change, the verdict)
 # carplayd (the radio's own CarPlay program: it decodes our screen frames) at nice -5, all its threads, while a
@@ -2369,7 +2391,7 @@ linkwatch() {   # $1 = hmi's pid, then the stats words
     say "== $(upt) $_lm"; echo "up=$(upt) $_lm" >> $T/native.log 2>/dev/null; plog "$_lm"
 }
 CL=$C
-CPSKIP=; LDCP=
+LDCP=
 # (else Wireless › Turn on can act 6.3 s late, behind a 3.8 s card copy, as seen on the car) a request from the screen waiting:
 # the copy stops between two logs (CPCUT; each log's copied size is kept, so the next copy goes on where this one
 # stopped) and the request is taken at once; the rest 5 s later (the main loop's copy, NEXTC)
@@ -2421,16 +2443,11 @@ cplf() {   # (the name is the last field, as uilf)
     _szl="$_szl /$_lf=$1:$6"
 }
 cpsz() { _n=; _ci=; case "$_szl " in *" /$1="*) _ci=${_szl#*" /$1="}; _ci=${_ci%% *}; _n=${_ci#*:}; _ci=${_ci%%:*} ;; esac; }
-copylogs() { # $1 = all (whole copies) or force (also during a session: the car is switching off)
+copylogs() { # $1 = all (whole copies) or force (never cut short: the car is switching off)
     # the time the last copy took (below), into the log before this copy: the card's copy then equals the log in RAM
     cpflush
-    # no card writes at all while a wireless session runs (hitches lined up with
-    # the copies on the car): the logs stay in RAM (cut and compressed, trimlogs); copied once it ends (sesstick), and in standby
-    if [ -e $T/wireless-session ] && [ "${PSTATE:-}" != standby ] && [ "${1:-}" != force ]; then
-        [ -n "$CPSKIP" ] || { CPSKIP=1; say "== $(upt) wireless session running: no card copies until it ends (the logs stay in RAM)"; }
-        trimlogs; return 0
-    fi
-    CPSKIP=; CPCUT=; CPFORCE=; [ "${1:-}" = force ] && CPFORCE=1   # (the car switching off: the whole copy, never cut)
+    # (also while a wireless session runs: only the new bytes, at low priority)
+    CPCUT=; CPFORCE=; [ "${1:-}" = force ] && CPFORCE=1   # (the car switching off: the whole copy, never cut)
     cprq && return 0   # (the dongle first, before any card write; a request from the screen too)
     # normal mode: onto whichever SD card is in (nmcard sets CL), none = the logs stay in RAM (trimmed)
     nmcard || { trimlogs; return 0; }
@@ -2625,7 +2642,7 @@ lastdrive() {
     _ld=$T/ld.new; rm -rf $_ld; mkdir -p $_ld 2>/dev/null || return 0
     { echo "id $ID8"; echo "build $(mark)"; echo "written up=$(upt), standby, normal mode"; } > $_ld/info.txt
     _sum=0; _lst=
-    for _e in translate:1536 wcpd:1024 result:512 hostapd:256 cpu:256 bt:128 power:64 devplugin:128 wcpbind:32 boot:16; do
+    for _e in translate:1536 wcpd:1024 result:512 hostapd:256 nav:256 cpu:256 bt:128 power:64 devplugin:128 wcpbind:32 boot:16; do
         _lf=$T/${_e%%:*}.log; [ -s $_lf ] || continue
         _gz=$_ld/${_e%%:*}.log.gz
         $B tail -c $((${_e#*:} * 1024)) $_lf 2>/dev/null | $NI $X/wcpd --gzip > $_gz 2>/dev/null || { rm -f $_gz; continue; }
@@ -3733,6 +3750,9 @@ carnow
 say "== names: Bluetooth '$CARNOW', Wi-Fi $SSID (car code ${CARCODE:-none}: ${CARSRC:-?})$([ -n "$OLDNAME" ] && echo '; wcp-oldname: the old names (wcp-oldname-off ends it)'); Bluetooth name: $CARNOWSRC, default '$CARNAME'"
 nativeline
 say "== native screen: Disconnect in a wireless session pauses wireless, phone mark and page 113 skip: on (used only with the changed hmi, link)"
+NAVT=   # the turn directions test (wcp-navtest.txt), off unless the word is right
+[ ! -f "$C/wcp-navtest.txt" ] || { read -r NAVT < "$C/wcp-navtest.txt"; NAVT=${NAVT%"$(printf '\r')"}; } 2>/dev/null
+case "$NAVT" in bluetooth|wifi) say "== turn directions test: $NAVT" ;; *) NAVT= ;; esac
 wenv() {
     {
         echo WCP_HCI=hci0
@@ -3778,6 +3798,7 @@ wenv() {
             # phones only via Add phone, the 42:2 name, the safety net and the neighbour entries: wcpd's defaults (on)
             # keep-awake, only when a wcp-ap.txt word turned it on: <ms>[:silent][:vo]
             [ -z "$KAMS" ] || echo "WCP_KEEPAWAKE=$KAMS$KASIL$KAVO"
+            [ -z "$NAVT" ] || { echo "WCP_NAVTEST=$NAVT"; echo "WCP_NAV_LOG=$T/nav.log"; }
             [ -z "$NRDONE" ] || echo WCP_NET_RENEWED=1
             [ -z "$NFAST" ] || echo "WCP_NET_FIRE=$NFAST"
         }
@@ -4091,8 +4112,9 @@ wl_on() { # $1 = why
     esac
     status "$ID8 up=$(upt): wireless CarPlay ON again ($1)"
 }
-wl_restart() { # $1 = auto: wcpd's safety net asked (nwtick), else from the screen
+wl_restart() { # $1 = auto: wcpd's safety net asked (nwtick); card: the directions test (navcard); else from the screen
     _wr="restart from the screen"; [ "$1" = auto ] && _wr="automatic restart (wcpd's safety net)"
+    [ "$1" = card ] && _wr="restart for the card's directions test"
     [ -z "$WLOFF" ] || { say "  wireless is off: not restarted (Wireless on starts it)"; return 0; }
     [ -z "$DOWN" ] || { say "  in standby with Wi-Fi and Bluetooth off: not restarted (the wake starts them)"; return 0; }
     STARTING=1; syswrite   # ("starting" on the screen at once, before the stops)
@@ -4112,6 +4134,7 @@ wl_restart() { # $1 = auto: wcpd's safety net asked (nwtick), else from the scre
            dongle_up "$_wr" ;;
     esac
     if [ "$1" = auto ]; then status "$ID8 up=$(upt): Wi-Fi and Bluetooth restarted by themselves (the iPhone joined but did not open CarPlay)"
+    elif [ "$1" = card ]; then status "$ID8 up=$(upt): turn directions test ON ($NAVT): wireless restarted once for it"
     else status "$ID8 up=$(upt): wireless restarted from the screen"; fi
 }
 # wcpd's safety net (src/wcpd/src/netwatch.rs): the iPhone took the Wi-Fi details, is on our access point, but opened
@@ -4142,6 +4165,27 @@ nwtick() {
     NRN=$((NRN + 1))
     plog "automatic Off then On ($NRN in this start): the iPhone joined Wi-Fi but did not open CarPlay"
     wl_restart auto
+}
+# the directions test from the card at once, without a restart of the radio: each round, after the copy. A new word
+# restarts wireless once (CarPlay comes back by itself); another word or no file ends the test without a restart.
+navcard() {
+    [ "$PSTATE" != standby ] && [ -z "$DOWN$WLOFF" ] || return 0
+    # (the file itself: the card may have been mounted before its files could be read)
+    _nvc=; [ -n "$NCARD" ] && [ -f "${R}$NCARD/wcp-navtest.txt" ] && { read -r _nvc < "${R}$NCARD/wcp-navtest.txt"; } 2>/dev/null
+    _nvs=; [ -f $NMO/wcp-navtest.txt ] && { read -r _nvs < $NMO/wcp-navtest.txt; } 2>/dev/null
+    if [ -n "$_nvc" ] && [ "$_nvc" != "$_nvs" ]; then nmcardfiles "$NCARD" "$NCARDOPTS"; _nvs=$_nvc; fi
+    _nvs=${_nvs%"$CR"}
+    case "$_nvs" in bluetooth|wifi) ;; *) _nvs= ;; esac
+    [ "$_nvs" != "$NAVT" ] || return 0
+    if [ -z "$_nvs" ]; then
+        NAVT=; rm -f "$C/wcp-navtest.txt"; echo "ended by the card" > $T/nav.off
+        say "== $(upt) turn directions test: ended by the card"; return 0
+    fi
+    ! usb0up || return 0   # (a cable iPhone: later)
+    NAVT=$_nvs; echo "$NAVT" > "$C/wcp-navtest.txt"; rm -f $T/nav.off $T/nav.short
+    say "== $(upt) turn directions test: $NAVT, from the card now: wireless restarts once"
+    plog "turn directions test ON from the card ($NAVT): wireless restarts once"
+    wl_restart card
 }
 UIH=; uiinst && UIH=1
 vers
@@ -4252,6 +4296,7 @@ while [ $n -lt ${ROUNDS:-100000} ]; do
     else
         [ $((n % 2)) = 0 ] && copylogs
     fi
+    navcard
     # The radio's /tmp is a 5 MB RAM disk shared with its own programs (we keep nothing there but one link), and
     # ours holds the logs: stop early if either runs low
     low=
@@ -4274,6 +4319,7 @@ else _wm="sleep processes (no FIFO waits, they hung on the car)"; fi
 say "== waits: $_wm; screen requests looked at every $([ -n "$RSQ" ] && [ -n "$SLB" ] && echo "1 s" || echo "250 ms (usleep) outside sessions")"
 dtrip "end of the test"
 sessoff "end of the test"   # (first, before the up to 12 s wcpd stop)
+[ -z "$NDP" ] || { ownpid $NDP --nav-demo && kill $NDP 2>/dev/null; }   # (it clears the cluster; killed, the chip does in 5 s)
 if [ -n "$DONGLE" ]; then
     ls_stop "end of the test"
     stop_wcpd

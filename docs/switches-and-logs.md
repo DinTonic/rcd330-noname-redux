@@ -27,6 +27,7 @@ kept on the radio, so the card can come out).
 | `wcp-btloopfix-off` / `wcp-btloopfix` | The fix for the radio's own Bluetooth re-init loop off (watch only) / on again (the default). Acts within about 2 seconds; a word already changed goes back. A flash keeps the choice | Once |
 | `wcp-nobtloop` | The Bluetooth loop watch does not run at all (or ends, the stock word back) while a card with this file is in | While the card is in |
 | `wcp-videoclips` | **Parked car only.** Plays up to three test clips from the card on the CarPlay screen for about 40 seconds, then the iPhone's picture comes back. It does not know the car's speed and has no speed lock. Acts only when the card goes in while wireless CarPlay runs; see [carplay-video.md](carplay-video.md#picture-test-parked-car-only) | Once |
+| `wcp-navdemo` | **Parked car only.** Plays a made-up route of 2-3 minutes on the instrument cluster, without the iPhone's data. Needs a changed program in the radio's CAN chip, which no package contains: without it nothing is sent to the cluster and the log says so. Acts only when the card goes in while wireless CarPlay runs, at least 2 minutes after the radio's start; the result is in `wcp-nav.txt` | Once |
 | `wcp-rescue` | The next start (two knobs) runs the radio's updater from the USB stick without the screen program; see [recovery.md](recovery.md). Renamed to `wcp-rescue.used`; `wcp-rescue.txt` says what happened | Once |
 
 Files of test builds before 1.0.0 (for example `wcp-normal`, `wcp-test`, `wcp-nativeui`, `wcp-faststart`) are
@@ -35,7 +36,7 @@ ignored: the summary log gets one "no longer used" line, and nothing is renamed.
 ## Settings files
 
 Small text files at the root of the card. Whenever the radio looks at a **settings card** it **copies these files
-from it** and uses them **from the next start**. A settings card is one that carries at least one file this build
+from it** and uses them **from the next start** (`wcp-navtest.txt` at once). A settings card is one that carries at least one file this build
 still acts on: one of the settings files below, or one of the switches above. On a settings card, a settings file
 that is not on it is dropped from the radio, so the card looked at last is the whole truth.
 
@@ -55,14 +56,15 @@ flash clears the stored copies (the card in the slot is read again at the next s
 | `wcp-earlydongle-off` | (empty) No early dongle start: the dongle's drivers start later in the start-up, as before |
 | `wcp-carname-off` | (empty) Your own car name is not used (Bluetooth, CarPlay and Wi-Fi) |
 | `wcp-namelive-off` | (empty) A Bluetooth rename waits until no iPhone is connected |
+| `wcp-navtest.txt` | A test, off by default: asks the iPhone for its turn directions and only logs what comes (nothing is shown). One word: `bluetooth` (over the Bluetooth link, which then stays open during CarPlay) or `wifi` (inside the CarPlay session). It starts within about a minute of the card going in, without a restart of the radio: wireless CarPlay restarts once by itself. Start a route in Apple Maps before or during the drive. Once CarPlay has run for a minute it also measures 20 echoes of the radio's CAN chip, once per start. The `wifi` way stops itself until the next start after two CarPlay sessions in a row shorter than 30 seconds, and both when the iPhone rejects it; wireless CarPlay stays on. Two such short sessions also stop the offer of parked video until wireless restarts |
 
 A value from a settings file wins over the settings page, which shows it as "(settings card)".
 
 ## Logs on an SD card
 
 Leave any SD card in the radio. Every start gets its own folder, `wcp-logs/001`, `wcp-logs/002`, ... (at most 50 MiB in
-all; the oldest go first). The card is written only outside a wireless session, so a session's logs reach the card
-after it ends (or at the next start).
+all; the oldest go first). New lines go to the card about every 30 seconds, also while wireless CarPlay runs. If the
+picture stutters in step with that, take the card out.
 
 The same logs have two sets of names: on the SD card (`wcp-….txt`) and in the `car.local` download (`….log`).
 
@@ -75,6 +77,7 @@ The same logs have two sets of names: on the SD card (`wcp-….txt`) and in the 
 | `wcp-bt.txt` | `bt.log` | The radio's own Bluetooth program |
 | `wcp-cpu.txt` | `cpu.log` | How busy the radio is, per program |
 | `wcp-power.txt` | `power.log` | Standby and wake |
+| `wcp-nav.txt` | `nav.log` | Only with `wcp-navdemo` (the demo's steps, how often the cluster asked) or `wcp-navtest.txt`: each step of the turn directions test, distances, turn types and counts. Road and place names only as a length |
 | `wcp-boot.txt`, `wcp-bind.txt`, `wcp-plugin.txt` | `boot.log`, `wcpbind.log`, `devplugin.log` | The start-up hook and the CarPlay plug-in |
 | `wcp-native.txt` | | The native screen: its start, verdict and events |
 | `wcp-btloop.txt` | `btloop.log` | The radio's own Bluetooth set-up as `wcp-btloop` saw it: `bt pid … found`, each change of its state words, `set-up round FAILED at step …`, `our word written`, `our word ran` (wanted 4 -> 1), `the next failed round took VW's own quiet branch` (1 -> 3), `stopped in VW's own off state`, `set-up OK`, `stock word back`, and an `after 15 min:` verdict. Its events also go to `radio-summary.txt` as `bt loop fix: …` |

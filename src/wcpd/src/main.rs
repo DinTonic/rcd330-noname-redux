@@ -17,18 +17,22 @@ pub(crate) fn stamped(line: String) {
 mod airplay;
 mod bt;
 mod carname;
+mod chipecho;
 mod control;
 mod gz;
 mod hap;
 mod hci;
 mod logserve;
 mod mfi;
+mod nav;
 mod neigh;
 mod netwatch;
 mod phones;
 mod power;
 mod probe;
 mod proto;
+mod nowplaying;
+mod routeinfo;
 mod session;
 mod sigdiag;
 mod thr;
@@ -194,6 +198,9 @@ fn serve(mut t: FdTransport, s: &Shared) {
     s.bt_stop.store(false, Ordering::Relaxed);
     let mut p = s.ctl.clone();
     let mut session = Session::new(&mut t, &mut p, &s.cfg);
+    if routeinfo::mode() == routeinfo::Mode::Bluetooth {
+        session = session.with_guidance();
+    }
     if let Err(e) = session.run(&s.bt_stop) {
         log(&format!("session error: {e}"));
     }
@@ -600,6 +607,16 @@ fn main() {
         let a: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(logserve::main(&a));
     }
+    // `wcpd --nav-replay <helper> <file>`: recorded directions of an iPhone (nav/live.rs); never part of a normal start
+    if path == "--nav-replay" {
+        let a: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(nav::live::replay(&a));
+    }
+    // `wcpd --nav-demo [helper]`: a made-up route on the instrument cluster (nav/demo.rs); never part of a normal start
+    if path == "--nav-demo" {
+        let a: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(nav::demo::main(&a));
+    }
     install_stop_handler();
     // `wcpd --listen-only <iface> <log>`: only the Wi-Fi listener (pairing test without Bluetooth).
     // The profile comes from the environment: WCP_AIRPLAY_FILE=<file> or WCP_AIRPLAY=<preset>.
@@ -795,6 +812,16 @@ fn main() {
         }) as Box<dyn Fn() -> Option<Ap> + Send + Sync>
     });
     let cfg = Arc::new(Config { name: name.clone(), bt_mac, ap, ap_ready });
+    // the card's turn directions test (wcp-navtest.txt); off: none of it runs
+    let navtest = routeinfo::Mode::from_word(&get("WCP_NAVTEST", ""));
+    if navtest != routeinfo::Mode::Off && get("WCP_TRANSLATE", "0") == "1" {
+        routeinfo::init(navtest, get("WCP_NAV_LOG", "/tmp/run/wcp/nav.log").into());
+        if navtest == routeinfo::Mode::Wifi {
+            translate::iapchan::configure(cfg.clone());
+        }
+        chipecho::spawn(get("WCP_VMF_HELPER", "/opt/wcp/wcp-vmf"));
+        nav::live::spawn(get("WCP_VMF_HELPER", "/opt/wcp/wcp-vmf"));
+    }
     // The Apple chip's certificate read ahead, in the background, while Bluetooth and the iPhone's iAP2 setup
     // start (measured on the radio: 0.28 s of every first iAP2 authentication went into this read; the chip's certificate never
     // changes and mfi.rs keeps it for this wcpd). Read only; a failure leaves nothing kept: the iAP2 step then reads it
@@ -877,6 +904,10 @@ fn main() {
         log("wcp-btdrop: Bluetooth is dropped once the iPhone says the wireless session runs (disableBluetooth)");
         let s = shared.clone();
         translate::on_disable_bluetooth(Box::new(move |conn, device| {
+            // the directions test over Bluetooth needs the link, until it stops itself
+            if routeinfo::mode() == routeinfo::Mode::Bluetooth {
+                return log("(wcp-btdrop) the turn directions test keeps the Bluetooth link for this session");
+            }
             let s = s.clone();
             crate::thr::spawn("btdrop", move || bt_drop(&s, conn, device));
         }));
@@ -908,6 +939,7 @@ fn main() {
         // The Phones state follows the translator's session too (else it would stay "connecting" through a
         // running wireless session, `airplay` being the hook mode's flag only); `airplay` itself is left alone
         let s = shared.clone();
+        let keeps_link = navtest == routeinfo::Mode::Bluetooth;
         crate::thr::spawn("main-watch", move || {
             let mut last: Option<u64> = None;
             loop {
@@ -916,7 +948,16 @@ fn main() {
                 if now != last {
                     match now {
                         Some(id) => { log(&format!("Phones state: wireless session {id} running")); s.hub.session_started(); }
-                        None => { log("Phones state: wireless session ended"); s.hub.session_ended(s.bt_busy.load(Ordering::Relaxed)); }
+                        None => {
+                            log("Phones state: wireless session ended");
+                            s.hub.session_ended(s.bt_busy.load(Ordering::Relaxed));
+                            // over the link kept for the test the iPhone starts no new session: close it, call again
+                            // (in standby the wake does that)
+                            if keeps_link && s.bt_busy.load(Ordering::Relaxed) && !translate::STANDBY.load(Ordering::SeqCst) {
+                                log("turn directions test: closing the Bluetooth link to call the iPhone again");
+                                s.bt_stop.store(true, Ordering::Relaxed);
+                            }
+                        }
                     }
                     last = now;
                 }

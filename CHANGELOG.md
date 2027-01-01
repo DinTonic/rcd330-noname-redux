@@ -23,6 +23,17 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 - A one-time picture test from the SD card for a parked car (`wcp-videoclips`): three test clips on the CarPlay
   screen, to learn what the radio's own screen path can show. See `docs/carplay-video.md`.
 
+### Turn directions from the iPhone (test, off)
+
+- An optional directions test over Bluetooth or Wi-Fi, off by default. The code for the instrument cluster is included
+  but not used.
+- `wcp-navtest.txt` on a settings card (`bluetooth` or `wifi`) asks the iPhone for its turn directions and logs what
+  comes in `wcp-nav.txt`, without road or place names; nothing is shown yet. It also times 20 echoes of the radio's CAN
+  chip. Without the file nothing changes. See `docs/switches-and-logs.md`.
+- The test starts by itself when the card goes in: no restart of the radio, wireless CarPlay restarts once.
+- `wcp-navdemo` on a card starts a made-up route on the instrument cluster (parked car only). It needs a changed program
+  in the radio's CAN chip, which no package contains; without it the log only says so.
+
 ### Settings page
 
 - A new car name now also asks "Restart now" or "Later" on Back: the Wi-Fi name only changes when wireless restarts,
