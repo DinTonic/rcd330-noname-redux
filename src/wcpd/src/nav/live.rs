@@ -167,7 +167,7 @@ fn run(helper: &str, mut proof: Proof, off: &dyn Fn() -> bool, stop: &dyn Fn() -
     let (mut usable, mut idle, mut look) = (true, Duration::ZERO, Duration::ZERO);
     let mut pic = navsd::Guidance::default();
     let (mut player, mut sound) = (Player::default(), None);
-    let mut seen = 0;
+    let (mut seen, mut first) = (0, true);
     while !(stop() && chip.is_none()) {
         let now = t0.elapsed();
         let end = stop() || off();
@@ -188,13 +188,17 @@ fn run(helper: &str, mut proof: Proof, off: &dyn Fn() -> bool, stop: &dyn Fn() -
             if let Some((_, b)) = &mut chip {
                 b.show(&pic, now);
                 b.play(sound.as_ref());
-                if end || (now >= idle + IDLE_MAX && !b.in_call()) {
+                if end || (now >= idle + IDLE_MAX && !b.in_call() && !b.has_road()) {
                     b.quit(now);
                 }
             }
         }
         if chip.is_none() {
-            if usable && (pic.active || sound.is_some()) {
+            // the first look tells which bridge it is; the one with road data stays open
+            let ask = first && now >= RADIO_FROM && !end;
+            if usable && (ask || pic.active || sound.is_some()) {
+                first = false;
+                idle = now;
                 match Link::open(helper) {
                     Ok(l) => chip = Some((l, Bridge::new())),
                     Err(e) => {
@@ -216,6 +220,8 @@ fn run(helper: &str, mut proof: Proof, off: &dyn Fn() -> bool, stop: &dyn Fn() -
                 proof.good();
             }
             say(&format!("the chip is let go; {} frames sent, the cluster asked {:?}", b.sent_frames, b.asked()));
+            b.road_summary().iter().for_each(|l| say(l));
+            first = b.road_summary().is_some();
             chip = None;
             continue;
         }

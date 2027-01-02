@@ -69,7 +69,7 @@ fn route() -> Vec<Scene> {
         drive(6, "roundabout, third exit, to the left", 30, Some(-90), "Hill Road", (150, 50), (9_200, 11)),
         drive(6, "roundabout, all the way round", 19, Some(180), "Hill Road", (150, 50), (8_900, 10)),
         drive(8, "motorway exit on the right, from 1.5 km", 23, None, "Exit 12", (1500, 800), (3_000, 4)),
-        other("keep left as a fork", Sign::new(FORK, HALF_LEFT, &[]), true, false),
+        other("keep left as a slight turn", Sign::new(TURN, HALF_LEFT, &[HALF_RIGHT]), true, false),
         other("motorway exit, half right", Sign::new(EXIT_RIGHT, HALF_RIGHT, &[]), true, false),
         other("follow the road, as we do it", Sign::new(FOLLOW, ROAD, &[]), true, false),
         other("follow the road, with a direction", Sign::new(FOLLOW, AHEAD, &[]), true, false),
@@ -231,7 +231,7 @@ mod tests {
         assert_eq!((c.commands[..3].to_vec(), c.commands.last()), (vec![4, 1, 6], Some(&3)));
         let at = |f: &str| c.frames.iter().position(|x| *x == unhex(f)).unwrap_or_else(|| panic!("{f} was not sent"));
         let order = ["0C 82 03 00 32 00 03 00", "4C 90 02 FF FF", "4C 90 08 9E 00", "4C 91 01", "C0 C0 00 00", "80 0C 4C 94 0B 4D 61 69",
-            "C0 20 00 01 E0", "C0 80 00 00", "C0 C0 00 01 FF", "80 07 4C 96 00 00 01 03", "4C 91 00"].map(at);
+            "80 07 4C 96 00 00 01 13", "C0 80 00 00", "C0 C0 00 01 FF", "80 07 4C 96 00 00 01 03", "4C 91 00"].map(at);
         assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
         for number in ["80 07 4C 92 C4 09 00 00", "80 07 4C 92 00 00 00 00"] {
             at(number); // 250 m, 0 m

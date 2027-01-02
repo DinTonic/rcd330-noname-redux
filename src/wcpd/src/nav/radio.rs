@@ -114,8 +114,8 @@ impl Radio {
             FM | AM => {
                 let (khz, station, am) = self.tuner.as_ref()?;
                 let f = if *am { format!("{khz} kHz") } else { format!("{}.{} MHz", khz / 1000, khz % 1000 / 100) };
-                let lines = if station.is_empty() { [f, String::new(), String::new()] } else { [station.clone(), f, String::new()] };
-                return Some(Page::new(if *am { "AM" } else { "FM" }, lines));
+                let (big, above) = if station.is_empty() { (&f, "") } else { (station, f.as_str()) };
+                return Some(Page::song(if *am { "AM" } else { "FM" }, big, above, ""));
             }
             BLUETOOTH => ("Bluetooth", &self.bluetooth),
             SD => ("SD", &self.media[1]),
@@ -123,7 +123,7 @@ impl Radio {
             _ => ("USB", &self.media[0]),
         };
         let title = [&song.title, &song.file].into_iter().find(|t| !t.is_empty()).map_or(label, |t| t);
-        Some(Page::new(label, [title.to_string(), song.artist.clone(), song.album.clone()]))
+        Some(Page::song(label, title, &song.artist, &song.album))
     }
 }
 
@@ -215,7 +215,7 @@ pub mod tests {
         let mut r = Radio::default();
         assert_eq!(r.page(), None);
         r.take(111, 0, &tuner(9580, b"SWR3    ", 0));
-        assert_eq!(lines(&r), want("FM", ["SWR3", "95.8 MHz", ""]), "not said yet: the tuner runs");
+        assert_eq!(lines(&r), want("FM", ["95.8 MHz", "SWR3", ""]), "not said yet: the tuner runs");
         r.take(111, 0, &tuner(10_005, &[0; 8], 2));
         assert_eq!(lines(&r), want("FM", ["100.0 MHz", "", ""]));
         r.take(113, 10, &[2, 0, 0, 0]);
@@ -243,13 +243,13 @@ pub mod tests {
         r.take(111, 0, &tuner(9580, b"SWR3    ", 0));
         r.take(32, 0x0B, &m);
         r.take(111, 0, &tuner(9580, b"SWR3    ", 0));
-        assert_eq!(lines(&r), want("Bluetooth", ["Title", "Artist", "Album"]));
+        assert_eq!(lines(&r), want("Bluetooth", ["Artist", "Title", "Album"]));
         r.take(113, 10, &[USB, 0, 0, 0]);
         assert_eq!(lines(&r), want("USB", ["USB", "", ""]));
         r.take(42, 2, &[&[0x10, 1, 0, 5, 0, 2, 0, 0][..], b"a.mp3xy"].concat());
         assert_eq!(lines(&r).1[0], "a.mp3");
         r.take(42, 2, &[&[0x0F, 1, 0, 3, 0, 2, 0, 1, 0, 0, 0, 0, 0, 0][..], b"OneLPB"].concat());
-        assert_eq!(lines(&r), want("USB", ["One", "B", "LP"]));
+        assert_eq!(lines(&r), want("USB", ["B", "One", "LP"]));
         r.take(42, 2, &[0x17, 1]);
         assert_eq!(lines(&r).1[0], "USB");
     }

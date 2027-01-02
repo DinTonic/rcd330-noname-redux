@@ -3,6 +3,7 @@
 
 use super::audio::Page;
 use super::navsd::{Guidance, NavSd};
+use super::road::Road;
 use std::time::Duration;
 
 /// The only message that may go to the chip: others switch it off or into its update mode.
@@ -17,6 +18,7 @@ const STATUS: u8 = 4;
 const SEND: u8 = 6;
 const TAKE: u8 = 7;
 const SET: u8 = 8;
+const ROAD: u8 = 9;
 /// What a DISARM stops.
 const BOTH: u8 = 0;
 const NAV: u8 = 1;
@@ -35,6 +37,7 @@ const PAGE_OURS: u8 = 1;
 /// Bridges without a version count lost requests of the cluster as drops of ours.
 const VERSION_MIN: u8 = 1;
 const VERSION_AUDIO: u8 = 2;
+const VERSION_ROAD: u8 = 3;
 
 /// A text takes up to 0.7 s on the bus; all else is repeated, which also keeps the chip's page alive (it waits 5 s).
 const TEXT_GAP: Duration = Duration::from_secs(1);
@@ -147,6 +150,7 @@ pub struct Bridge {
     failed: bool,
     audio: Audio,
     version: u8,
+    road: Road,
     /// navigation gave up, the audio page goes on
     nav_off: bool,
     nav_at: Duration,
@@ -179,6 +183,7 @@ impl Bridge {
             failed: false,
             audio: Audio::default(),
             version: 0,
+            road: Road::default(),
             nav_off: false,
             nav_at: Duration::ZERO,
             log: Vec::new(),
@@ -194,6 +199,13 @@ impl Bridge {
     }
     pub fn probing(&self) -> bool {
         self.state == State::Probing
+    }
+    /// This bridge sends the sign camera's road data: the chip is not let go without a route or song.
+    pub fn has_road(&self) -> bool {
+        self.version >= VERSION_ROAD && !self.last
+    }
+    pub fn road_summary(&self) -> Option<String> {
+        (self.version >= VERSION_ROAD).then(|| self.road.summary())
     }
     pub fn asked(&self) -> super::navsd::Asked {
         self.nav.asked
@@ -242,8 +254,9 @@ impl Bridge {
         self.last = true;
         self.wanted = false;
         self.audio.want = None;
+        self.road.end();
         self.nav.set(&Guidance::default());
-        let page = self.audio.there.is_some() || self.flight.as_ref().is_some_and(|f| f.cmd == TAKE);
+        let page = self.version >= VERSION_ROAD || self.audio.there.is_some() || self.flight.as_ref().is_some_and(|f| f.cmd == TAKE);
         match self.state {
             State::Idle if page => self.state = State::Disarming,
             State::On | State::Ending(_) => self.state = State::Ending(now + QUIT_MAX),
@@ -324,6 +337,9 @@ impl Bridge {
         let nav = self.poll_nav(now);
         if nav.is_some() || self.flight.is_some() || matches!(self.state, State::Probing | State::Off) {
             return nav;
+        }
+        if let Some(v) = self.road.poll(now) {
+            return self.start(ROAD, &v, 0, now);
         }
         self.poll_audio(now)
     }
@@ -426,6 +442,10 @@ impl Bridge {
         if p.len() < 14 || p[0] != MAGIC {
             return;
         }
+        if p[1] == FROM_CLUSTER && p[3] == 1 {
+            let l = self.road.camera(&p[6..14][..p[2].min(8) as usize]);
+            return self.log.extend(l);
+        }
         if p[1] == FROM_CLUSTER {
             return self.from_cluster(&p[6..14][..p[2].min(8) as usize], now);
         }
@@ -450,6 +470,13 @@ impl Bridge {
                 self.version = p[16];
                 self.log.push(format!("the chip's bridge answers (version {}, armed {}, strikes {})", p[16], p[4], p[5]));
                 self.state = State::Idle;
+                if self.version >= VERSION_ROAD {
+                    self.road.begin();
+                }
+            }
+            (ROAD, r) => {
+                let l = self.road.answer(&f.payload[4..], r, now);
+                self.log.extend(l);
             }
             (DISARM, _) if f.payload[4] == AUDIO => {
                 self.audio.there = None;
@@ -544,6 +571,8 @@ pub(super) mod fake {
         pub mute: u32,        // commands not answered
         pub commands: Vec<u8>,
         pub page: Option<Vec<u8>>, // the last list taken or set
+        pub road: Option<Vec<u8>>,
+        pub v3: bool, // a bridge with the road data
         pub v1: bool,             // a bridge without the audio page
         pub frames: Vec<Vec<u8>>,
     }
@@ -574,6 +603,7 @@ pub(super) mod fake {
                 ARM => self.armed = true,
                 DISARM => {
                     self.armed &= p[4] == AUDIO;
+                    self.road = self.road.take().filter(|_| p[4] != BOTH);
                     self.page = self.page.take().filter(|_| p[4] == NAV);
                 }
                 TAKE | SET => {
@@ -582,6 +612,7 @@ pub(super) mod fake {
                         self.page = Some(p[4..].to_vec());
                     }
                 }
+                ROAD => self.road = Some(p[4..].to_vec()),
                 SEND => {
                     result = if self.results.is_empty() { OK } else { self.results.remove(0) };
                     if !self.armed {
@@ -608,7 +639,7 @@ pub(super) mod fake {
             a.extend(self.dropped.to_le_bytes());
             if !self.old {
                 a.extend(self.lost.to_le_bytes());
-                a.extend([if self.v1 { 1 } else { VERSION_AUDIO }, self.page.is_some() as u8]);
+                a.extend([if self.v1 { 1 } else if self.v3 { VERSION_ROAD } else { VERSION_AUDIO }, self.page.is_some() as u8]);
             }
             out.insert(0, a);
             out
@@ -647,6 +678,26 @@ mod tests {
         run(&mut b, &mut c, 0, 2000, |b, t| b.show(&turn(RIGHT), t));
         assert!(b.state == State::On && has(&c, "80 07 4C 96 00 00 01 0D") && has(&c, "C0 C0 00 00"));
         (b, c)
+    }
+
+    #[test]
+    fn road_data_beside_the_rest() {
+        let (mut b, mut c) = (Bridge::new(), Chip { v3: true, ..Default::default() });
+        run(&mut b, &mut c, 0, 3000, |_, _| {});
+        assert!(c.road.is_some() && b.has_road() && c.page.is_none() && c.frames.is_empty());
+        b.receive(&[MAGIC, FROM_CLUSTER, 3, 1, 0, 0, 0x38, 0x4D, 0x10, 0, 0, 0, 0, 0], Duration::from_secs(3));
+        assert!(b.take_log().iter().any(|l| l.contains("the camera: on or off")));
+        run(&mut b, &mut c, 3000, 9000, |b, t| {
+            b.show(&turn(RIGHT), t);
+            b.play(Some(&song("x", false)))
+        });
+        assert!(has(&c, "80 07 4C 96 00 00 01 0D") && c.page.is_some());
+        assert!(c.commands.iter().filter(|c| **c == ROAD).count() >= 4);
+        b.quit(Duration::from_secs(9));
+        run(&mut b, &mut c, 9000, 12000, |_, _| {});
+        assert!(b.ended_well() && c.road.is_none() && c.page.is_none());
+        let (_, c) = started();
+        assert!(!c.commands.contains(&ROAD));
     }
 
     #[test]

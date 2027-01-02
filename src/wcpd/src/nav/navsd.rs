@@ -12,7 +12,7 @@
 //!   - nothing sent for 1 s: one heartbeat with the next property in turn;
 //!   - a request for a function we do not have gets no answer.
 
-use super::bap;
+use super::{bap, font};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -41,14 +41,18 @@ const HERE_MAX: usize = 40;
 /// The bar runs over the last stretch before a turn, metres.
 const BAR_MAX: u32 = 300;
 const BAR_MIN: u32 = 50;
+/// Farther from the turn the page without an arrow is shown: only that one has the arrival time.
+const ARROW_FROM: u32 = 1500;
+/// Letters that fit into the street line.
+const ROOM: usize = 17;
 const SIDES_MAX: usize = 16;
 
 const BEAT: Duration = Duration::from_millis(1000);
 /// After a Reset new values wait for the first GetAll, at most this long: its answer stays short.
 const HOLD: Duration = Duration::from_secs(2);
-/// An announced arrow nobody asked for: announced once more, as "all changed".
 /// The cluster's time to fetch a new arrow before anything else goes out.
 const ARROW_FIRST: Duration = Duration::from_millis(300);
+/// An announced arrow nobody asked for: announced once more, as "all changed".
 const ASK_WAIT: Duration = Duration::from_secs(2);
 
 // Main elements
@@ -150,6 +154,24 @@ impl Guidance {
         self.active || self.compass.is_some()
     }
 
+    /// The bar hides the cluster's own number, which never goes below 100 m: the distance goes before the street.
+    fn turn_to(&self) -> String {
+        match self.distance.filter(|d| d.0 > 0 && self.bar.is_some()) {
+            Some((v, unit)) => {
+                let unit = match unit {
+                    METER => "m",
+                    KILOMETER => "km",
+                    YARD => "yd",
+                    FEET => "ft",
+                    _ => "mi",
+                };
+                let d = format!("{} {unit} ", f64::from(v) / 10.0);
+                format!("{d}{}", font::street(&self.street, ROOM - d.len().min(ROOM))).trim_end().to_string()
+            }
+            None => font::street(&self.street, ROOM),
+        }
+    }
+
     fn properties(&self) -> Vec<(u8, Vec<u8>)> {
         let idle = Guidance::default();
         let g = if self.active { self } else { &idle };
@@ -164,8 +186,8 @@ impl Guidance {
             (OP_STATE, vec![0]),
             (COMPASS, compass),
             (RG_STATUS, vec![g.active as u8]),
-            (TURN_TO, text(&g.street, TEXT_MAX)),
-            (POSITION, text(&g.here, HERE_MAX)),
+            (TURN_TO, text(&g.turn_to(), TEXT_MAX)),
+            (POSITION, text(&font::street(&g.here, ROOM), HERE_MAX)),
             (DIST_NEXT, dist_next(g.distance, g.bar)),
             (DIST_TIME, dist_time(g.dest_distance, g.dest_minutes, g.arrival)),
             (MANEUVER, array(g.sign.as_ref())),
@@ -506,8 +528,8 @@ pub fn sign(kind: u32, left_traffic: bool, angle: Option<i32>) -> Sign {
         48 => Sign::new(TURN, SHARP_RIGHT, &[]),
         49 => Sign::new(TURN, HALF_LEFT, &[]),
         50 => Sign::new(TURN, HALF_RIGHT, &[]),
-        13 => Sign::new(TURN, HALF_LEFT, &[HALF_RIGHT]), // keep left
-        14 => Sign::new(TURN, HALF_RIGHT, &[HALF_LEFT]),
+        13 => Sign::new(FORK, LEFT, &[]), // keep left; the drawing has the other road
+        14 => Sign::new(FORK, RIGHT, &[]),
         4 | 18 | 26 => Sign::new(UTURN, if to_left(!left_traffic) { LEFT } else { RIGHT }, &[]),
         8 | 9 => exit(to_left(left_traffic)),
         22 | 52 => exit(true),
@@ -547,7 +569,7 @@ fn in_units(m: u32, imperial: bool) -> (i32, u8) {
     }
 }
 
-/// The cluster's picture of the phone's guidance: the phone's own figures, but its metres to the turn go in steps of 50.
+/// The cluster's picture of the phone's guidance: the phone's own figures, but metres to the turn are ours.
 pub fn guidance(n: &NavInput) -> Guidance {
     if !n.active {
         return Guidance::default();
@@ -563,6 +585,9 @@ pub fn guidance(n: &NavInput) -> Guidance {
     let sides = side_roads(&sign, n.left_traffic, n.angle, &n.arms);
     if !sides.is_empty() {
         sign.sides = sides;
+    }
+    if sign.main != ARRIVED && n.dist_m.is_some_and(|d| d > ARROW_FROM) {
+        sign = Sign::new(FOLLOW, ROAD, &[]);
     }
     let full = n.step_m.unwrap_or(BAR_MAX).clamp(BAR_MIN, BAR_MAX);
     let bar = n.dist_m.filter(|d| *d <= full && !matches!(sign.main, ARRIVED | FOLLOW)).map(|d| (d * 100 / full) as u8);
@@ -626,7 +651,7 @@ mod tests {
         n.feed(&unhex("80 03 1C 96 00 00 03"), ms(240));
         assert_eq!(n.answer(ms(240)), frames("80 07 4C 96 00 00 01 0D|C0 C0 00 00"));
         assert_eq!(n.update(ms(240)), frames("80 07 4C 92 C4 09 00 00|C0 00 01 D3"));
-        assert_eq!(n.update(ms(240)), frames("80 0C 4C 94 0B 4D 61 69|C0 6E 20 53 74 72 65 65|C1 74"));
+        assert_eq!(n.update(ms(240)), frames("80 12 4C 94 11 32 35 30|C0 20 6D 20 4D 61 69 6E|C1 20 53 74 72 65 65 74"));
         assert_eq!(n.update(ms(240)), frames("80 0B 4C 95 7B 00 00 00|C0 01 00 11 00 FF FF FF"));
         assert!(n.settled());
         assert_eq!((n.update(ms(1200)), n.update(ms(1240))), (None, frames("3C 82 03 00 32 00 03 00")));
@@ -636,7 +661,7 @@ mod tests {
     #[test]
     fn arrows_on_the_wire() {
         for (kind, angle, want) in [
-            (13, None, "80 08 4C 96 00 00 01 0D|C0 20 00 01 E0"),
+            (13, None, "80 07 4C 96 00 00 01 13|C0 40 00 00"),
             (23, None, "80 08 4C 96 00 00 01 0F|C0 C0 00 01 FF"),
             (5, None, "80 07 4C 96 00 00 01 0B|C0 FF 00 00"),
             (6, Some(0), "80 07 4C 96 00 00 01 15|C0 00 00 00"),
@@ -669,7 +694,7 @@ mod tests {
         assert_eq!(g(2, Some(90), &[-45, 0, 85, 180, 2]), Sign::new(TURN, RIGHT, &[AHEAD, HALF_LEFT]), "never our own exit, the way back or one twice");
         assert_eq!((g(2, Some(50), &[]).dir, g(2, Some(-90), &[]).dir, g(1, Some(-140), &[]).dir), (HALF_RIGHT, RIGHT, SHARP_LEFT));
         assert_eq!((g(3, Some(0), &[90]), g(3, Some(0), &[]).main), (Sign::new(TURN, AHEAD, &[RIGHT]), FOLLOW));
-        assert_eq!(g(14, None, &[]).sides, [HALF_LEFT]);
+        assert_eq!(g(14, Some(20), &[-20]), Sign::new(FORK, RIGHT, &[]));
         assert_eq!(g(29, Some(0), &[90, -90]), Sign::new(ROUNDABOUT_RIGHT, AHEAD, &[RIGHT]), "only exits passed");
         assert_eq!(g(30, Some(-90), &[90, 0, 135]).sides, [AHEAD, RIGHT, SHARP_RIGHT]);
         let bar = |kind, d, step_m| guidance(&NavInput { dist_m: Some(d), step_m, ..input(kind) }).bar;
@@ -715,6 +740,13 @@ mod tests {
         let metres = |m| guidance(&NavInput { dist_m: Some(m), shown: Some((1500, METER)), ..input(2) }).distance;
         assert_eq!([0, 4, 7, 143, 207, 994, 999].map(metres).map(Option::unwrap),
             [(0, METER), (0, METER), (100, METER), (1400, METER), (2100, METER), (9900, METER), (10, KILOMETER)]);
+        let street = |d, bar, s: &str| Guidance { distance: d, bar, street: s.into(), ..Default::default() }.turn_to();
+        assert_eq!(street(Some((800, METER)), Some(30), "Hill Road"), "80 m Hill Road");
+        assert_eq!(street(Some((800, METER)), Some(30), "Ulica Kulina bana"), "80 m Ul. Kulina bana");
+        let main = |d| guidance(&NavInput { dist_m: Some(d), ..input(2) }).sign.unwrap().main;
+        assert_eq!([1501, 1500].map(main), [FOLLOW, TURN]);
+        assert_eq!((street(Some((800, METER)), Some(30), ""), street(Some((1, MILE)), Some(30), "A")), ("80 m".into(), "0.1 mi A".into()));
+        assert_eq!((street(Some((0, METER)), Some(0), "A"), street(Some((4000, METER)), None, "A"), street(None, Some(9), "A")), ("A".into(), "A".into(), "A".into()));
         assert_eq!(dist_next(None, Some(100)), unhex("FF FF FF FF FF 01 FE"));
     }
 }

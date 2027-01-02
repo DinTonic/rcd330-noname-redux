@@ -8,6 +8,7 @@ mod bap;
 #[allow(dead_code)]
 mod bridge;
 pub mod demo;
+mod font;
 mod link;
 pub mod audio;
 pub mod live;
@@ -15,3 +16,4 @@ pub mod live;
 mod navsd;
 mod proof;
 mod radio;
+mod road;

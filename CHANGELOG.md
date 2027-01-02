@@ -41,12 +41,22 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
   short step back of the phone inside a junction no longer flips the arrow, and "arrived" goes after 15 seconds.
 - New directions reach the cluster within about 0.1 s instead of up to 0.5 s, and a new arrow goes out before the street
   names.
-- The distance to the turn counts down in steps of 10 m instead of the iPhone's 50.
-- The cluster gets the arrival time in place of the minutes left, when the iPhone gives one.
+- Over the last 300 m the distance stands before the street name, in steps of 10 m: the cluster's own number goes in
+  steps of 50 m, never below 100, and the bar hides it.
+- "Keep left" and "keep right" use the cluster's own picture of a fork.
+- The song's title is the big line of the audio page, with the artist above it and the album below; of a radio station
+  its name.
+- The cluster gets the arrival time in place of the minutes left, when the iPhone gives one. Only its page without an
+  arrow has room for it: that page shows until 1.5 km before the turn, with the distance to it, then the arrow comes.
+- Long street names are shortened ("Ulica" to "Ul."), emoji and signs the cluster has no picture for are left out, and
+  Serbian Cyrillic goes out in Latin letters, because the cluster's fonts lack some of its letters.
 - The audio page names the app that plays instead of always "CarPlay", and shows who calls during CarPlay. An iPhone
   that refuses the request for calls keeps song and directions.
 - Without CarPlay's music the audio page shows what the radio itself plays: the FM or AM station, or the song over
   Bluetooth, from USB or SD.
+- With a chip program that can do it, the directions test also sends the sign camera (Sign Assist) the road data a factory
+  navigation sends while it knows nothing, later with the country, and logs what the camera answers. Seen on one car:
+  speed signs on the cluster, together with "availability currently limited".
 - An install keeps `wcp-navtest.txt`'s setting: the cluster works from the first start after it, without the card.
 
 ### Recovery
