@@ -1,20 +1,33 @@
 //! The cluster's audio page: what goes into it, as the chip's bridge wants it. VW's own server in the chip sends it.
 
+use crate::calls::Call;
 use crate::nowplaying::Playing;
+use crate::routeinfo::Name;
 use std::time::Duration;
 
 const STATE: u8 = 0x0F;
 const SOURCE: u8 = 0x10;
+const LABEL: u8 = 0x11;
 const MUTE: u8 = 0x13;
 const TEXT: u8 = 0x15;
 /// A line's most bytes.
 const LINE: usize = 48;
+/// The label without an app's name.
+const APP: &str = "CarPlay";
+const LABEL_MAX: usize = 24;
+/// Sources: our own label, a call, a call that rings.
+const OWN: u8 = 0x10;
+const CALL: u8 = 0x11;
+const RINGS: u8 = 0x12;
 /// Between two songs the page stays this long, paused music this long.
 const HOLD: Duration = Duration::from_secs(10);
 const PAUSE_MAX: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
+    /// over the lines
+    pub label: String,
+    pub source: u8,
     /// title, artist, album
     pub lines: [String; 3],
     /// drawn as mute: the cluster has no sign for a pause
@@ -26,8 +39,8 @@ fn entry(out: &mut Vec<u8>, fct: u8, v: &[u8]) {
     out.extend(v);
 }
 
-fn cut(s: &str) -> &str {
-    let mut n = s.len().min(LINE);
+fn cut(s: &str, max: usize) -> &str {
+    let mut n = s.len().min(max);
     while !s.is_char_boundary(n) {
         n -= 1;
     }
@@ -35,18 +48,30 @@ fn cut(s: &str) -> &str {
 }
 
 impl Page {
+    pub fn new(label: &str, lines: [String; 3]) -> Page {
+        Page { label: label.into(), source: OWN, lines, paused: false }
+    }
+    pub fn call(c: &Call) -> Page {
+        let text = |n: &Option<Name>| n.as_ref().map(|n| n.as_str().trim().to_string()).filter(|n| !n.is_empty());
+        let (name, number) = match (text(&c.name), text(&c.number)) {
+            (Some(a), Some(b)) if a != b => (a, b),
+            (a, b) => (a.or(b).unwrap_or("Unknown number".into()), String::new()),
+        };
+        Page { source: if c.rings() { RINGS } else { CALL }, ..Page::new(APP, [name, number, String::new()]) }
+    }
     /// State, source and mute: also repeated alone, because a call over the radio's own Bluetooth overwrites them.
     pub fn basics(&self) -> Vec<u8> {
         let mut v = Vec::new();
         entry(&mut v, STATE, &[0]);
-        entry(&mut v, SOURCE, &[0x10, 0, 0, 0]);
+        entry(&mut v, SOURCE, &[self.source, 0, 0, 0]);
         entry(&mut v, MUTE, &[self.paused as u8]);
         v
     }
     pub fn values(&self) -> Vec<u8> {
-        let (mut v, mut t) = (self.basics(), Vec::new());
+        let (mut v, mut t, label) = (self.basics(), Vec::new(), cut(&self.label, LABEL_MAX));
+        entry(&mut v, LABEL, &[&[label.len() as u8], label.as_bytes()].concat());
         for l in &self.lines {
-            let l = cut(l);
+            let l = cut(l, LINE);
             t.push(l.len() as u8);
             t.extend(l.as_bytes());
         }
@@ -54,12 +79,11 @@ impl Page {
         entry(&mut v, TEXT, &t);
         v
     }
-    /// The start values: the function list and the label too.
+    /// The start values: the function list too.
     pub fn start(&self) -> Vec<u8> {
         let mut v = Vec::new();
         entry(&mut v, 0x03, &[0x38, 0x03, 0xD4, 0, 0, 0, 0, 0]);
         entry(&mut v, 0x0E, &[0xFF]);
-        entry(&mut v, 0x11, b"\x07CarPlay");
         v.extend(self.values());
         v
     }
@@ -78,8 +102,9 @@ impl Player {
             *self = Player::default();
             return None;
         }
-        let line = |n: &Option<crate::routeinfo::Name>| n.as_ref().map_or(String::new(), |n| n.as_str().trim().to_string());
-        let page = Page { lines: [line(&p.title), line(&p.artist), line(&p.album)], paused: p.status == Some(2) };
+        let line = |n: &Option<Name>| n.as_ref().map_or(String::new(), |n| n.as_str().trim().to_string());
+        let app = Some(line(&p.app)).filter(|a| !a.is_empty()).unwrap_or(APP.into());
+        let page = Page { paused: p.status == Some(2), ..Page::new(&app, [line(&p.title), line(&p.artist), line(&p.album)]) };
         if page.paused {
             let since = *self.paused.get_or_insert(now);
             if now >= since + PAUSE_MAX {
@@ -102,16 +127,29 @@ impl Player {
 mod tests {
     use super::super::bap::unhex;
     use super::*;
-    use crate::routeinfo::Name;
 
     #[test]
     fn the_values() {
-        let p = Page { lines: ["Title".into(), "Artist".into(), "Album".into()], paused: false };
-        assert_eq!(p.values(), unhex("0F 01 00 10 04 10 00 00 00 13 01 00 15 16 05 54 69 74 6C 65 06 41 72 74 69 73 74 05 41 6C 62 75 6D 00 00 00"));
-        assert_eq!(p.start()[..23], unhex("03 08 38 03 D4 00 00 00 00 00 0E 01 FF 11 08 07 43 61 72 50 6C 61 79"));
-        let long = Page { lines: ["ž".repeat(60), "a".to_string() + &"ž".repeat(60), "x".repeat(200)], paused: true };
+        let p = Page::new("CarPlay", ["Title".into(), "Artist".into(), "Album".into()]);
+        assert_eq!(p.values(), unhex("0F 01 00 10 04 10 00 00 00 13 01 00 11 08 07 43 61 72 50 6C 61 79 15 16 05 54 69 74 6C 65 06 41 72 74 69 73 74 05 41 6C 62 75 6D 00 00 00"));
+        assert_eq!(p.start()[..13], unhex("03 08 38 03 D4 00 00 00 00 00 0E 01 FF"));
+        let long = Page { paused: true, ..Page::new(&"ž".repeat(30), ["ž".repeat(60), "a".to_string() + &"ž".repeat(60), "x".repeat(200)]) };
         let v = long.values();
-        assert_eq!((v[11], v[13] as usize, v.len()), (1, v.len() - 14, 14 + 49 + 48 + 49 + 3), "cut between letters");
+        assert_eq!((v[11], v[14], v[40] as usize, v.len()), (1, 24, v.len() - 41, 41 + 49 + 48 + 49 + 3), "cut between letters");
+    }
+
+    #[test]
+    fn the_app_and_a_caller() {
+        let song = |app: &[u8]| Playing { live: true, title: Some(Name::new(b"One")), status: Some(1), app: Some(Name::new(app)), ..Default::default() };
+        let label = |app| Player::default().now(&song(app), Duration::ZERO).unwrap().label;
+        assert_eq!((label(b"Spotify"), label(b"")), ("Spotify".into(), "CarPlay".into()));
+        let n = |s: &str| Some(Name::new(s.as_bytes()));
+        for (name, number, want) in [(n("Mum"), n("061"), ["Mum", "061", ""]), (None, n("061"), ["061", "", ""]), (n("061"), n("061"), ["061", "", ""]), (n(""), None, ["Unknown number", "", ""])] {
+            let mut c = Call::default();
+            (c.name, c.number) = (name, number);
+            let p = Page::call(&c);
+            assert_eq!((p.lines, p.source), (want.map(String::from), CALL));
+        }
     }
 
     #[test]

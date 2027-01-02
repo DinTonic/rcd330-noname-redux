@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // From navsd.rs of https://github.com/DinTonic/rcd330-desay-redux (THIRD-PARTY.md). Changed for this project: answers
-// before updates, a hold after the Reset, other arrows with side streets, signed exit angles, the compass, no bar by
-// default, a plainer input, other tests.
+// before updates, a hold after the Reset, other arrows with the junction's side streets, signed exit angles, the compass,
+// the current street, a plainer input, other tests.
 //
 //! The server side of BAP navigation (LSG 0x32, data format 3.0) for a PQ cluster. No I/O; the time is passed in.
 //!   - at start a Reset on BAP_Config;
@@ -33,14 +33,22 @@ const MANEUVER: u8 = 0x16;
 
 const RAW: [u8; 5] = [BAP_CONFIG, HEARTBEAT, OP_STATE, COMPASS, RG_STATUS]; // no length in the GetAll answer
 const SEGMENTED: [u8; 7] = [GETALL, FUNCTION_LIST, DIST_NEXT, POSITION, TURN_TO, DIST_TIME, MANEUVER];
-const UPDATE_ORDER: [u8; 8] = [OP_STATE, COMPASS, RG_STATUS, TURN_TO, POSITION, DIST_NEXT, DIST_TIME, MANEUVER];
+/// The arrow before the texts: a long name takes many frames.
+const UPDATE_ORDER: [u8; 8] = [OP_STATE, COMPASS, RG_STATUS, MANEUVER, DIST_NEXT, TURN_TO, POSITION, DIST_TIME];
 const TEXT_MAX: usize = 74;
+/// The current street is cut shorter: the GetAll answer carries both texts.
+const HERE_MAX: usize = 40;
+/// The bar runs over the last stretch before a turn, metres.
+const BAR_MAX: u32 = 300;
+const BAR_MIN: u32 = 50;
 const SIDES_MAX: usize = 16;
 
 const BEAT: Duration = Duration::from_millis(1000);
 /// After a Reset new values wait for the first GetAll, at most this long: its answer stays short.
 const HOLD: Duration = Duration::from_secs(2);
 /// An announced arrow nobody asked for: announced once more, as "all changed".
+/// The cluster's time to fetch a new arrow before anything else goes out.
+const ARROW_FIRST: Duration = Duration::from_millis(300);
 const ASK_WAIT: Duration = Duration::from_secs(2);
 
 // Main elements
@@ -55,6 +63,8 @@ pub const ROUNDABOUT_RIGHT: u8 = 0x15; // right-hand traffic
 pub const ROUNDABOUT_LEFT: u8 = 0x16;
 pub const UTURN: u8 = 0x19;
 const LAST_ELEMENT: u8 = 0x1F;
+/// The phone's type for straight on.
+const STRAIGHT: u32 = 3;
 
 // Directions: 360/256 degrees a step, counter-clockwise from straight ahead
 pub const AHEAD: u8 = 0x00;
@@ -88,6 +98,34 @@ impl Sign {
     }
 }
 
+/// A local time of day and its date.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clock {
+    pub minute: u8,
+    pub hour: u8,
+    pub day: u8,
+    pub month: u8,
+    /// of the century
+    pub year: u8,
+}
+
+/// Seconds since 1970 in UTC and the zone's minutes; None outside 2020..2099.
+pub fn clock(utc: u64, zone: i32) -> Option<Clock> {
+    if !(1_577_836_800..4_070_908_800).contains(&utc) || zone.abs() > 14 * 60 {
+        return None;
+    }
+    let min = (utc / 60) as i64 + i64::from(zone);
+    // days to a date, years from 1 March
+    let (z, m) = (min.div_euclid(1440) + 719_468, min.rem_euclid(1440));
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    Some(Clock { minute: (m % 60) as u8, hour: (m / 60) as u8, day: (doy - (153 * mp + 2) / 5 + 1) as u8, month: month as u8, year: (year % 100) as u8 })
+}
+
 /// What the cluster should show. Distances are (value x 10, unit).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Guidance {
@@ -97,8 +135,12 @@ pub struct Guidance {
     /// 0-100 %, empty at the turn.
     pub bar: Option<u8>,
     pub street: String,
+    /// the street the car is on
+    pub here: String,
     pub dest_distance: Option<(i32, u8)>,
     pub dest_minutes: Option<u32>,
+    /// shown in place of the minutes left
+    pub arrival: Option<Clock>,
     /// Symbol (0-15, clockwise from north) and degrees.
     pub compass: Option<(u8, Option<u16>)>,
 }
@@ -122,19 +164,19 @@ impl Guidance {
             (OP_STATE, vec![0]),
             (COMPASS, compass),
             (RG_STATUS, vec![g.active as u8]),
-            (TURN_TO, text(&g.street)),
-            (POSITION, text("")),
+            (TURN_TO, text(&g.street, TEXT_MAX)),
+            (POSITION, text(&g.here, HERE_MAX)),
             (DIST_NEXT, dist_next(g.distance, g.bar)),
-            (DIST_TIME, dist_time(g.dest_distance, g.dest_minutes)),
+            (DIST_TIME, dist_time(g.dest_distance, g.dest_minutes, g.arrival)),
             (MANEUVER, array(g.sign.as_ref())),
         ]
     }
 }
 
 /// A length byte, then UTF-8 cut on a character boundary; control characters become spaces.
-fn text(s: &str) -> Vec<u8> {
+fn text(s: &str, max: usize) -> Vec<u8> {
     let clean: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let mut cut = clean.len().min(TEXT_MAX);
+    let mut cut = clean.len().min(max);
     while !clean.is_char_boundary(cut) {
         cut -= 1;
     }
@@ -162,9 +204,13 @@ fn dist_next(d: Option<(i32, u8)>, bar: Option<u8>) -> Vec<u8> {
     b
 }
 
-fn dist_time(d: Option<(i32, u8)>, minutes: Option<u32>) -> Vec<u8> {
+fn dist_time(d: Option<(i32, u8)>, minutes: Option<u32>, arrival: Option<Clock>) -> Vec<u8> {
     let (v, unit) = d.unwrap_or((-1, 0));
     let mut b = v.to_le_bytes().to_vec();
+    if let Some(c) = arrival {
+        b.extend([unit, 0x10, c.minute, c.hour, c.day, c.month, c.year]); // 1 = arrival, 0 = 24 hours
+        return b;
+    }
     b.extend([unit, 0]); // 0 = time left
     b.extend(match minutes {
         Some(m) => [(m % 60) as u8, (m / 60).min(254) as u8],
@@ -345,6 +391,9 @@ impl NavSd {
         if self.hold.is_some_and(|t| now >= t) {
             self.release();
         }
+        if self.announced.is_some_and(|t| now < t + ARROW_FIRST) {
+            return None;
+        }
         if let Some(f) = UPDATE_ORDER.into_iter().find(|f| self.changed.contains(f)) {
             self.changed.retain(|c| *c != f);
             if f == MANEUVER {
@@ -379,12 +428,18 @@ pub struct NavInput {
     pub left_traffic: bool,
     /// Degrees from straight ahead, negative = left.
     pub angle: Option<i32>,
+    /// The junction's other roads, degrees as above.
+    pub arms: Vec<i32>,
+    /// From the turn before to this one.
+    pub step_m: Option<u32>,
     pub dist_m: Option<u32>,
     /// The phone's own figure: value x 10 and unit.
     pub shown: Option<(i32, u8)>,
     pub dest_m: Option<u32>,
     pub time_s: Option<u32>,
+    pub arrival: Option<Clock>,
     pub road: String,
+    pub here: String,
 }
 
 /// An exit angle as one of the eight directions; left and right are wide, the diagonals narrow.
@@ -399,6 +454,25 @@ fn sector(angle: i32) -> u8 {
         237..=303 => LEFT,
         _ => HALF_LEFT,
     }
+}
+
+/// A road of a junction as the nearest of the eight directions.
+fn eighth(angle: i32) -> u8 {
+    let clockwise = (angle.rem_euclid(360) * 2 + 45) / 90 % 8;
+    ((8 - clockwise) % 8 * 0x20) as u8
+}
+
+/// The crossing roads for an arrow; of a roundabout only the exits passed before ours. The road we come from is never one.
+fn side_roads(s: &Sign, left_traffic: bool, angle: Option<i32>, arms: &[i32]) -> Vec<u8> {
+    let turned = |a: i32| (a + 180).rem_euclid(360) - 180; // -180..180
+    let code = match s.main {
+        TURN => eighth,
+        ROUNDABOUT_RIGHT | ROUNDABOUT_LEFT if angle.is_some() => sector,
+        _ => return Vec::new(),
+    };
+    let passed = |a: i32| s.main == TURN || s.dir == BACK || angle.is_none_or(|e| if left_traffic { turned(a) < turned(e) } else { turned(a) > turned(e) });
+    let there: Vec<u8> = arms.iter().filter(|a| passed(**a)).map(|a| code(*a)).collect();
+    [AHEAD, HALF_LEFT, HALF_RIGHT, LEFT, RIGHT, SHARP_LEFT, SHARP_RIGHT].into_iter().filter(|c| *c != s.dir && there.contains(c)).collect()
 }
 
 /// The arrow for a manoeuvre type.
@@ -416,9 +490,18 @@ pub fn sign(kind: u32, left_traffic: bool, angle: Option<i32>) -> Sign {
         };
         Sign::new(if left_traffic { ROUNDABOUT_LEFT } else { ROUNDABOUT_RIGHT }, dir, &[])
     };
+    // the side is the type's, how sharp is the angle's
+    let turn = |left: bool| {
+        let dir = match angle.filter(|a| a % 180 != 0 && (*a < 0) == left).map_or(90, i32::abs) {
+            0..=67 => HALF_LEFT,
+            113..=180 => SHARP_LEFT,
+            _ => LEFT,
+        };
+        Sign::new(TURN, if left { dir } else { dir.wrapping_neg() }, &[])
+    };
     match kind {
-        1 | 20 => Sign::new(TURN, LEFT, &[]),
-        2 | 21 => Sign::new(TURN, RIGHT, &[]),
+        1 | 20 => turn(true),
+        2 | 21 => turn(false),
         47 => Sign::new(TURN, SHARP_LEFT, &[]),
         48 => Sign::new(TURN, SHARP_RIGHT, &[]),
         49 => Sign::new(TURN, HALF_LEFT, &[]),
@@ -442,13 +525,13 @@ pub fn sign(kind: u32, left_traffic: bool, angle: Option<i32>) -> Sign {
     }
 }
 
-/// Metres as (value x 10, unit): one decimal below 10 km or miles, feet below 0.1 mi.
+/// Metres as (value x 10, unit): steps of 10 m, one decimal from 1 to 10 km or miles, feet below 0.1 mi.
 fn in_units(m: u32, imperial: bool) -> (i32, u8) {
     let m = m.min(100_000_000);
     if !imperial {
         return match m {
-            0..=999 => (m as i32 * 10, METER),
-            1000..=9999 => (((m + 50) / 100) as i32, KILOMETER),
+            0..=994 => ((m as i32 + 5) / 10 * 100, METER),
+            995..=9999 => (((m + 50) / 100) as i32, KILOMETER),
             _ => (((m + 500) / 1000 * 10) as i32, KILOMETER),
         };
     }
@@ -464,21 +547,36 @@ fn in_units(m: u32, imperial: bool) -> (i32, u8) {
     }
 }
 
-/// The cluster's picture of the phone's guidance: the phone's figure where it gives one, so both screens agree.
+/// The cluster's picture of the phone's guidance: the phone's own figures, but its metres to the turn go in steps of 50.
 pub fn guidance(n: &NavInput) -> Guidance {
     if !n.active {
         return Guidance::default();
     }
-    let sign = sign(n.maneuver, n.left_traffic, n.angle);
+    let mut sign = sign(n.maneuver, n.left_traffic, n.angle);
+    if n.maneuver == STRAIGHT {
+        // over a junction: drawn only with its roads
+        let ahead = Sign::new(TURN, AHEAD, &[]);
+        if !side_roads(&ahead, n.left_traffic, n.angle, &n.arms).is_empty() {
+            sign = ahead;
+        }
+    }
+    let sides = side_roads(&sign, n.left_traffic, n.angle, &n.arms);
+    if !sides.is_empty() {
+        sign.sides = sides;
+    }
+    let full = n.step_m.unwrap_or(BAR_MAX).clamp(BAR_MIN, BAR_MAX);
+    let bar = n.dist_m.filter(|d| *d <= full && !matches!(sign.main, ARRIVED | FOLLOW)).map(|d| (d * 100 / full) as u8);
     let imperial = matches!(n.shown, Some((_, YARD | FEET | MILE)));
     Guidance {
         active: true,
-        distance: if sign.main == ARRIVED { None } else { n.shown.or(n.dist_m.map(|m| in_units(m, imperial))) },
+        distance: if sign.main == ARRIVED { None } else { n.shown.filter(|s| s.1 != METER || n.dist_m.is_none()).or(n.dist_m.map(|m| in_units(m, imperial))) },
         sign: Some(sign),
-        bar: None,
+        bar,
         street: n.road.trim().to_string(),
-        dest_distance: n.dest_m.map(|m| if imperial { ((m as f64 / 160.9344).round() as i32, MILE) } else { ((m / 100) as i32 + (m % 100 >= 50) as i32, KILOMETER) }),
-        dest_minutes: n.time_s.map(|s| s / 60 + (s % 60 >= 30) as u32),
+        here: n.here.trim().to_string(),
+        dest_distance: n.dest_m.map(|m| if imperial { ((m as f64 / 160.9344).round() as i32, MILE) } else if m < 1000 { ((m / 10 * 100) as i32, METER) } else { ((m / 100) as i32 + (m % 100 >= 50) as i32, KILOMETER) }),
+        dest_minutes: n.time_s.map(|s| s.div_ceil(60).max(n.dest_m.is_some_and(|m| m > 0) as u32)),
+        arrival: n.arrival,
         compass: None,
     }
 }
@@ -521,14 +619,15 @@ mod tests {
                     C3 FF FF FF FF 00 00 01|C4 00 00 01 00 00 0B 00|C5 FF FF FF FF 00 00 FF|C6 FF FF FF FF")
         );
         assert_eq!(n.update(ms(200)), frames("4C 91 01"));
-        assert_eq!(n.update(ms(200)), frames("80 0C 4C 94 0B 4D 61 69|C0 6E 20 53 74 72 65 65|C1 74"));
+        assert_eq!(n.update(ms(200)), frames("80 03 3C 96 00 00 01"));
         n.feed(&unhex("1C 82"), ms(210));
         assert_eq!(n.answer(ms(210)), frames("4C 82 03 00 32 00 03 00"), "an answer overtakes the updates");
-        assert_eq!(n.update(ms(220)), frames("80 07 4C 92 C4 09 00 00|C0 00 00 00"));
-        assert_eq!(n.update(ms(220)), frames("80 0B 4C 95 7B 00 00 00|C0 01 00 11 00 FF FF FF"));
-        assert_eq!(n.update(ms(220)), frames("80 03 3C 96 00 00 01"));
+        assert_eq!(n.update(ms(220)), None, "the arrow before the texts");
         n.feed(&unhex("80 03 1C 96 00 00 03"), ms(240));
         assert_eq!(n.answer(ms(240)), frames("80 07 4C 96 00 00 01 0D|C0 C0 00 00"));
+        assert_eq!(n.update(ms(240)), frames("80 07 4C 92 C4 09 00 00|C0 00 01 D3"));
+        assert_eq!(n.update(ms(240)), frames("80 0C 4C 94 0B 4D 61 69|C0 6E 20 53 74 72 65 65|C1 74"));
+        assert_eq!(n.update(ms(240)), frames("80 0B 4C 95 7B 00 00 00|C0 01 00 11 00 FF FF FF"));
         assert!(n.settled());
         assert_eq!((n.update(ms(1200)), n.update(ms(1240))), (None, frames("3C 82 03 00 32 00 03 00")));
         assert_eq!(n.asked, Asked { config: 1, all: 1, arrow: 1, other: 0 });
@@ -564,6 +663,21 @@ mod tests {
     }
 
     #[test]
+    fn side_roads_and_the_bar() {
+        let g = |kind, angle, arms: &[i32]| guidance(&NavInput { angle, arms: arms.to_vec(), ..input(kind) }).sign.unwrap();
+        assert_eq!(g(1, Some(-90), &[0, 90]), Sign::new(TURN, LEFT, &[AHEAD, RIGHT]));
+        assert_eq!(g(2, Some(90), &[-45, 0, 85, 180, 2]), Sign::new(TURN, RIGHT, &[AHEAD, HALF_LEFT]), "never our own exit, the way back or one twice");
+        assert_eq!((g(2, Some(50), &[]).dir, g(2, Some(-90), &[]).dir, g(1, Some(-140), &[]).dir), (HALF_RIGHT, RIGHT, SHARP_LEFT));
+        assert_eq!((g(3, Some(0), &[90]), g(3, Some(0), &[]).main), (Sign::new(TURN, AHEAD, &[RIGHT]), FOLLOW));
+        assert_eq!(g(14, None, &[]).sides, [HALF_LEFT]);
+        assert_eq!(g(29, Some(0), &[90, -90]), Sign::new(ROUNDABOUT_RIGHT, AHEAD, &[RIGHT]), "only exits passed");
+        assert_eq!(g(30, Some(-90), &[90, 0, 135]).sides, [AHEAD, RIGHT, SHARP_RIGHT]);
+        let bar = |kind, d, step_m| guidance(&NavInput { dist_m: Some(d), step_m, ..input(kind) }).bar;
+        assert_eq!([bar(2, 301, None), bar(2, 300, None), bar(2, 150, None), bar(2, 0, None)], [None, Some(100), Some(50), Some(0)]);
+        assert_eq!([bar(2, 100, Some(100)), bar(2, 120, Some(100)), bar(5, 100, None)], [Some(100), None, None]);
+    }
+
+    #[test]
     fn compass_and_a_lost_arrow_request() {
         let mut n = running();
         n.set(&Guidance { compass: Some((8, None)), ..Default::default() });
@@ -581,13 +695,26 @@ mod tests {
     }
 
     #[test]
+    fn arrival_time() {
+        let c = |minute, hour, day, month, year| Some(Clock { minute, hour, day, month, year });
+        assert_eq!(clock(1_798_934_399, 60), c(59, 0, 3, 1, 27));
+        assert_eq!(clock(1_835_395_200, 0), c(0, 0, 29, 2, 28), "a leap day");
+        assert_eq!(clock(1_830_297_600, -300), c(0, 19, 31, 12, 27));
+        assert_eq!((clock(0, 0), clock(1_798_934_399, 9999)), (None, None));
+        assert_eq!(dist_time(Some((123, KILOMETER)), Some(17), c(35, 14, 2, 1, 27)), unhex("7B 00 00 00 01 10 23 0E 02 01 1B"));
+    }
+
+    #[test]
     fn texts_and_units() {
-        assert_eq!(text("a\tb"), [3, b'a', b' ', b'b']);
-        let long = text(&"\u{e4}x".repeat(40));
+        assert_eq!(text("a\tb", 74), [3, b'a', b' ', b'b']);
+        let long = text(&"\u{e4}x".repeat(40), 74);
         assert!(long[0] <= 74 && std::str::from_utf8(&long[1..]).is_ok());
         assert_eq!([250, 1290, 12_345].map(|m| in_units(m, false)), [(2500, METER), (13, KILOMETER), (120, KILOMETER)]);
         assert_eq!([25, 483, 20_000].map(|m| in_units(m, true)), [(800, FEET), (3, MILE), (120, MILE)]);
         assert_eq!(guidance(&NavInput { shown: Some((3, MILE)), ..input(2) }).distance, Some((3, MILE)), "the phone's figure");
+        let metres = |m| guidance(&NavInput { dist_m: Some(m), shown: Some((1500, METER)), ..input(2) }).distance;
+        assert_eq!([0, 4, 7, 143, 207, 994, 999].map(metres).map(Option::unwrap),
+            [(0, METER), (0, METER), (100, METER), (1400, METER), (2100, METER), (9900, METER), (10, KILOMETER)]);
         assert_eq!(dist_next(None, Some(100)), unhex("FF FF FF FF FF 01 FE"));
     }
 }

@@ -1,7 +1,7 @@
 //! Transport-independent iAP2 accessory session: link framing, acknowledgement, retransmission and
 //! the wireless CarPlay message flow. The same code runs over RFCOMM, the AirPlay iAP FIFOs and tests. Based on mofman's wcp (https://github.com/mofman/vw-rcd330-desay-b-version-air, GPL-3.0); modified for the RCD 330 Noname.
 use crate::proto::{self, AirPlayInfo, Ap, Extra};
-use crate::{nowplaying, routeinfo};
+use crate::{calls, nowplaying, routeinfo};
 use carplay_iap2_core::link::{self, Link};
 use carplay_iap2_core::message::{group_one, parse_rejected_param_ids};
 use std::collections::VecDeque;
@@ -81,16 +81,17 @@ struct Ask {
     /// the most the iPhone has not refused
     allowed: Extra,
     got: bool,
-    music: Music,
+    music: More,
+    calls: More,
     asked: u32,
     last: Option<Instant>,
     /// the first request's packet, until the iPhone acknowledges it
     seq: Option<u8>,
 }
 
-/// Asking for what the iPhone plays.
+/// Asking for what the iPhone plays, and for its calls.
 #[derive(Default)]
-struct Music {
+struct More {
     got: bool,
     asked: u32,
     last: Option<Instant>,
@@ -98,7 +99,7 @@ struct Music {
 
 impl Default for Ask {
     fn default() -> Ask {
-        Ask { offered: Extra::None, allowed: Extra::Music, got: false, music: Music::default(), asked: 0, last: None, seq: None }
+        Ask { offered: Extra::None, allowed: Extra::Calls, got: false, music: More::default(), calls: More::default(), asked: 0, last: None, seq: None }
     }
 }
 
@@ -253,14 +254,16 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
         self.send_msg(proto::ID_INFO, &b)
     }
 
-    /// The identification with more in it was rejected. With music: again with the directions only. With those: again
-    /// without them, and the test stops itself.
+    /// The identification with more in it was rejected: again without the calls, then without the music, then without
+    /// the directions, and the test stops itself.
     fn extra_rejected(&mut self, rejected: Vec<u16>) -> io::Result<()> {
-        if let Some(a) = self.ask.as_mut().filter(|a| a.offered == Extra::Music) {
-            a.allowed = Extra::Guidance;
-            self.stage(&format!("identification with music rejected ({rejected:?}): again with the directions only"));
+        if let Some(a) = self.ask.as_mut().filter(|a| a.offered > Extra::Guidance) {
+            let with = a.offered;
+            let less = if with == Extra::Calls { Extra::Music } else { Extra::Guidance };
+            a.allowed = less;
+            self.stage(&format!("identification with {with:?} rejected ({rejected:?}): again with {less:?}"));
             let ex = self.excluded.clone();
-            return self.identify(Extra::Guidance, &ex);
+            return self.identify(less, &ex);
         }
         self.note(&format!("identification with guidance rejected ({rejected:?}): again without it"));
         routeinfo::give_up(&format!("the iPhone rejected the identification with guidance, parameters {rejected:?}"));
@@ -290,18 +293,29 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
         self.t.send(&pkt)
     }
 
-    /// 0x5000, only once the directions were asked for.
-    fn ask_music(&mut self) -> io::Result<()> {
-        let Some(a) = self.ask.as_mut().filter(|a| a.offered == Extra::Music && (a.asked > 0 || a.got) && !a.music.got) else { return Ok(()) };
-        let m = &mut a.music;
-        if m.last.get_or_insert_with(Instant::now).elapsed() < ask_gap(m.asked) {
-            return Ok(());
+    /// 0x5000 and 0x4154, only once the directions were asked for.
+    fn ask_more(&mut self) -> io::Result<()> {
+        let Some(a) = self.ask.as_mut().filter(|a| a.asked > 0 || a.got) else { return Ok(()) };
+        let mut due = Vec::new();
+        for (from, m, id, body) in [
+            (Extra::Music, &mut a.music, nowplaying::START, proto::start_playing()),
+            (Extra::Calls, &mut a.calls, calls::START, proto::start_calls()),
+        ] {
+            if a.offered < from || m.got || m.last.get_or_insert_with(Instant::now).elapsed() < ask_gap(m.asked) {
+                continue;
+            }
+            m.last = Some(Instant::now());
+            m.asked += 1;
+            due.push((id, body, m.asked));
         }
-        m.last = Some(Instant::now());
-        m.asked += 1;
-        let pkt = self.link.build_msg(CONTROL_SESSION, nowplaying::START, &proto::start_playing());
-        routeinfo::note(&format!("0x5000 sent (no. {})", m.asked));
-        self.t.send(&pkt)
+        for (id, body, n) in due {
+            let pkt = self.link.build_msg(CONTROL_SESSION, id, &body);
+            if n <= 5 {
+                routeinfo::note(&format!("0x{id:04X} sent (no. {n})"));
+            }
+            self.t.send(&pkt)?;
+        }
+        Ok(())
     }
 
     /// True once the access point's settings are known; the first time, they are logged.
@@ -413,6 +427,13 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
             }
             self.identified = true;
             nowplaying::message(body);
+            return Ok(true);
+        }
+        if let (Some(a), calls::UPDATE) = (&mut self.ask, id) {
+            if !std::mem::replace(&mut a.calls.got, true) {
+                routeinfo::note(&format!("first 0x4155, after {} requests", a.calls.asked));
+            }
+            calls::message(body);
             return Ok(true);
         }
         self.note(&format!("rx 0x{id:04X} ({} bytes)", body.len()));
@@ -579,6 +600,7 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
         if let Some(a) = &self.ask {
             routeinfo::ended(a.asked);
             nowplaying::ended();
+            calls::ended();
         }
         r
     }
@@ -619,7 +641,7 @@ impl<'a, T: Transport, P: Platform> Session<'a, T, P> {
             }
             self.release_held()?;
             self.ask_guidance()?;
-            self.ask_music()?;
+            self.ask_more()?;
         }
         Ok(())
     }
@@ -807,18 +829,21 @@ mod tests {
         let (mut ph, t, stop) = connect_as(cfg(), true);
         ph.send(START_ID, &[]);
         let (id, with) = ph.msg();
-        assert_eq!((id, &with), (ID_INFO, &identification_with(Extra::Music, &cfg().name, cfg().bt_mac, &[])));
+        assert_eq!((id, &with), (ID_INFO, &identification_with(Extra::Calls, &cfg().name, cfg().bt_mac, &[])));
         ph.send(ID_ACCEPTED, &[]);
         ph.send(CP_AVAILABLE, &[]);
         assert_eq!(ph.msg().0, CP_START);
         assert_eq!(ph.msg(), (routeinfo::START, start_guidance()));
         assert_eq!(ph.msg(), (nowplaying::START, start_playing()));
+        assert_eq!(ph.msg(), (calls::START, start_calls()));
         stop.store(true, Ordering::Relaxed);
         t.join().unwrap();
 
         let (mut ph, t, stop) = connect_as(cfg(), true);
         ph.send(START_ID, &[]);
         assert_eq!(ph.msg().0, ID_INFO);
+        ph.send(ID_REJECTED, &[0, 4, 0, 6, 0, 4, 0, 7]);
+        assert_eq!(ph.msg(), (ID_INFO, identification_with(Extra::Music, &cfg().name, cfg().bt_mac, &[])), "the song survives");
         ph.send(ID_REJECTED, &[0, 4, 0, 6, 0, 4, 0, 7]);
         assert_eq!(ph.msg(), (ID_INFO, identification_with(Extra::Guidance, &cfg().name, cfg().bt_mac, &[])), "the directions survive");
         ph.send(ID_REJECTED, &[0, 4, 0, 30]);

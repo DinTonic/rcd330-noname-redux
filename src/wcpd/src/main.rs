@@ -32,6 +32,7 @@ mod power;
 mod probe;
 mod proto;
 mod nowplaying;
+mod calls;
 mod routeinfo;
 mod session;
 mod sigdiag;

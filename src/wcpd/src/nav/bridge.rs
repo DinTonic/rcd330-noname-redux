@@ -29,6 +29,8 @@ const FULL: u8 = 3;
 const NOT_YET: u8 = 4;
 const LOST: u8 = 7;
 const CAR_OFF: u8 = 8;
+/// In the answer's flags.
+const PAGE_OURS: u8 = 1;
 
 /// Bridges without a version count lost requests of the cluster as drops of ours.
 const VERSION_MIN: u8 = 1;
@@ -112,6 +114,12 @@ struct Audio {
     text_at: Duration,
     any_at: Duration,
     not_before: Duration,
+    /// a call over the radio's own Bluetooth: the page shows the caller, hands off
+    call: bool,
+    /// VW's server overwrote our values
+    stale: bool,
+    /// the chip lost the page: tell it to stop before the next take
+    clear: bool,
 }
 
 pub struct Bridge {
@@ -128,6 +136,8 @@ pub struct Bridge {
     drops: u32,
     drop_at: Duration,
     rearmed: bool,
+    /// the chip restarted: tell it to stop before the next arm
+    clear: bool,
     last: bool, // Off after the disarm
     second: u64,
     in_second: u32,
@@ -159,6 +169,7 @@ impl Bridge {
             drops: 0,
             drop_at: Duration::ZERO,
             rearmed: false,
+            clear: false,
             last: false,
             second: 0,
             in_second: 0,
@@ -211,6 +222,18 @@ impl Bridge {
         self.audio.want = p.filter(|_| !self.last && !self.audio.failed).cloned();
     }
 
+    /// VW's own call message. It reaches the chip and us together: the chip gets a moment before our values return.
+    pub fn call(&mut self, on: bool, now: Duration) {
+        let a = &mut self.audio;
+        if a.call != on {
+            self.log.push(format!("a call over the radio's Bluetooth {}", if on { "begins: the page is the caller's" } else { "ended" }));
+        }
+        (a.call, a.stale, a.not_before) = (on, true, now + LATER);
+    }
+    pub fn in_call(&self) -> bool {
+        self.audio.call
+    }
+
     /// Off for good: idle values if there is time, then the disarm.
     pub fn quit(&mut self, now: Duration) {
         if self.last {
@@ -259,6 +282,7 @@ impl Bridge {
         self.log.push(format!("{why}: arming once more"));
         self.flight = None;
         self.state = if self.last { State::Off } else { State::Arming };
+        self.clear = true;
     }
 
     fn command(&mut self, cmd: u8, frames: &[Vec<u8>], now: Duration) -> Option<Vec<u8>> {
@@ -308,20 +332,37 @@ impl Bridge {
         if self.version < VERSION_AUDIO {
             return None;
         }
+        if self.audio.call {
+            // only a sign of life, or the chip gives the page back in the middle of the call
+            if self.audio.there.is_none() || now < self.audio.any_at + BASICS {
+                return None;
+            }
+            self.audio.any_at = now;
+            return self.start(STATUS, &[], 0, now);
+        }
         let Some(want) = self.audio.want.clone() else {
             return if self.audio.there.is_some() { self.start(DISARM, &[AUDIO], 0, now) } else { None };
         };
         let a = &mut self.audio;
         match &a.there {
+            None if now >= a.not_before && std::mem::take(&mut a.clear) => self.start(DISARM, &[AUDIO], 0, now),
             None if now >= a.not_before => {
-                (a.there, a.taken_at, a.text_at, a.any_at) = (Some(want.clone()), now, now, now);
+                (a.there, a.taken_at, a.text_at, a.any_at, a.stale) = (Some(want.clone()), now, now, now, false);
                 self.start(TAKE, &want.start(), 0, now)
             }
             None => None,
+            Some(_) if a.stale => {
+                if now < a.not_before {
+                    return None;
+                }
+                (a.there, a.text_at, a.any_at, a.stale) = (Some(want.clone()), now, now, false);
+                self.start(SET, &want.values(), 0, now)
+            }
             Some(t) => {
-                let new = t.lines != want.lines;
+                let other = t.source != want.source;
+                let new = other || t.lines != want.lines || t.label != want.label;
                 let again = if now < a.taken_at + EARLY { TEXT_EARLY } else { TEXT_AGAIN };
-                let text = now >= a.text_at + if new { TEXT_GAP } else { again };
+                let text = other || now >= a.text_at + if new { TEXT_GAP } else { again };
                 if !text && t.paused == want.paused && now < a.any_at + BASICS {
                     return None;
                 }
@@ -330,7 +371,7 @@ impl Bridge {
                     (a.there, a.text_at) = (Some(want.clone()), now);
                     want.values()
                 } else {
-                    a.there = Some(Page { lines: t.lines.clone(), paused: want.paused });
+                    a.there = Some(Page { paused: want.paused, ..t.clone() });
                     want.basics()
                 };
                 self.start(SET, &args, 0, now)
@@ -344,7 +385,7 @@ impl Bridge {
             OK if cmd == TAKE => self.log.push("the audio page is ours".into()),
             OK => {}
             // VW's server starts a little later; ignition off or a restart gives the page back to it
-            NOT_YET | LOST | CAR_OFF | ASLEEP => (a.there, a.not_before) = (None, now + LATER),
+            NOT_YET | LOST | CAR_OFF | ASLEEP => (a.there, a.not_before, a.clear) = (None, now + LATER, result == LOST),
             r => {
                 self.log.push(format!("audio page off: the chip refused command {cmd} with result {r}"));
                 (a.failed, a.want) = (true, None);
@@ -362,6 +403,7 @@ impl Bridge {
                 self.state = State::Arming;
                 self.command(ARM, &[], now)
             }
+            State::Arming if std::mem::take(&mut self.clear) => self.start(DISARM, &[NAV], 0, now),
             State::Arming => self.command(ARM, &[], now),
             State::Disarming => self.start(DISARM, &[if self.last { BOTH } else { NAV }], 0, now),
             State::Ending(until) if now >= until || (self.last && self.nav.settled() && now >= self.free_at + FRAME * 2) => {
@@ -393,6 +435,12 @@ impl Bridge {
         let tick = u32::from_le_bytes([p[6], p[7], p[8], p[9]]);
         let dropped = u16::from_le_bytes([p[12], p[13]]);
         match (cmd, result) {
+            // a sign of life during a call
+            (STATUS, _) if self.state != State::Probing => {
+                if p.get(17).is_some_and(|f| f & PAGE_OURS == 0) {
+                    self.audio.there = None;
+                }
+            }
             (STATUS, _) if p.get(16).is_none_or(|v| *v < VERSION_MIN) => {
                 self.found = true;
                 self.give_up("the chip's bridge is too old".into(), false);
@@ -415,7 +463,11 @@ impl Bridge {
                 if lost > 0 {
                     self.log.push(format!("the chip lost {lost} requests of the cluster"));
                 }
-                self.state = if self.last { State::Off } else { State::Idle };
+                self.state = match self.state {
+                    _ if self.last => State::Off,
+                    State::Arming => State::Arming,
+                    _ => State::Idle,
+                };
             }
             (_, LOCKED) => self.chip_gone("the chip's bridge is locked after crashes".into()),
             (TAKE | SET, r) => self.audio_answer(cmd, r, now),
@@ -556,7 +608,7 @@ pub(super) mod fake {
             a.extend(self.dropped.to_le_bytes());
             if !self.old {
                 a.extend(self.lost.to_le_bytes());
-                a.extend([if self.v1 { 1 } else { VERSION_AUDIO }, 0]);
+                a.extend([if self.v1 { 1 } else { VERSION_AUDIO }, self.page.is_some() as u8]);
             }
             out.insert(0, a);
             out
@@ -606,7 +658,7 @@ mod tests {
     }
 
     fn song(s: &str, paused: bool) -> Page {
-        Page { lines: [s.into(), "Artist".into(), "Album".into()], paused }
+        Page { paused, ..Page::new("CarPlay", [s.into(), "Artist".into(), "Album".into()]) }
     }
 
     #[test]
@@ -626,6 +678,42 @@ mod tests {
         b.quit(Duration::from_millis(10_500));
         run(&mut b, &mut c, 10_500, 11_000, |_, _| {});
         assert!(b.ended_well() && c.page.is_none());
+    }
+
+    #[test]
+    fn a_call_keeps_the_page_and_the_song_returns() {
+        let ms = Duration::from_millis;
+        let (mut b, mut c) = (Bridge::new(), Chip::default());
+        let (one, two) = (song("One", false), song("Two", false));
+        run(&mut b, &mut c, 0, 1000, |b, _| b.play(Some(&one)));
+        b.call(true, ms(1000));
+        c.commands.clear();
+        run(&mut b, &mut c, 1000, 10_000, |b, _| b.play(Some(&two)));
+        run(&mut b, &mut c, 10_000, 20_000, |b, _| b.play(None));
+        assert!(c.commands.len() >= 9 && c.commands.iter().all(|x| *x == STATUS), "{:?}", c.commands);
+        b.call(false, ms(20_000));
+        c.commands.clear();
+        run(&mut b, &mut c, 20_000, 20_900, |b, _| b.play(Some(&two)));
+        assert!(c.commands.is_empty(), "the chip first");
+        run(&mut b, &mut c, 20_900, 21_200, |b, _| b.play(Some(&two)));
+        assert!(c.commands == [SET] && c.page == Some(two.values()));
+        // a call before the page is ours: it is not taken until the end
+        let (mut b, mut c) = (Bridge::new(), Chip::default());
+        b.call(true, ms(0));
+        run(&mut b, &mut c, 0, 5000, |b, _| b.play(Some(&one)));
+        assert_eq!(c.commands, [STATUS]);
+        b.call(false, ms(5000));
+        run(&mut b, &mut c, 5000, 6500, |b, _| b.play(Some(&one)));
+        assert!(c.page.is_some());
+    }
+
+    #[test]
+    fn a_call_does_not_stop_navigation() {
+        let (mut b, mut c) = started();
+        b.call(true, Duration::from_secs(2));
+        c.frames.clear();
+        run(&mut b, &mut c, 2000, 4000, |b, t| b.show(&turn(LEFT), t));
+        assert!(has(&c, "C0 40 00 00") && b.state == State::On);
     }
 
     #[test]
@@ -749,6 +837,7 @@ mod tests {
         c.frames.clear();
         run(&mut b, &mut c, 2000, 5000, |b, t| b.show(&turn(RIGHT), t));
         assert!(c.armed && has(&c, "0C 82 03 00 32 00 03 00") && has(&c, "C0 C0 00 00"));
+        assert!(c.commands.windows(2).any(|w| w == [DISARM, ARM]), "a clean start");
         c.tick = 0;
         run(&mut b, &mut c, 5000, 8000, |b, t| b.show(&turn(RIGHT), t));
         assert!(b.off());

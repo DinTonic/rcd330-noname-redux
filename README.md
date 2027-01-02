@@ -194,7 +194,7 @@ CarPlay, the native screen and the settings page are on. The cards are the ways 
 | `wcp-nativeui-off` (or `wcp-stockhmi`) | The radio's own screen program back from the next start (a flash of the same build keeps it off) |
 | `wcp-settingspage-off` / `wcp-settingspage` | The settings page off / on from the next start |
 | `wcp-resetsettings` | The settings page's values back to the defaults (phones and the Wi-Fi password are kept) |
-| `wcp-rescue` | The next start (two knobs) runs the radio's updater from the USB stick, without the screen program |
+| `wcp-rescue` | The radio restarts by itself and runs its updater from the USB stick, without the screen program |
 
 Any SD card left in the radio also gets the full logs of every start (`wcp-logs/`). Files of test builds before 1.0.0
 (for example `wcp-normal`, `wcp-test`, `wcp-nativeui`) are ignored.

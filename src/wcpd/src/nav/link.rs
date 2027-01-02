@@ -8,8 +8,9 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-/// Messages from the chip.
+/// Messages from the chip, and to it: VW's own say when a call over the radio's Bluetooth begins and ends.
 const GROUP: &str = "188";
+const TO_CHIP: &str = "143";
 /// The helper itself tries for 10 s to reach the message bus.
 const READY_MAX: Duration = Duration::from_secs(12);
 const LINES_MAX: usize = 256;
@@ -20,26 +21,34 @@ pub struct Link {
     lines: Receiver<String>,
 }
 
+#[derive(Debug, PartialEq)]
 pub enum Event {
     Payload(Vec<u8>),
+    Call(bool),
     Nothing,
     Closed,
 }
 
-/// `msg 188 0 <len> <hex> ...`
-fn parse(line: &str) -> Option<Vec<u8>> {
+/// `msg 188 0 <len> <hex> ...` from the bridge, `msg 143 36 <len> 6f <x> <state> ...` from VW's phone part.
+fn parse(line: &str) -> Option<Event> {
     let mut w = line.split_whitespace();
-    if (w.next()?, w.next()?, w.next()?) != ("msg", GROUP, "0") {
-        return None;
-    }
+    let from = (w.next()?, w.next()?, w.next()?);
     w.next()?;
-    w.map(|h| u8::from_str_radix(h, 16).ok()).collect()
+    let bytes = || w.map(|h| u8::from_str_radix(h, 16).ok()).collect::<Option<Vec<u8>>>();
+    match from {
+        ("msg", GROUP, "0") => bytes().map(Event::Payload),
+        ("msg", TO_CHIP, "36") => match bytes()?[..] {
+            [0x6F, _, state, ..] => Some(Event::Call((1..=6).contains(&state))),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 impl Link {
     pub fn open(helper: &str) -> Result<Link, String> {
         // its own process group: a Ctrl-C ends us first, and we still need it for the disarm
-        let mut child = Command::new(helper).arg(GROUP).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        let mut child = Command::new(helper).args([GROUP, TO_CHIP]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
             .process_group(0).spawn().map_err(|e| format!("cannot start {helper}: {e}"))?;
         let stdin = child.stdin.take();
         let (tx, lines) = sync_channel(LINES_MAX);
@@ -81,7 +90,7 @@ impl Link {
 
     pub fn wait(&self, max: Duration) -> Event {
         match self.lines.recv_timeout(max) {
-            Ok(l) => parse(&l).map_or(Event::Nothing, Event::Payload),
+            Ok(l) => parse(&l).unwrap_or(Event::Nothing),
             Err(RecvTimeoutError::Timeout) => Event::Nothing,
             Err(RecvTimeoutError::Disconnected) => Event::Closed,
         }
@@ -108,8 +117,10 @@ mod tests {
 
     #[test]
     fn only_the_chips_messages() {
-        assert_eq!(parse("msg 188 0 4 c7 5a 00 00"), Some(vec![0xC7, 0x5A, 0, 0]));
-        for l in ["msg 188 1 1 c7", "msg 18 0 1 c7", "sent 143 255 4 0", "msg 188 0 1 zz", ""] {
+        assert_eq!(parse("msg 188 0 4 c7 5a 00 00"), Some(Event::Payload(vec![0xC7, 0x5A, 0, 0])));
+        assert_eq!(parse("msg 143 36 4 6f 01 05 01"), Some(Event::Call(true)));
+        assert_eq!(parse("msg 143 36 4 6f 01 00 01"), Some(Event::Call(false)));
+        for l in ["msg 188 1 1 c7", "msg 18 0 1 c7", "sent 143 255 4 0", "msg 143 255 3 6f 01 05", "msg 143 36 1 6f", "msg 188 0 1 zz", ""] {
             assert_eq!(parse(l), None, "{l}");
         }
     }

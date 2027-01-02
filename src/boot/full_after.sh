@@ -545,10 +545,13 @@ for _lo in wcpui/listoff wcpui/list wcpui/ndiscoff wcpui/markoff wcpui/skip113of
 done
 # the settings files mirrored from a card (/pss2/wcp/opts) and the 20 MHz fallback mark (ap-narrow) start anew
 # with every flash: the first card look after it stores the card's files again (they count from the next start).
-if [ -d ${R}/pss2/wcp/opts ] && [ -n "$(ls -A ${R}/pss2/wcp/opts 2>/dev/null)" ]; then
-    say "the stored card settings (/pss2/wcp/opts) cleared by this install: $(ls ${R}/pss2/wcp/opts 2>/dev/null | tr '\n' ' ')(the card in the slot is read again at the first start)"
-    rm -f ${R}/pss2/wcp/opts/* 2>/dev/null; sync
-fi
+# The turn directions' word stays: without it the cluster is empty until a card is read.
+_oc=
+for _of in ${R}/pss2/wcp/opts/*; do
+    [ -f "$_of" ] && [ "${_of##*/}" != wcp-navtest.txt ] || continue
+    _oc="$_oc ${_of##*/}"; rm -f "$_of" 2>/dev/null
+done
+[ -z "$_oc" ] || { sync; say "the stored card settings (/pss2/wcp/opts) cleared by this install:$_oc (the card in the slot is read again at the first start)"; }
 [ ! -e ${R}/pss2/wcp/ap-narrow ] || { rm -f ${R}/pss2/wcp/ap-narrow; sync; say "the 20 MHz fallback mark (ap-narrow) cleared: the next start tries 80 MHz again"; }
 [ ! -e ${R}/pss2/wcp/ap-nocp ] || { rm -f ${R}/pss2/wcp/ap-nocp; sync; say "the CarPlay profile fallback mark (ap-nocp) cleared: the next start tries it again"; }
 # the settings page is ON by default: every install clears its off switch (card wcp-settingspage-off,

@@ -44,11 +44,13 @@ If the radio still shows no screen, the updater (which needs the screen program)
 1. Put the update you want (this project's package, or your plain VW 5624 update) alone on a FAT32 USB stick, in the
    radio, **with its file name unchanged**.
 2. Dongle out. Put an SD card with an empty file `wcp-rescue` in the radio.
-3. Restart with the two knobs and wait a minute: this project's start script arms the updater while the screen is
-   still black. Restart with the knobs again. That start runs the radio's updater from the USB stick by itself,
-   without the screen program, and installs the update with the radio's own screen program; the native screen stays
-   off after it. The card's file becomes `wcp-rescue.used`, and `wcp-rescue.txt` on the card says what happened
-   ("rescue armed" when it worked). It acts once.
+3. Wait up to two minutes: this project's start script arms the updater while the screen is still black, and the radio
+   restarts by itself (if the stick goes in later, then). If nothing happens, restart with the two knobs. That start
+   runs the radio's updater from the USB stick by itself, without the screen program, and installs the update with the
+   radio's own screen program; the native screen stays off after it. The card's file becomes `wcp-rescue.used`, and
+   `wcp-rescue.txt` on the card says what happened ("rescue armed" when it worked). It acts once. A card the radio
+   cannot write keeps its file and works once too; before using it again, start once with a card without the file.
+4. **Take the card out** when the update is done.
 
 This needs this project's files to be installed and its start lines to run. It has run in the emulator, never in the
 car.

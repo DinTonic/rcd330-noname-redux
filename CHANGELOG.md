@@ -25,14 +25,34 @@ are `X.Y.Z`; test builds from `develop` are `X.Y.Z-beta.N` and are not listed he
 
 ### Turn directions from the iPhone (test, off)
 
-- An optional directions test over Bluetooth or Wi-Fi, off by default. The code for the instrument cluster is included
-  but not used.
+- An optional directions test over Bluetooth or Wi-Fi, off by default.
 - `wcp-navtest.txt` on a settings card (`bluetooth` or `wifi`) asks the iPhone for its turn directions and logs what
-  comes in `wcp-nav.txt`, without road or place names; nothing is shown yet. It also times 20 echoes of the radio's CAN
+  comes in `wcp-nav.txt`, without road or place names. It also times 20 echoes of the radio's CAN
   chip. Without the file nothing changes. See `docs/switches-and-logs.md`.
 - The test starts by itself when the card goes in: no restart of the radio, wireless CarPlay restarts once.
 - `wcp-navdemo` on a card starts a made-up route on the instrument cluster (parked car only). It needs a changed program
   in the radio's CAN chip, which no package contains; without it the log only says so.
+- With that program in the chip, the test also shows the iPhone's route (arrow, distance, street) and CarPlay's song
+  (title, artist, album) on the instrument cluster. A call over the radio's own Bluetooth keeps the audio page; the song
+  comes back after it. Three starts in a row that end soon after the first command to the chip: no more commands until
+  another build is installed or the test ends. Seen working in one car.
+- The arrow shows the junction's other roads and how sharp the turn is, and a bar runs down over the last 300 m. The
+  street the car is on goes to the cluster too. The last stretch counts down to the destination and shows its name, a
+  short step back of the phone inside a junction no longer flips the arrow, and "arrived" goes after 15 seconds.
+- New directions reach the cluster within about 0.1 s instead of up to 0.5 s, and a new arrow goes out before the street
+  names.
+- The distance to the turn counts down in steps of 10 m instead of the iPhone's 50.
+- The cluster gets the arrival time in place of the minutes left, when the iPhone gives one.
+- The audio page names the app that plays instead of always "CarPlay", and shows who calls during CarPlay. An iPhone
+  that refuses the request for calls keeps song and directions.
+- Without CarPlay's music the audio page shows what the radio itself plays: the FM or AM station, or the song over
+  Bluetooth, from USB or SD.
+- An install keeps `wcp-navtest.txt`'s setting: the cluster works from the first start after it, without the card.
+
+### Recovery
+
+- `wcp-rescue`: the radio now restarts by itself once the updater is armed and the USB stick is there, no knobs; the
+  stick may also go in later. It works from a card the radio cannot write, once per card. See `docs/recovery.md`.
 
 ### Settings page
 

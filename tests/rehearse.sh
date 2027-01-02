@@ -410,7 +410,7 @@ newboot x4; rm -f $ST/last-boot; mkdir -p $W/ra/proc/4711; printf '/bin/sh\000/o
 check "another run.sh alive (/proc): nothing" '[ ! -f $W/stub-calls ] && [ -z "$(ls -A $W/ra/tmp)" ]'
 rm -f $W/ra/proc/sys/kernel/random/boot_id; rm -rf $W/ra/tmp/*; rm -f $W/stub-calls; rs
 check "no boot id: the watcher does not start" '[ ! -f $W/stub-calls ] && [ -z "$(ls -A $W/ra/tmp)" ]'
-check "run.sh never restarts the radio (no reboot outside comments)" '! grep -v "^ *#" $W/ra/opt/wcp/run.sh | grep -qw reboot'
+check "run.sh restarts the radio only for wcp-rescue (two places)" '[ "$(grep -v "^ *#" $W/ra/opt/wcp/run.sh | grep -cw reboot)" = 2 ]'
 : > $W/no-remount; newboot b8; rs; rm -f $W/no-remount
 check "root file system cannot be made writable: bound all the same (the bind is before the window), no history written, no restart" '! grep -q reboot $W/stub-calls && grep -q "^on" $W/wcpbind-calls && ! grep -q "^b8 " $HI 2>/dev/null'
 : > $W/ro-stuck; newboot b9; rs; rm -f $W/ro-stuck; sed -i 's#^\(ubi0:rootfs / ubifs \)rw#\1ro#' $W/ra/proc/mounts
@@ -785,13 +785,22 @@ hmprep; rm -rf "${U:?}"/*   # (the rescue starts: a fresh native state, no dongl
 # wcp-rescue: VW's updater armed for the next start as the Setup menu does it; once; nothing else written
 rsprep() { rm -f $W/ra/card/wcp-rescue* $W/ra/sysupdate/flag.ini $UIP/rescued; : > $UIP/nativeui; mkdir -p $W/ra/sysupdate/mntPoint; rm -f $W/ra/sysupdate/mntPoint/*.tar; printf '[Package]\r\nCURRENT_LANG=0\r\nPACK_NAME=old.tar\r\nPACK_STATUS=OK\r\n[Version]\r\nBT_VER=C210\r\nBAP_VER=V2.25.337.12\r\n' > $W/ra/sysupdate/update_info.ini; }
 rsprep; mkdir -p $W/ra/race/mount/base/9_1; : > $W/ra/race/mount/base/9_1/std_plus_pss-6.5inch_${V}_VW_PQ_ROW_TEST.tar; cp $W/ra/proc/mounts $W/mounts.keep
-echo "/dev/sda1 /race/mount/base/9_1 vfat rw,relatime 0 0" >> $W/ra/proc/mounts; : > $W/ra/card/wcp-rescue; nmb a5c1; rs2; cp $W/mounts.keep $W/ra/proc/mounts; rm -rf $W/ra/race   # (the stick found through /proc/mounts, where the radio mounts media)
+echo "/dev/sda1 /race/mount/base/9_1 vfat rw,relatime 0 0" >> $W/ra/proc/mounts; : > $W/ra/card/wcp-rescue; nmb a5c1; rm -f $W/stub-calls; rs2; cp $W/mounts.keep $W/ra/proc/mounts; rm -rf $W/ra/race   # (the stick found through /proc/mounts, where the radio mounts media)
 check "wcp-rescue: flag.ini = FLAG_UPDATE_HOST, the card file renamed .used, native off + rescued mark" '[ "$(cat $W/ra/sysupdate/flag.ini)" = FLAG_UPDATE_HOST ] && [ -f $W/ra/card/wcp-rescue.used ] && [ ! -e $W/ra/card/wcp-rescue ] && [ ! -e $UIP/nativeui ] && [ -f $UIP/rescued ] && grep -q "^patch=[0-9a-f]\{64\} rescue card used" $UIP/rescued'
 check "... update_info.ini as the Setup menu writes it (the stick's package name, NEW, the radio's own BT/BAP versions, LF)" '[ "$(cat $W/ra/sysupdate/update_info.ini)" = "$(printf "[Package]\nCURRENT_LANG=0\nPACK_NAME=std_plus_pss-6.5inch_${V}_VW_PQ_ROW_TEST.tar\nPACK_STATUS=NEW\n[Version]\nBT_VER=C210\nBAP_VER=V2.25.337.12")" ] || { od -c $W/ra/sysupdate/update_info.ini | head -20; false; }'
-check "... said on the card (wcp-status.txt, wcp-rescue.txt) and in the summary" 'grep -q "rescue armed: restart with the knobs; the radio starts the VW updater with the USB stick, no screen program needed" $W/ra/card/wcp-status.txt && grep -q "^a5c1 up=[0-9.]* rescue armed" $NS && grep -q "rescue armed" $W/ra/card/wcp-rescue.txt || { tail -n 3 $NS; cat $W/ra/card/wcp-rescue.txt; false; }'
+check "... said on the card (wcp-status.txt, wcp-rescue.txt) and in the summary" 'grep -q "rescue armed: the radio restarts by itself now; it starts the VW updater with the USB stick, no screen program needed" $W/ra/card/wcp-status.txt && grep -q "^a5c1 up=[0-9.]* rescue armed" $NS && grep -q "rescue armed" $W/ra/card/wcp-rescue.txt || { tail -n 3 $NS; cat $W/ra/card/wcp-rescue.txt; false; }'
+check "... then one restart" '[ "$(grep -c reboot $W/stub-calls)" = 1 ]'
 check "... written in a write window (root read-only again), no temporary file left" '[ ! -e $W/ra/sysupdate/flag.ini.new ] && [ ! -e $W/ra/sysupdate/update_info.ini.new ] && rootro'
-rsprep; printf '[Package]\nCURRENT_LANG=0\nPACK_NAME=old.tar\nPACK_STATUS=OK\n' > $W/ra/sysupdate/update_info.ini; : > $W/ra/card/wcp-rescue; nmb a5c2; rs2
+rsprep; printf '[Package]\nCURRENT_LANG=0\nPACK_NAME=old.tar\nPACK_STATUS=OK\n' > $W/ra/sysupdate/update_info.ini; : > $W/ra/card/wcp-rescue; nmb a5c2; rm -f $W/stub-calls; rs2
+check "wcp-rescue without a stick: no restart yet" '! grep -qs reboot $W/stub-calls'
 check "wcp-rescue with no package on a stick: the standard WCPFULL name, the text says the WCPFULL stick (name unchanged); no BT/BAP lines when the radio's file has none" 'grep -q "^PACK_NAME=$NAME$" $W/ra/sysupdate/update_info.ini && ! grep -q "_VER=" $W/ra/sysupdate/update_info.ini && grep -q "the rescue expects the WCPFULL stick, file name unchanged" $W/ra/card/wcp-status.txt'
+# a card that cannot be written (the rename refused): still once, remembered until a card without the file
+printf '#!/bin/sh\ncase "$1" in */card/wcp-rescue) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v mv)" > $W/stubs2/mv; chmod 755 $W/stubs2/mv
+rsprep; : > $W/ra/sysupdate/mntPoint/std_plus_pss-6.5inch_${V}_VW_PQ_ROW_TEST.tar; : > $W/ra/card/wcp-rescue; nmb a5c4; rm -f $W/stub-calls; rs2
+check "wcp-rescue on a locked card: armed, remembered, one restart" '[ "$(cat $W/ra/sysupdate/flag.ini)" = FLAG_UPDATE_HOST ] && [ -f $W/ra/card/wcp-rescue ] && [ -s $UIP/rescue-card ] && [ "$(grep -c reboot $W/stub-calls)" = 1 ]'
+rm -f $W/ra/sysupdate/flag.ini $W/stub-calls; nmb a5c5; rs2
+check "... the same card at the next start: nothing again" '[ ! -e $W/ra/sysupdate/flag.ini ] && ! grep -qs reboot $W/stub-calls'
+rm -f $W/stubs2/mv
 rsprep; nmb a5c3; rs2
 check "no wcp-rescue (or a .used one): flag.ini not written" '[ ! -e $W/ra/sysupdate/flag.ini ]'
 rm -f $W/ra/sysupdate/flag.ini $W/ra/card/wcp-rescue*; rm -rf $W/ra/sysupdate
@@ -1047,11 +1056,11 @@ check "... the radio's shell accepts the new launch.sh (sh -n, this shell)" 'env
 a=$(sum $W/w1/opt/launch.sh)
 aoseed $W/w1; wi8 $W/w1
 check "WCPFULL over a radio with the add-on's files (libraries, check.sh, its markers): all removed, said with each name; the same launch.sh" '(aogone $W/w1) && grep -q "the old screen add-on.s files removed: /opt/wcpui/libwcpui.so /opt/wcpui/libwcpui-hmi.so /opt/wcpui/check.sh /pss2/wcpui/enabled" $W/w1.out && [ "$(sum $W/w1/opt/launch.sh)" = "$a" ] && notmp $W/w1'
-: > $W/w1/pss2/wcpui/nativehmi; : > $W/w1/pss2/wcpui/list; : > $W/w1/pss2/wcpui/listoff; mkdir -p $W/w1/pss2/wcp/opts; echo x > $W/w1/pss2/wcp/oldname; echo "AB12 serial" > $W/w1/pss2/wcp/car-code; echo x > $W/w1/pss2/wcp/bjstock; echo ch44 > $W/w1/pss2/wcp/opts/wcp-ap.txt; : > $W/w1/pss2/wcp/ap-narrow; : > $W/w1/pss2/wcpui/markoff; : > $W/w1/pss2/wcpui/vwkbdoff; wi8 $W/w1
+: > $W/w1/pss2/wcpui/nativehmi; : > $W/w1/pss2/wcpui/list; : > $W/w1/pss2/wcpui/listoff; mkdir -p $W/w1/pss2/wcp/opts; echo x > $W/w1/pss2/wcp/oldname; echo "AB12 serial" > $W/w1/pss2/wcp/car-code; echo x > $W/w1/pss2/wcp/bjstock; echo ch44 > $W/w1/pss2/wcp/opts/wcp-ap.txt; echo wifi > $W/w1/pss2/wcp/opts/wcp-navtest.txt; : > $W/w1/pss2/wcp/ap-narrow; : > $W/w1/pss2/wcpui/markoff; : > $W/w1/pss2/wcpui/vwkbdoff; wi8 $W/w1
 rm -f $W/w1/pss2/wcp/oldname $W/w1/pss2/wcp/car-code
 check "WCPFULL with native on by default but no /opt/hmi of VW's (this test root has none): the flash job refuses, nativeui removed, the reason in the log" '[ ! -e $W/w1/pss2/wcpui/nativeui ] && [ ! -e $W/w1/opt/wcpui/hmi.rec ] && grep -q "native screen ON at this install (the default)" $W/w1.out && grep -q "native screen: VW.s /opt/hmi NOT changed (stays VW.s file): apply: /o" $W/w1.out'
 check "... what removed switches left (/pss2/wcpui/list, listoff, markoff, /pss2/wcp/bjstock) removed, the off switch vwkbdoff cleared, each said" '[ ! -e $W/w1/pss2/wcpui/list ] && [ ! -e $W/w1/pss2/wcpui/listoff ] && [ ! -e $W/w1/pss2/wcpui/markoff ] && [ ! -e $W/w1/pss2/wcp/bjstock ] && [ ! -e $W/w1/pss2/wcpui/vwkbdoff ] && grep -q "cleared by this install: /pss2/wcpui/listoff (a removed switch: the default always)" $W/w1.out && grep -q "cleared by this install: /pss2/wcpui/vwkbdoff (an off switch: on again" $W/w1.out'
-check "... the stored card settings (/pss2/wcp/opts: the stale ch44) and the 20 MHz mark (ap-narrow) cleared, said" '[ -d $W/w1/pss2/wcp/opts ] && [ -z "$(ls -A $W/w1/pss2/wcp/opts)" ] && [ ! -e $W/w1/pss2/wcp/ap-narrow ] && grep -q "stored card settings (/pss2/wcp/opts) cleared by this install: wcp-ap.txt" $W/w1.out && grep -q "20 MHz fallback mark (ap-narrow) cleared" $W/w1.out'
+check "... the stored card settings (/pss2/wcp/opts: the stale ch44) and the 20 MHz mark (ap-narrow) cleared, the directions' word kept, said" '[ "$(ls -A $W/w1/pss2/wcp/opts)" = wcp-navtest.txt ] && [ ! -e $W/w1/pss2/wcp/ap-narrow ] && grep -q "stored card settings (/pss2/wcp/opts) cleared by this install: wcp-ap.txt" $W/w1.out && grep -q "20 MHz fallback mark (ap-narrow) cleared" $W/w1.out'
 rm -f $W/w1/pss2/wcpui/nativehmi
 run $W/w1 $W/installF.sh > $W/w1.out 2>&1
 check "the after-script run twice without the updater's launch.sh: the same launch.sh (the older start line taken out before the wireless steps), launch.sh.orig still the update file's" '[ "$(sum $W/w1/opt/launch.sh)" = "$a" ] && cmp -s $W/w1/opt/wcp/launch.sh.orig $W/launch.orig'

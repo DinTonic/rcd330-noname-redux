@@ -340,22 +340,49 @@ hmicardfiles() {
 # hal_init, vgw and sysupdate (rcS): no launch.sh, no hmi; the updater installs from the stick. Acts once (renamed .used
 # first). Also turns the native screen off (/pss2/wcpui/nativeui removed) and leaves /pss2/wcpui/rescued
 # ("patch=<SHA-256 of the installed hmi.patch> ..."): an install of the same build keeps VW's hmi; a WCPFULL with
-# another hmi.patch clears it. Never restarts the radio, writes nothing else.
+# another hmi.patch clears it. With the package on a stick the radio then restarts by itself (the knobs may be dead); no
+# stick yet: as soon as one is in (rescuewait). A card that cannot be written acts once too: RSD remembers it until a
+# card without the file is seen.
+RSD=$UI/rescue-card
+RSWAIT=
 RESCUE_PACK=std_plus_pss-6.5inch_5624_VW_PQ_ROW_WCPFULL.tar
+# the update file on a USB stick ($1: the card's mount point, not looked at): _rp
+rescuestick() {
+    _rds=; while read -r _rdv _rmp _rt _rr; do
+        case "$_rt" in vfat|msdos|exfat|fuseblk) [ "$_rmp" = "$1" ] || _rds="$_rds ${R}$_rmp" ;; esac
+    done < ${R}/proc/mounts 2>/dev/null
+    _rp=; for _rd in $_rds ${R}/sysupdate/mntPoint ${R}/mnt/* ${R}/media/*; do
+        for _rf in "$_rd"/std_plus_pss-6.5inch*.tar "$_rd"/*/std_plus_pss-6.5inch*.tar; do
+            [ -f "$_rf" ] && { _rp=${_rf##*/}; return 0; }
+        done
+    done
+    return 1
+}
+# armed without a stick: one with an update file is in now
+rescuewait() {
+    [ -n "$RSWAIT" ] && rescuestick "$RSWAIT" || return 0
+    if [ "$_rp" != "$RESCUE_PACK" ]; then
+        wopen || return 0
+        while read -r _rl || [ -n "$_rl" ]; do
+            case "$_rl" in PACK_NAME=*) _rl="PACK_NAME=$_rp" ;; esac; echo "$_rl"
+        done < ${R}/sysupdate/update_info.ini > ${R}/sysupdate/update_info.ini.new 2>/dev/null && sync &&
+        mv ${R}/sysupdate/update_info.ini.new ${R}/sysupdate/update_info.ini
+        wclose
+        $B grep -q "^PACK_NAME=$_rp\$" ${R}/sysupdate/update_info.ini 2>/dev/null || return 0
+    fi
+    RSWAIT=
+    hist "rescue: the USB stick is in ($_rp): restart"
+    sync; reboot
+}
 rescuecardfiles() {
     _rcd=${R}$1
-    [ -f "$_rcd/wcp-rescue" ] || return 1
+    [ -f "$_rcd/wcp-rescue" ] || { [ ! -f $RSD ] || rm -f $RSD; return 1; }
+    [ "$(cat $RSD 2>/dev/null)" != "${1##*/}" ] || return 1
     case ",$2," in *,rw,*) ;; *) mount -o remount,rw "$1" 2>/dev/null ;; esac
-    _rm=
-    if mv "$_rcd/wcp-rescue" "$_rcd/wcp-rescue.used" 2>/dev/null && [ ! -e "$_rcd/wcp-rescue" ]; then
-        _rds=; while read -r _rdv _rmp _rt _rr; do
-            case "$_rt" in vfat|msdos|exfat|fuseblk) [ "$_rmp" = "$1" ] || _rds="$_rds ${R}$_rmp" ;; esac
-        done < ${R}/proc/mounts 2>/dev/null
-        _rp=; for _rd in $_rds ${R}/sysupdate/mntPoint ${R}/mnt/* ${R}/media/*; do
-            for _rf in "$_rd"/std_plus_pss-6.5inch*.tar "$_rd"/*/std_plus_pss-6.5inch*.tar; do
-                [ -f "$_rf" ] && { _rp=${_rf##*/}; break 2; }
-            done
-        done
+    _rm=; _rgo=; mkdir -p $UI 2>/dev/null
+    if { mv "$_rcd/wcp-rescue" "$_rcd/wcp-rescue.used" 2>/dev/null && [ ! -e "$_rcd/wcp-rescue" ]; } ||
+       { echo "${1##*/}" > $RSD.new && mv $RSD.new $RSD && sync && [ "$(cat $RSD)" = "${1##*/}" ]; } 2>/dev/null; then
+        rescuestick "$1"
         _rpn=${_rp:-$RESCUE_PACK}
         _rbt=; _rbap=
         [ -r ${R}/sysupdate/update_info.ini ] && while IFS= read -r _rl || [ -n "$_rl" ]; do
@@ -364,7 +391,7 @@ rescuecardfiles() {
         _rv=; [ -z "$_rbt" ] || _rv="${_rv}BT_VER=$_rbt
 "; [ -z "$_rbap" ] || _rv="${_rv}BAP_VER=$_rbap
 "
-        mkdir -p $UI 2>/dev/null; rm -f $UI/nativeui 2>/dev/null
+        rm -f $UI/nativeui 2>/dev/null
         echo "patch=$(psha) rescue card used (wcp-rescue, boot $ID8 up=$(upt))" > $UI/rescued.new 2>/dev/null && mv $UI/rescued.new $UI/rescued 2>/dev/null; sync
         if wopen; then
             mkdir -p ${R}/sysupdate 2>/dev/null
@@ -373,17 +400,18 @@ rescuecardfiles() {
             mv ${R}/sysupdate/update_info.ini.new ${R}/sysupdate/update_info.ini && sync &&
             mv ${R}/sysupdate/flag.ini.new ${R}/sysupdate/flag.ini && sync
             if [ "$(cat ${R}/sysupdate/flag.ini 2>/dev/null)" = FLAG_UPDATE_HOST ] && $B grep -q "^PACK_NAME=$_rpn\$" ${R}/sysupdate/update_info.ini 2>/dev/null; then
-                _rm="rescue armed: restart with the knobs; the radio starts the VW updater with the USB stick, no screen program needed (package $_rpn$([ -z "$_rp" ] && echo ': no update file found on a USB stick now: the rescue expects the WCPFULL stick, file name unchanged; put it in before the restart')). Native screen off (rescued: a reflash of this build keeps VW's hmi; a WCPFULL with another hmi.patch turns it on again)"
+                _rgo=1; _rm="rescue armed: $([ -n "$_rp" ] && echo "the radio restarts by itself now" || echo "the radio restarts by itself once the stick is in"); it starts the VW updater with the USB stick, no screen program needed (package $_rpn$([ -z "$_rp" ] && echo ': no update file found on a USB stick now: the rescue expects the WCPFULL stick, file name unchanged; put it in before the restart')). Native screen off (rescued: a reflash of this build keeps VW's hmi; a WCPFULL with another hmi.patch turns it on again)"
             else
                 rm -f ${R}/sysupdate/update_info.ini.new ${R}/sysupdate/flag.ini.new 2>/dev/null
                 _rm="rescue NOT armed: /sysupdate/flag.ini or update_info.ini could not be written"
             fi
             wclose || _rm="$_rm; warning: $WERR"
         else _rm="rescue NOT armed: $WERR"; fi
-    else _rm="wcp-rescue could not be renamed (card read-only or write-locked?): nothing changed"; fi
+    else _rm="wcp-rescue could be neither renamed on the card nor remembered in /pss2: nothing changed"; fi
     hist "$_rm"
     nmstat "$_rcd" "$ID8 up=$(upt): $_rm"
-    echo "$_rm" > "$_rcd/wcp-rescue.txt" 2>/dev/null; sync
+    { echo "$_rm" > "$_rcd/wcp-rescue.txt"; } 2>/dev/null; sync
+    if [ -n "$_rgo" ]; then if [ -n "$_rp" ]; then reboot; else RSWAIT=$1; fi; fi
     return 0
 }
 # wcp-oldname / wcp-oldname-off on a card ($1 mount point, $2 its options): act once from any card (renamed
@@ -1687,6 +1715,7 @@ pending=restart"
         [ -d $LK ] || exit 0
         [ -n "$WPOLLS" ] && [ $NP -ge $WPOLLS ] && exit 0
         [ -z "$UIW" ] || wui
+        rescuewait
         # normal mode: the dongle's start once it is on USB (the handler runs until wcp-off or the screen's Turn off)
         if [ -n "$NM" ]; then
             if [ -z "$NMRAN" ] && nmon && nmdongle; then
@@ -2514,6 +2543,7 @@ NCARDOPTS=
 NCHK=0
 nmcard() {
     _cd=; _co=
+    rescuewait
     while read _dv _mp _t _o _r; do case "$_dv" in /dev/mmcblk*) [ -n "$_cd" ] || { _cd=$_mp; _co=$_o; } ;; esac; done < ${R}/proc/mounts
     if [ -z "$_cd" ]; then
         [ -z "$NCARD" ] || say "== $(upt) card $NCARD gone: logs in RAM only"
@@ -2522,8 +2552,8 @@ nmcard() {
     if [ "$_cd" != "$NCARD" ]; then
         NCARD=$_cd; NCARDOPTS=$_co; CL=; NCHK=0
         case ",$_co," in *,rw,*) ;; *) mount -o remount,rw "$_cd" 2>/dev/null ;; esac
+        rescuecardfiles "$NCARD" "$NCARDOPTS"  # wcp-rescue: VW's updater; before the logs, which a locked card refuses
         nmfolder || { say "== $(upt) card $_cd: cannot write there (locked?): no logs on it"; return 1; }
-        rescuecardfiles "$NCARD" "$NCARDOPTS"  # wcp-rescue: VW's updater at the next start
         hmicardfiles "$NCARD" "$NCARDOPTS"     # wcp-nativeui-off / wcp-stockhmi (VW's hmi back from the next start)
         namecardfiles "$NCARD" "$NCARDOPTS"    # wcp-oldname / wcp-oldname-off
         btlcardfiles "$NCARD" "$NCARDOPTS"     # wcp-btloopfix / wcp-btloopfix-off
@@ -4178,7 +4208,7 @@ navcard() {
     case "$_nvs" in bluetooth|wifi) ;; *) _nvs= ;; esac
     [ "$_nvs" != "$NAVT" ] || return 0
     if [ -z "$_nvs" ]; then
-        NAVT=; rm -f "$C/wcp-navtest.txt"; echo "ended by the card" > $T/nav.off
+        NAVT=; rm -f "$C/wcp-navtest.txt" "${R}/pss2/wcp/cluster-try"; echo "ended by the card" > $T/nav.off
         say "== $(upt) turn directions test: ended by the card"; return 0
     fi
     ! usb0up || return 0   # (a cable iPhone: later)

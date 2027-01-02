@@ -1,6 +1,6 @@
 //! iAP2 message bodies used by the wireless flow. Layouts follow the public carplayd code and the
 //! message catalog in its `spec.rs` (lvalen91/carplayd, public domain); none of this has been accepted by a real iPhone on this radio. Based on mofman's wcp (https://github.com/mofman/vw-rcd330-desay-b-version-air, GPL-3.0); modified for the RCD 330 Noname.
-use crate::{nowplaying, routeinfo};
+use crate::{calls, nowplaying, routeinfo};
 use carplay_iap2_core::message::Tlv;
 
 /// Our maker and model as iAP2 identification sends them; /info (translate/info.rs) says the same.
@@ -62,6 +62,8 @@ pub enum Extra {
     Guidance,
     /// and what the iPhone plays
     Music,
+    /// and its phone calls
+    Calls,
 }
 
 pub fn identification_with(extra: Extra, name: &str, bt_mac: [u8; 6], exclude: &[u16]) -> Vec<u8> {
@@ -92,6 +94,13 @@ pub fn start_playing() -> Vec<u8> {
     t.0
 }
 
+/// StartCallStateUpdates (0x4154).
+pub fn start_calls() -> Vec<u8> {
+    let mut t = Tlv::new();
+    calls::WANTED.iter().for_each(|f| t.none(*f));
+    t.0
+}
+
 fn build_identification(name: &str, bt_mac: [u8; 6], exclude: &[u16], extra: Extra) -> Vec<u8> {
     let guidance = extra >= Extra::Guidance;
     let (mut sent, mut received) = (ids(SENT), ids(RECEIVED));
@@ -103,6 +112,10 @@ fn build_identification(name: &str, bt_mac: [u8; 6], exclude: &[u16], extra: Ext
         // the iPhone refuses a start without its stop
         sent.extend(ids(&[nowplaying::START, nowplaying::STOP]));
         received.extend(ids(&[nowplaying::UPDATE]));
+    }
+    if extra >= Extra::Calls {
+        sent.extend(ids(&[calls::START, calls::STOP]));
+        received.extend(ids(&[calls::UPDATE]));
     }
     let mut out = Tlv::new();
     let mut add = |pid: u16, f: &dyn Fn(&mut Tlv)| {
@@ -242,6 +255,11 @@ mod tests {
         a[6].1.extend([0x50, 0x00, 0x50, 0x02]);
         a[7].1.extend([0x50, 0x01]);
         assert_eq!(a, b);
+        let c = of(Extra::Calls);
+        a[6].1.extend([0x41, 0x54, 0x41, 0x56]);
+        a[7].1.extend([0x41, 0x55]);
+        assert_eq!(a, c);
+        assert_eq!(hex(&start_calls()), "0004000000040001000400020004000300040004");
         assert_eq!(hex(&start_playing()), "00100000000400010004000600".to_owned() + "04000c" + "000c00010004000000040007");
     }
 

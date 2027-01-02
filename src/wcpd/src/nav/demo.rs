@@ -181,7 +181,7 @@ pub fn main(args: &[String]) -> i32 {
         }
         match link.wait(Duration::from_millis(10)) {
             Event::Payload(b) => p.bridge.receive(&b, t0.elapsed()),
-            Event::Nothing => {}
+            Event::Call(_) | Event::Nothing => {}
             Event::Closed => {
                 say("the helper ended; the chip switches itself off after a few seconds");
                 return 2;
@@ -230,7 +230,7 @@ mod tests {
         assert!(p.over && p.bridge.off() && !c.armed);
         assert_eq!((c.commands[..3].to_vec(), c.commands.last()), (vec![4, 1, 6], Some(&3)));
         let at = |f: &str| c.frames.iter().position(|x| *x == unhex(f)).unwrap_or_else(|| panic!("{f} was not sent"));
-        let order = ["0C 82 03 00 32 00 03 00", "4C 90 02 FF FF", "4C 90 08 9E 00", "4C 91 01", "80 0C 4C 94 0B 4D 61 69", "C0 C0 00 00",
+        let order = ["0C 82 03 00 32 00 03 00", "4C 90 02 FF FF", "4C 90 08 9E 00", "4C 91 01", "C0 C0 00 00", "80 0C 4C 94 0B 4D 61 69",
             "C0 20 00 01 E0", "C0 80 00 00", "C0 C0 00 01 FF", "80 07 4C 96 00 00 01 03", "4C 91 00"].map(at);
         assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
         for number in ["80 07 4C 92 C4 09 00 00", "80 07 4C 92 00 00 00 00"] {

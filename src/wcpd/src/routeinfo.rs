@@ -383,6 +383,11 @@ pub fn snapshot() -> Guidance {
     now().as_ref().map(|n| n.g.clone()).unwrap_or_default()
 }
 
+/// Changes with every message, cheaper than the whole.
+pub fn serial() -> u64 {
+    now().as_ref().map_or(0, |n| n.g.serial)
+}
+
 /// A guidance message from the iPhone.
 pub fn message(id: u16, body: &[u8]) {
     let lines = now().get_or_insert_with(Now::default).take(id, body);
